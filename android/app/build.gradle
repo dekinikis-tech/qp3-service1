@@ -45,15 +45,16 @@ android {
             minifyEnabled false
             signingConfig signingConfigs.release
         }
-        // CI emulator (x86_64) smoke build: same code/UI, native libraries
-        // stripped. The real arm64 APK is assembleDebug/Release; this variant
-        // exists only so an x86_64 emulator can install and launch the app.
-        // Launching the main screen does not load any native library.
+        // CI emulator (x86_64) smoke build: same code/UI. The real arm64 APK
+        // is assembleDebug/Release; this variant exists only so an x86_64
+        // emulator can install and launch the app (launching the main screen
+        // loads no native library). Its lib/ entries are stripped and the
+        // APK re-signed with the debug key as a CI post-processing step —
+        // deliberately NOT done in Gradle here: in AGP 8.7 build-type
+        // packaging config is shared with other variants (a smoke-scoped
+        // excludes entry silently stripped .so from the real debug APK),
+        // and VariantBuilder has no packaging API yet.
         smoke {
-            // No initWith debug (shares config collections with debug) and no
-            // packaging{} here (build-type packaging is shared with other
-            // variants in AGP 8.7 and silently stripped .so from the real
-            // debug APK). The lib exclusion below is variant-scoped instead.
             debuggable true
             signingConfig signingConfigs.getByName("debug")
         }
@@ -77,15 +78,6 @@ android {
     }
 }
 
-// Smoke variant only: remove jniLibs sources so app-smoke.apk ships without
-// native libraries (x86_64 emulator cannot install the arm64-only APK).
-// Variant-scoped on purpose: a shared packaging excludes mutation here
-// silently strip the .so files from the real debug APK as well.
-androidComponents {
-    beforeVariants(selector().withBuildType("smoke")) { variantBuilder ->
-        variantBuilder.packaging.jniLibs.excludes.add("lib/arm64-v8a/**")
-    }
-}
 
 dependencies {
     // Vendored jars from the 0.96 snapshot (OkHttp 4.x + Okio 3.6.0).
