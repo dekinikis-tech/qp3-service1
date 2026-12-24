@@ -82,24 +82,26 @@ jobs:
 
       - name: Strip native libraries from smoke APK and re-sign (debug key)
         run: |
-          set -e
+          set +e
           APK=app/build/outputs/apk/smoke/app-smoke.apk
-          python3 - "$APK" <<'PYEOF'
-          import sys, zipfile
-          src = sys.argv[1]
-          tmp = src + ".tmp"
-          with zipfile.ZipFile(src) as zin, zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as zout:
-              for item in zin.infolist():
-                  if item.filename.startswith("lib/"):
-                      continue
-                  zout.writestr(item, zin.read(item.filename))
-          print("stripped lib/ entries ->", tmp)
-          PYEOF
-          SDK_DIR="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
-          APKSIGNER=$(find "$SDK_DIR/build-tools" -name apksigner | sort -V | tail -1)
+          python3 scripts/strip_native_libs.py "$APK" "$APK.tmp"
+          if [ $? -ne 0 ]; then echo "::error::strip_native_libs.py FAILED"; exit 1; fi
+          APKSIGNER=""
+          for d in "${ANDROID_HOME:-}" "${ANDROID_SDK_ROOT:-}" "$HOME/Android/Sdk" "/usr/local/lib/android/sdk"; do
+            if [ -n "$d" ] && [ -d "$d/build-tools" ]; then
+              APKSIGNER=$(find "$d/build-tools" -maxdepth 2 -name apksigner -type f | sort -V | tail -1)
+              [ -n "$APKSIGNER" ] && break
+            fi
+          done
           KS="$HOME/.android/debug.keystore"
-          test -n "$APKSIGNER" && test -f "$KS"
-          "$APKSIGNER" sign --ks "$KS" --ks-pass pass:android --ks-key-alias AndroidDebugKey --key-pass pass:android --out "$APK" "$APK.tmp"
+          echo "::warning::apksigner=${APKSIGNER:-NOT-FOUND} keystore=$KS exists=$([ -f "$KS" ] && echo yes || echo no)"
+          if [ -z "$APKSIGNER" ] || [ ! -f "$KS" ]; then echo "::error::apksigner or debug keystore not found"; exit 1; fi
+          "$APKSIGNER" sign --ks "$KS" --ks-pass pass:android --ks-key-alias AndroidDebugKey --key-pass pass:android --out "$APK" "$APK.tmp" 2>&1 | tee "$RUNNER_TEMP/sign.log"
+          code=${PIPESTATUS[0]}
+          if [ "$code" -ne 0 ]; then
+            while IFS= read -r l; do echo "::error::apksigner: $l"; done < "$RUNNER_TEMP/sign.log"
+            exit 1
+          fi
           rm -f "$APK.tmp" "$APK.idsig"
           ls -la "$APK"
 
