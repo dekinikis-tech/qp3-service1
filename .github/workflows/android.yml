@@ -182,14 +182,32 @@ jobs:
           emulator-boot-timeout: 900
           disable-animations: true
           script: |
+            # POSIX sh only: this action runs the script under /usr/bin/sh
+            # (no PIPESTATUS/bashisms), and runner env vars may be absent.
             set -e
-            APK=$(find "$GITHUB_WORKSPACE/ci-apk" -name 'app-smoke.apk' | head -1)
-            if [ -z "$APK" ]; then APK=$(find "$GITHUB_WORKSPACE/ci-apk" -name 'app-debug.apk' | head -1); fi
+            TMP="${RUNNER_TEMP:-/tmp}"
+            echo "::warning::SMOKE pwd=$PWD GITHUB_WORKSPACE=${GITHUB_WORKSPACE:-UNSET} RUNNER_TEMP=$TMP"
+            APK=""
+            for root in "${GITHUB_WORKSPACE:-}" "$PWD" "$HOME"; do
+              if [ -n "$root" ] && [ -d "$root/ci-apk" ]; then
+                echo "::warning::SMOKE ci-apk under $root:"
+                ls -laR "$root/ci-apk" | head -30
+                APK=$(find "$root/ci-apk" -name 'app-smoke.apk' | head -1)
+                [ -n "$APK" ] && break
+                APK=$(find "$root/ci-apk" -name '*.apk' | head -1)
+                [ -n "$APK" ] && break
+              fi
+            done
+            if [ -z "$APK" ]; then
+              echo "::error::smoke APK not found under any ci-apk root"
+              exit 1
+            fi
             echo "::warning::SMOKE installing $APK"
-            adb install -r "$APK" 2>&1 | tee "$RUNNER_TEMP/install.log"
-            inst=${PIPESTATUS[0]}
+            adb install -r "$APK" > "$TMP/install.log" 2>&1
+            inst=$?
+            cat "$TMP/install.log"
             if [ "$inst" -ne 0 ]; then
-              while IFS= read -r l; do echo "::error::adb-install: $l"; done < "$RUNNER_TEMP/install.log"
+              while IFS= read -r l; do echo "::error::adb-install: $l"; done < "$TMP/install.log"
               exit 1
             fi
             echo "::warning::SMOKE install OK"
@@ -199,7 +217,9 @@ jobs:
             PID=$(adb shell pidof com.example.networkscanner || true)
             echo "MainActivity process after launch: $PID"
             test -n "$PID"
-            adb exec-out screencap -p > "$GITHUB_WORKSPACE/main-screen.png"
+            SHOT="${GITHUB_WORKSPACE:-$PWD}/main-screen.png"
+            adb exec-out screencap -p > "$SHOT" || adb exec-out screencap -p > main-screen.png
+            cp "$SHOT" main-screen.png 2>/dev/null || true
             echo "Force-stop and relaunch (process cleanup check)"
             adb shell am force-stop com.example.networkscanner
             adb shell am start -W -n com.example.networkscanner/.MainActivity
