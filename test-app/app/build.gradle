@@ -1,0 +1,24 @@
+plugins {
+    id "com.android.application"
+}
+
+// Deliberately a *separate* applicationId from VPN Scout: Scout excludes only
+// its own package from its VPN, so this app's traffic really goes through the
+// TUN interface when the VPN is on. That is the whole point of this test app.
+android {
+    namespace "com.example.networkscanner.tuntest"
+    compileSdk 35
+
+    defaultConfig {
+        applicationId "com.example.networkscanner.tuntest"
+        minSdk 29
+        targetSdk 35
+        versionCode 1
+        versionName "0.1"
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}

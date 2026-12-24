@@ -1,0 +1,177 @@
+package com.example.networkscanner;
+import java.io.*;
+import java.net.*;
+import java.nio.charset.StandardCharsets;
+import java.util.*;
+import javax.net.ssl.*;
+/** Short, bounded selection before VPN establishment; no credentials or fixed server IPs. */ final class QuickStrategy {
+    interface Reporter {
+        void log(String text);
+        }
+    static final String[] [] METHODS = ScoutProfiles.FLAGS;
+    static String probe(int port, String host, FastProbe.Group group) {
+        try {
+            return check(port, host, group) ? "HTTP OK" : "неподтверждённый ответ";
+            } catch (java.net.SocketTimeoutException e) {
+            return "тайм-аут";
+            } catch (javax.net.ssl.SSLException e) {
+            return "ошибка TLS";
+            } catch (java.io.EOFException e) {
+            return "обрыв ответа";
+            } catch (Exception e) {
+            return "ошибка " + e.getClass().getSimpleName();
+            }
+        }
+    static int choose(String executable, Reporter reporter) throws InterruptedException {
+        List < FastProbe.Trial < Integer >> tasks = new ArrayList < > ();
+        for (int i = 0; i < METHODS.length; i ++) {
+            final int index = i;
+            tasks.add(group -> {
+                int port; try(ServerSocket reservation = new ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))) {
+                    port = reservation.getLocalPort(); }
+                ArrayList < String > args = new ArrayList < > (Arrays.asList(executable, "--ip", "127.0.0.1", "--port", Integer.toString(port))); args.addAll(Arrays.asList(METHODS[ index])); Process p; try {
+                    p = new ProcessBuilder(args).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.to(new File("/dev/null"))).start(); } catch (IOException e) {
+                    reporter.log("Подбор " + ScoutProfiles.NAMES[ index] + ": не удалось запустить процесс (" + e.getClass().getSimpleName() + ")"); return null; }
+                Closeable guard = group.add(() -> {
+                    try {
+                        ProcessTermination.stop(p, 150); } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt(); } catch (Exception ignored) {
+                        }
+                    }); try {
+                    long end = System.nanoTime() + java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(700); boolean ready = false; while (!group.cancelled() && System.nanoTime() < end) {
+                        if (!p.isAlive()) {
+                            reporter.log("Подбор " + ScoutProfiles.NAMES[ index] + ": процесс завершился, код " + p.exitValue()); return null; }
+                        try(Socket t = new Socket()) {
+                            t.connect(new InetSocketAddress("127.0.0.1", port), 100); ready = true; break; } catch (IOException e) {
+                            Thread.sleep(35); }
+                        }
+                    if (!ready) {
+                        reporter.log("Подбор " + ScoutProfiles.NAMES[ index] + ": процесс не открыл локальный порт"); return null; }
+                    String discord = probe(port, "discord.com", group); String youtube = probe(port, "www.youtube.com", group); if (!group.cancelled()) reporter.log("Подбор " + ScoutProfiles.NAMES[ index] + ": Discord " + discord + ", YouTube " + youtube + "; тест двух страниц, не приложений"); return "HTTP OK".equals(discord) && "HTTP OK".equals(youtube) ? index : null; } finally {
+                    group.remove(guard); guard.close(); }
+                });
+            }
+        Integer result = FastProbe.select(tasks, 4, 6000);
+        return result == null ? - 1 : result;
+        }
+    static byte[] exact(InputStream in, int n) throws IOException {
+        byte[] b = new byte[ n];
+        int off = 0;
+        while (off < n) {
+            int got = in.read(b, off, n - off);
+            if (got < 0) throw new EOFException();
+            off += got;
+            }
+        return b;
+        }
+    /** Success requires a bounded HTML header and nontrivial body, not just HTTP status. */ static boolean readPage(InputStream body) throws IOException {
+        return readPage(body, null);
+        }
+    static final class Phase {
+        String name = "";
+        }
+    static final class ProbeTimeout extends SocketTimeoutException {
+        final String phase;
+        ProbeTimeout(String phase) {
+            super("probe timeout");
+            this.phase = phase;
+            }
+        }
+    static boolean readPage(InputStream body, Phase phase) throws IOException {
+        ByteArrayOutputStream headers = new ByteArrayOutputStream();
+        int state = 0;
+        boolean complete = false;
+        while (headers.size() < 32768) {
+            int c = body.read();
+            if (c < 0) return false;
+            headers.write(c);
+            if (state == 0) state = c == '\r' ? 1 : 0;
+            else if (state == 1) state = c == '\n' ? 2 : (c == '\r' ? 1 : 0);
+            else if (state == 2) state = c == '\r' ? 3 : 0;
+            else if (c == '\n') {
+                complete = true;
+                break;
+                } else state = c == '\r' ? 1 : 0;
+            }
+        if (!complete) return false;
+        String[] lines = headers.toString("ISO-8859-1").split("\r\n");
+        if (lines.length == 0 || !(lines[ 0].startsWith("HTTP/1.1 200 ") || lines[ 0].startsWith("HTTP/1.0 200 "))) return false;
+        boolean html = false;
+        for (int i = 1; i < lines.length; i ++) {
+            int sep = lines[ i].indexOf(':');
+            if (sep > 0 && lines[ i].substring(0, sep).trim().equalsIgnoreCase("Content-Type")) {
+                String type = lines[ i].substring(sep + 1).trim().toLowerCase(Locale.ROOT);
+                int semicolon = type.indexOf(';');
+                if (semicolon >= 0) type = type.substring(0, semicolon).trim();
+                html = type.equals("text/html");
+                }
+            }
+        if (!html) return false;
+        if (phase != null) phase.name = "HTTP тело";
+        byte[] buf = new byte[ 128];
+        int read = 0;
+        while (read < buf.length) {
+            int n = body.read(buf, read, buf.length - read);
+            if (n < 0) return false;
+            if (n == 0) continue;
+            read += n;
+            }
+        return true;
+        }
+    static boolean check(int port, String host, FastProbe.Group group) throws Exception {
+        return check(port, host, group, 2800);
+        }
+    static boolean check(int port, String host, FastProbe.Group group, int timeout) throws Exception {
+        Phase phase = new Phase();
+        phase.name = "соединение с локальным SOCKS";
+        try {
+            Socket raw = group.add(new Socket());
+            try {
+                raw.connect(new InetSocketAddress("127.0.0.1", port), Math.min(timeout, 600));
+                raw.setSoTimeout(timeout);
+                InputStream in = raw.getInputStream();
+                OutputStream out = raw.getOutputStream();
+                phase.name = "SOCKS приветствие";
+                out.write(new byte[] {
+                    5, 1, 0 });
+                if (!Arrays.equals(exact(in, 2), new byte[] {
+                    5, 0 })) return false;
+                phase.name = "SOCKS подключение к сервису";
+                byte[] h = host.getBytes(StandardCharsets.US_ASCII);
+                ByteArrayOutputStream request = new ByteArrayOutputStream();
+                request.write(new byte[] {
+                    5, 1, 0, 3, (byte) h.length });
+                request.write(h);
+                request.write(new byte[] {
+                    1, (byte) 187 });
+                out.write(request.toByteArray());
+                byte[] response = exact(in, 4);
+                if (response[ 1] != 0) return false;
+                int len = response[ 3] == 1 ? 4 : response[ 3] == 4 ? 16 : response[ 3] == 3 ? (exact(in, 1) [ 0] & 255) : - 1;
+                if (len < 0) return false;
+                exact(in, len + 2);
+                phase.name = "TLS handshake";
+                SSLSocket ssl = (SSLSocket) ((SSLSocketFactory) SSLSocketFactory.getDefault()).createSocket(raw, host, 443, false);
+                group.add(ssl);
+                try {
+                    ssl.setSoTimeout(timeout);
+                    SSLParameters params = ssl.getSSLParameters();
+                    params.setEndpointIdentificationAlgorithm("HTTPS");
+                    ssl.setSSLParameters(params);
+                    ssl.startHandshake();
+                    phase.name = "HTTP заголовки";
+                    ssl.getOutputStream().write(("GET / HTTP/1.1\r\nHost: " + host + "\r\nAccept: text/html\r\nConnection: close\r\n\r\n").getBytes(StandardCharsets.US_ASCII));
+                    return readPage(ssl.getInputStream(), phase);
+                    } finally {
+                    group.remove(ssl);
+                    ssl.close();
+                    }
+                } finally {
+                group.remove(raw);
+                raw.close();
+                }
+            } catch (SocketTimeoutException e) {
+            throw new ProbeTimeout(phase.name);
+            }
+        }
+    }

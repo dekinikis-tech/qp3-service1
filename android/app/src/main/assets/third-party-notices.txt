@@ -1,0 +1,6 @@
+VPN Scout bundles Xray-core (MPL-2.0), https://github.com/XTLS/Xray-core
+and hev-socks5-tunnel (MIT), https://github.com/heiher/hev-socks5-tunnel.
+The HEV MIT license is included as hev-socks5-tunnel-LICENSE.txt.
+Discord UDP template from Flowseal/zapret-discord-youtube, MIT; see ZAPRET-VOICE-LICENSE.txt. Experimental limited use; not a port of winws.
+Telegram WS Android proxy adaptation: https://github.com/ihtfw/tg-ws-proxy-android (MIT), see LICENSE-tgws-proxy.txt.
+Kotlin standard library, OkHttp and Okio are Apache-2.0 licensed; see APACHE-2.0.txt. Sources: https://github.com/JetBrains/kotlin, https://github.com/square/okhttp, https://github.com/square/okio.

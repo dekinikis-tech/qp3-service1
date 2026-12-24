@@ -1,0 +1,70 @@
+#!/usr/bin/env python3
+"""Inspect a built APK before it is sent anywhere.
+
+Usage: verify_apk.py <path-to.apk>
+
+Fails (exit 1) when required entries are missing: manifest, dex, all five
+native libraries, the dpi-xray.json asset, notification/launcher drawables.
+Reports (does not fail) when .so entries are compressed — the app executes
+them from nativeLibraryDir, so legacy packaging / ZIP_STORED is expected —
+and whether a signature block is present.
+"""
+import pathlib
+import sys
+import zipfile
+
+REQUIRED_LIBS = {
+    "lib/arm64-v8a/libxray.so",
+    "lib/arm64-v8a/libhev-socks5-tunnel.so",
+    "lib/arm64-v8a/libbyedpi.so",
+    "lib/arm64-v8a/libbyedpi_probe.so",
+    "lib/arm64-v8a/libscoutfast.so",
+}
+
+
+def main():
+    if len(sys.argv) != 2:
+        print(__doc__)
+        return 2
+    apk = pathlib.Path(sys.argv[1])
+    if not apk.is_file():
+        print(f"FAIL no such file: {apk}")
+        return 1
+    failures = []
+    with zipfile.ZipFile(apk) as z:
+        names = set(z.namelist())
+        infos = {i.filename: i for i in z.infolist()}
+
+    def req(cond, label):
+        print(("PASS " if cond else "FAIL ") + label)
+        if not cond:
+            failures.append(label)
+
+    req("AndroidManifest.xml" in names, "contains AndroidManifest.xml")
+    req(any(n.startswith("classes") and n.endswith(".dex") for n in names), "contains classes*.dex")
+    req("assets/dpi-xray.json" in names, "contains assets/dpi-xray.json")
+    for lib in sorted(REQUIRED_LIBS):
+        req(lib in names, f"contains {lib}")
+    req(any("ic_stat_vpn" in n for n in names), "contains ic_stat_vpn drawable")
+    req(any("ic_launcher" in n for n in names), "contains ic_launcher drawable")
+
+    compressed = [lib for lib in sorted(REQUIRED_LIBS)
+                  if lib in infos and infos[lib].compress_type != zipfile.ZIP_STORED]
+    if compressed:
+        print("WARN compressed .so (expected ZIP_STORED with legacy packaging): "
+              + ", ".join(compressed))
+    signed = any(n.startswith("META-INF/") and n.rsplit(".", 1)[-1] in ("SF", "RSA", "EC")
+                 for n in names)
+    print(("PASS signature block present" if signed
+           else "WARN no signature block found (unsigned build?)"))
+
+    print()
+    if failures:
+        print(f"{len(failures)} required check(s) FAILED")
+        return 1
+    print("APK structure OK")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,117 @@
+# VPN Scout 0.96 — defects found and fixed
+
+Audit of the reconstructed `android/` tree (all 33 Java files read end to
+end, plus the Kotlin bridge entry point, manifest, resources and the
+`dpi-xray.json` asset). Fixes applied in this tree:
+
+## 1. Child processes were not confirmed dead before their ports were reused
+
+The repeated pattern
+
+```java
+p.destroy();
+if (!p.waitFor(300, MILLISECONDS)) p.destroyForcibly();   // no wait afterwards
+```
+
+leaves a lingering native child holding its listening port; the next probe
+process then fails to bind or answers on the wrong method — flaky
+false negatives in every auto-selection class. `ProcessTermination.stop()`
+existed for exactly this, but most call sites bypassed it.
+
+- Hardened `ProcessTermination.stop()`: destroy → wait → destroyForcibly →
+  wait → destroyForcibly again → wait, otherwise `IOException`; on interrupt
+  it still force-kills (bounded best-effort wait) and restores the interrupt
+  flag before rethrowing.
+- Replaced all ad-hoc patterns with `ProcessTermination.stop(...)` in:
+  `DiscordMediaAuto` (×3), `DiscordRestAuto` (×2), `GatewayAuto` (×2),
+  `PreviewMatrix`, `InstagramAuto`, `InstagramCdnAuto`, `PreviewAuto`
+  (probe + group close), `AdaptiveProbe`, `QuickStrategy`, `TelegramAuto`
+  (fallback now retries a bounded stop instead of a bare `destroyForcibly()`),
+  `MainActivity` (`probe()` and `speedTest()` finally blocks),
+  `VpnTunnelService` (`restartCombined`, shutdown path).
+
+## 2. `VpnTunnelService.restartCombined()` ignored a failed kill
+
+It called `bypass.waitFor(2s)` after `destroyForcibly()` but discarded the
+result and started the replacement engine on port 19993 regardless. Now it
+uses `ProcessTermination.stop(bypass, 2000)`, which throws if the old engine
+cannot be stopped, aborting the restart instead of racing the port bind.
+
+## 3. Gist upload leaked the TLS socket on error paths
+
+`sendGist()` in `MainActivity` created the `SSLSocket` inside the try block
+and only closed it on the happy path; any handshake/IO failure leaked the
+connection until GC. The socket is now closed in a `finally` block.
+
+## 4. Mixed plain + base64 subscriptions silently lost profiles
+
+`fetchSource()` decoded the whole body only when it contained *no* plain
+`vless://`/`trojan://`/`ss://` line. A feed mixing plain lines with
+whole-line base64 blobs kept the plain ones and dropped every blob line.
+Blob lines are now decoded individually and their links extracted
+(garbage decodings without a known scheme are ignored).
+
+## 5. Link parser was case-sensitive for security/transport
+
+`parse()` passed `security`/`type` values into the Xray config verbatim and
+compared them case-sensitively, and `u.getScheme()` was dereferenced without
+a null check. Scheme/security/transport are now lower-cased (with a null
+guard for the scheme), and `securityLevel()` compares `security` and
+`encryption` case-insensitively. Links with e.g. `security=TLS` or
+`type=WS` previously failed with "unsupported transport/security".
+
+## 6. The reconstructed tree could not be built at all
+
+- Added the missing `AndroidManifest.xml` (the tree had none): based on the
+  baseline manifest, updated to the 0.96 APK values (compile/target SDK 35),
+  and — important for Android 14+ — both foreground services now declare
+  `android:foregroundServiceType="specialUse"` with the required subtype
+  property. Without a type, `startForeground()` throws
+  `MissingForegroundServiceTypeException` on targetSdk 34+.
+- Added Gradle build files (`settings.gradle`, root and `app/build.gradle`,
+  `gradle.properties`, wrapper properties, `.gitignore`): AGP 8.7.3,
+  Kotlin 2.0.21, Java 17, vendored OkHttp/Okio jars wired,
+  `useLegacyPackaging` so the executed `.so` files land extracted in
+  `nativeLibraryDir`.
+- Fixed `app_name` ("Проверка серверов" → "VPN Scout").
+- `res/drawable/ic_stat_*.xml` taken from the APK were binary AXML (aapt2
+  rejects compiled XML in a source tree); replaced with the baseline-0.85
+  source vector drawables (notification glyphs only).
+
+## Not changed (needs device testing)
+
+- The `if (false && dpiMode …)` block in `VpnTunnelService.runTunnel()`
+  (startup auto-selection for preview/Gateway/Discord/Telegram/Instagram
+  with the `libbyedpi.so` engine) stays disabled exactly as shipped in
+  0.96. The classes it uses are kept intact and compile; flipping it on is a
+  product decision that must be validated on a real device/network.
+- Verification limits of this environment: no JDK/Android SDK here, so the
+  Java sources were verified with a full parser pass over all 33 files
+  (syntax-clean) and the Kotlin bridge is unchanged upstream code. A real
+  `./gradlew assembleDebug` plus on-device run is still required before
+  shipping — see `README.md`.
+
+## Round 2 — reliability plan (steps 1, 4, 8, 9 implemented in code)
+
+- `DEPENDENCIES.md`: every `.so`/jar pinned by SHA-256 with upstream and
+  license; exact upstream versions are not embedded in the binaries and the
+  `libscoutfast.so` fork source is not in the snapshot — recorded as a known
+  gap with the vendoring procedure, instead of guessed version numbers.
+- `scripts/verify_project.py` / `scripts/verify_apk.py` + CI workflow
+  (`.github/workflows/android.yml`): pins, resources, manifest classes,
+  APK structure are checked on every push/PR; release signing from
+  `KEYSTORE_*` secrets only.
+- Unit tests (`app/src/test/...`): `FinalChainSelector`, `ServiceSelector`,
+  `GatewayRecovery`, `LateProbeRetry` with fake probes (budgets, rollback,
+  cancellation, no false success from a single stale pass).
+- Honest status: `verifyAdaptiveFinal` now returns its verdicts; if the
+  final combined chain did not confirm YouTube/Discord, the notification
+  detail and the main screen say "способ не подтверждён" and the journal
+  says the tunnel is up but no working method was confirmed — a running VPN
+  is no longer presented as a working service.
+- Journal now starts each run with the build version
+  (`BuildConfig.VERSION_NAME/CODE`, `buildFeatures.buildConfig` enabled).
+- `../test-app/`: separate-application TUN/DNS/TCP/TLS/HTTPS stage checker
+  for the real third-party path. See `TESTING.md` for what it proves and
+  what still needs a device on a carrier network (real apps, playback,
+  voice, calls) — explicitly not claimed as verified.

@@ -1,0 +1,1148 @@
+package com.example.networkscanner;
+import android.app.*;
+import android.content.*;
+import android.net.*;
+import android.os.*;
+import java.io.*;
+import java.net.*;
+import java.nio.charset.StandardCharsets;
+import java.util.concurrent.TimeUnit;
+import hev.htproxy.TProxyService;
+/** Experimental VPN: Xray SOCKS inbound + HEV tun2socks. */ public final class VpnTunnelService extends VpnService {
+    public static final String START = "com.example.networkscanner.VPN_START", STOP = "com.example.networkscanner.VPN_STOP";
+    public static volatile String state = "Отключён", detail = "", selectedKey = "";
+    public static volatile boolean active = false;
+    public static volatile VpnTunnelService current = null;
+    private volatile int selectedProfile = - 1;
+    private volatile boolean skipTgStartup = false;
+    private volatile boolean checkInstagram = true;
+    private volatile boolean stopping = false;
+    private volatile boolean xrayDnsMode = true;
+    private volatile boolean dpiMode = false;
+    private volatile boolean dpiPreviewFix = false;
+    private volatile boolean dpiDiscordFix = false;
+    private volatile int dpiStrategy = 0;
+    private volatile int sessionStartId;
+    private volatile Thread connectThread;
+    private final Object lock = new Object(), stopLock = new Object();
+    private ParcelFileDescriptor tun;
+    private java.lang.Process core, bypass;
+    private org.flowseal.tgwsproxy.proxy.ScoutBridge telegramBridge;
+    private final java.util.concurrent.atomic.AtomicBoolean officialTestRunning = new java.util.concurrent.atomic.AtomicBoolean(false);
+    public String checkOfficialRecovery() {
+        if (!active || stopping || !dpiMode || !"LOCAL_DPI".equals(selectedKey)) return "Сначала включите экстренное подключение Scout.";
+        if (!officialTestRunning.compareAndSet(false, true)) return "Эта проверка уже выполняется.";
+        try {
+            audit("Официальный резерв Telegram: начинаю краткую проверку DC4; не меняю настройки.");
+            String report = OfficialRecoveryTest.run(socket -> protect(socket));
+            audit("ОФИЦИАЛЬНЫЙ РЕЗЕРВ TELEGRAM: НАЧАЛО\n" + report + "\nОФИЦИАЛЬНЫЙ РЕЗЕРВ TELEGRAM: КОНЕЦ");
+            return report;
+            } catch (Throwable e) {
+            audit("Официальный резерв Telegram: ошибка " + e.getClass().getSimpleName());
+            return "Не удалось завершить проверку (" + e.getClass().getSimpleName() + ").";
+            } finally {
+            officialTestRunning.set(false);
+            }
+        }
+    public String enableTelegramBridge() throws Exception {
+        synchronized (lock) {
+            if (!active || stopping || !dpiMode || bypass == null || !bypass.isAlive() || !state.equals("Экстренный режим включён")) throw new IOException("Сначала запустите экстренный режим и дождитесь подключения");
+            if (telegramBridge == null) {
+                android.content.SharedPreferences p = getSharedPreferences("tg_bridge_private", MODE_PRIVATE);
+                String secret = p.getString("secret", null);
+                if (secret == null || !secret.matches("[0-9a-f]{32}")) {
+                    byte[] b = new byte[ 16];
+                    new java.security.SecureRandom().nextBytes(b);
+                    StringBuilder h = new StringBuilder();
+                    for (byte x : b) h.append(String.format(java.util.Locale.ROOT, "%02x", x & 255));
+                    secret = h.toString();
+                    if (!p.edit().putString("secret", secret).commit()) throw new IOException("Не удалось сохранить секрет");
+                    }
+                org.flowseal.tgwsproxy.proxy.ScoutBridge bridge = new org.flowseal.tgwsproxy.proxy.ScoutBridge(secret, socket -> !stopping && active && protect(socket));
+                try {
+                    bridge.start();
+                    telegramBridge = bridge;
+                    } catch (Throwable e) {
+                    try {
+                        bridge.stop();
+                        } catch (Throwable ignored) {
+                        }
+                    throw new IOException("Не удалось запустить локальный мост");
+                    }
+                audit("Telegram WS: локальный мост включён вручную, TLS с проверкой сертификата; доступ Telegram не проверен");
+                }
+            return telegramBridge.link();
+            }
+        }
+    public String checkTelegramBridge() {
+        org.flowseal.tgwsproxy.proxy.ScoutBridge b;
+        synchronized (lock) {
+            b = telegramBridge;
+            if (b == null || stopping) return "Мост не запущен. Сначала нажмите «Подключить Telegram».";
+            }
+        try {
+            return b.diagnose();
+            } catch (Throwable e) {
+            return "Не удалось проверить мост (" + e.getClass().getSimpleName() + ")";
+            }
+        }
+    public String checkTelegramBridgeDetailed() {
+        org.flowseal.tgwsproxy.proxy.ScoutBridge b;
+        synchronized (lock) {
+            b = telegramBridge;
+            if (b == null || stopping) return "Мост не запущен. Сначала нажмите «Подключить Telegram».";
+            }
+        try {
+            String data = networkDiagnosticSnapshot() + "\n" + b.diagnoseDetailed();
+            audit("ДИАГНОСТИКА TELEGRAM НАЧАЛО\n" + data + "\nДИАГНОСТИКА TELEGRAM КОНЕЦ");
+            return data;
+            } catch (Throwable e) {
+            audit("диагностика Telegram: ошибка " + e.getClass().getSimpleName());
+            return "Не удалось проверить мост (" + e.getClass().getSimpleName() + ")";
+            }
+        }
+    private String networkDiagnosticSnapshot() {
+        try {
+            android.net.ConnectivityManager cm = (android.net.ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
+            if (cm == null) return "Сети: данные недоступны";
+            StringBuilder out = new StringBuilder("Физические сети (без адресов и имени оператора):");
+            int count = 0;
+            for (android.net.Network n : cm.getAllNetworks()) {
+                android.net.NetworkCapabilities c = cm.getNetworkCapabilities(n);
+                if (c == null || c.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN)) continue;
+                android.net.LinkProperties p = cm.getLinkProperties(n);
+                boolean v4 = false, v6 = false;
+                if (p != null) for (android.net.LinkAddress a : p.getLinkAddresses()) {
+                    java.net.InetAddress x = a.getAddress();
+                    if (x instanceof java.net.Inet4Address && !x.isLoopbackAddress() && !x.isLinkLocalAddress()) v4 = true;
+                    if (x instanceof java.net.Inet6Address && !x.isLoopbackAddress() && !x.isLinkLocalAddress() && !x.isSiteLocalAddress() && !x.isMulticastAddress()) v6 = true;
+                    }
+                String nat = "неизвестно";
+                if (android.os.Build.VERSION.SDK_INT >= 30 && p != null) {
+                    android.net.IpPrefix pref = p.getNat64Prefix();
+                    nat = pref == null ? "не сообщён" : "/" + pref.getPrefixLength();
+                    }
+                String kind = c.hasTransport(android.net.NetworkCapabilities.TRANSPORT_CELLULAR) ? "мобильная" : c.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) ? "Wi-Fi" : "другая";
+                out.append("\n").append(kind).append(": IPv4=").append(v4).append(", нелокальный IPv6=").append(v6).append(", NAT64=").append(nat).append(", internet=").append(c.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)).append(", validated=").append(c.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED));
+                count ++;
+                }
+            if (count == 0) out.append(" не обнаружены или недоступны");
+            return out.toString();
+            } catch (Throwable e) {
+            return "Сети: ошибка снимка (" + e.getClass().getSimpleName() + ")";
+            }
+        }
+    private void audit(String entry) {
+        synchronized (MainActivity.journalLock) {
+            try {
+                File target = new File(getFilesDir(), "journal.txt");
+                StringBuilder data = new StringBuilder();
+                if (target.exists()) try(BufferedReader r = new BufferedReader(new InputStreamReader(new FileInputStream(target), StandardCharsets.UTF_8))) {
+                    String l;
+                    while ((l = r.readLine()) != null) data.append(l).append('\n');
+                    }
+                String now = new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.ROOT).format(new java.util.Date());
+                data.append(now).append("  VPN: ").append(entry).append('\n');
+                while (data.length() > 120000) {
+                    int i = data.indexOf("\n");
+                    if (i < 0) {
+                        data.setLength(0);
+                        break;
+                        }
+                    data.delete(0, i + 1);
+                    }
+                File temp = new File(getFilesDir(), "journal.tmp");
+                try(FileOutputStream out = new FileOutputStream(temp)) {
+                    out.write(data.toString().getBytes(StandardCharsets.UTF_8));
+                    }
+                temp.renameTo(target);
+                } catch (Exception ignored) {
+                }
+            }
+        }
+    private final Object voiceTraceLock = new Object();
+    private VoiceTraceCounts voiceTraceCounts;
+    private long voiceTraceOffset;
+    private String voiceTraceLast = "";
+    private void readVoiceTrace() {
+        synchronized (voiceTraceLock) {
+            if (voiceTraceCounts == null) return;
+            File f = dpiLog();
+            try(RandomAccessFile r = new RandomAccessFile(f, "r")) {
+                if (r.length() < voiceTraceOffset) voiceTraceOffset = 0;
+                if (r.length() - voiceTraceOffset > 1048576) voiceTraceOffset = Math.max(0, r.length() - 1048576);
+                r.seek(voiceTraceOffset);
+                String line;
+                while (true) {
+                    long start = r.getFilePointer();
+                    line = r.readLine();
+                    if (line == null) break;
+                    long end = r.getFilePointer();
+                    r.seek(end - 1);
+                    int last = r.read();
+                    if (last != '\n') {
+                        r.seek(start);
+                        break;
+                        }
+                    voiceTraceCounts.accept(line);
+                    voiceTraceOffset = end;
+                    r.seek(end);
+                    }
+                } catch (IOException ignored) {
+                }
+            String summary = voiceTraceCounts.summary();
+            if (!summary.equals(voiceTraceLast)) {
+                voiceTraceLast = summary;
+                audit("диагностика UDP (не обязательно Discord): " + summary + "; форматы и порты ограничены, голос не проверен");
+                }
+            }
+        }
+    private void startVoiceTrace(final int generation) {
+        synchronized (voiceTraceLock) {
+            voiceTraceCounts = new VoiceTraceCounts();
+            voiceTraceOffset = 0;
+            voiceTraceLast = "";
+            }
+        new Thread(() -> {
+            while (!stopping && current == this && generation == sessionStartId) {
+                readVoiceTrace(); try {
+                    Thread.sleep(4000); } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt(); return; }
+                }
+            }, "voice-counters").start();
+        }
+    private File dpiLog() {
+        return new File(getCacheDir(), "dpi-engine.log");
+        }
+    private File config() {
+        return new File(getCacheDir(), "vpn-config.json");
+        }
+    private File xlog() {
+        return new File(getCacheDir(), "vpn-core.log");
+        }
+    private File tunconfig() {
+        return new File(getCacheDir(), "vpn-tun.yml");
+        }
+    @Override public int onStartCommand(Intent intent, int flags, int startId) {
+        String action = intent == null ? "" : intent.getAction();
+        if (STOP.equals(action)) {
+            synchronized (stopLock) {
+                sessionStartId = startId;
+                }
+            requestShutdown(false);
+            return START_NOT_STICKY;
+            }
+        if (!START.equals(action)) {
+            stopSelf();
+            return START_NOT_STICKY;
+            }
+        synchronized (stopLock) {
+            if (active) return START_NOT_STICKY;
+            sessionStartId = startId;
+            dpiMode = intent.getBooleanExtra("dpi_mode", false);
+            selectedProfile = intent.getIntExtra("scout_profile", - 1);
+            if (selectedProfile < - 1 || selectedProfile >= ScoutProfiles.FLAGS.length) selectedProfile = - 1;
+            skipTgStartup = intent.getBooleanExtra("skip_tg_startup", false);
+            checkInstagram = intent.getBooleanExtra("check_instagram", true);
+            if (dpiMode) {
+                skipTgStartup = true;
+                checkInstagram = false;
+                }
+            dpiPreviewFix = intent.getBooleanExtra("dpi_preview_fix", false);
+            dpiDiscordFix = intent.getBooleanExtra("dpi_discord_fix", false);
+            dpiStrategy = Math.max(0, Math.min(6, intent.getIntExtra("dpi_strategy", 0)));
+            xrayDnsMode = dpiMode || intent.getBooleanExtra("dns_xray", true);
+            active = true;
+            current = this;
+            stopping = false;
+            state = "Подключение…";
+            detail = dpiMode ? "Запускаю локальный обход DPI" : "Проверяю сервер";
+            startForeground(105, notification());
+            connectThread = new Thread(this :: runTunnel, "vpn-connect");
+            connectThread.start();
+            return START_NOT_STICKY;
+            }
+        }
+    private Notification notification() {
+        String ch = "vpn_connection";
+        NotificationManager m = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+        m.createNotificationChannel(new NotificationChannel(ch, "Подключение VPN", NotificationManager.IMPORTANCE_LOW));
+        Intent open = new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        PendingIntent view = PendingIntent.getActivity(this, 10, open, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+        Intent stop = new Intent(this, VpnTunnelService.class).setAction(STOP);
+        PendingIntent end = PendingIntent.getService(this, 11, stop, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+        return new Notification.Builder(this, ch).setSmallIcon(R.drawable.ic_stat_vpn).setColor(0xff9cb4ff).setOnlyAlertOnce(true).setContentTitle("VPN Scout · " + state).setContentText(detail.isEmpty() ? "Нажмите для управления" : detail).setOngoing(true).setContentIntent(view).addAction(new Notification.Action.Builder(null, "Отключить", end).build()).build();
+        }
+    public String diagnose() {
+        try {
+            if (!active || stopping || !TProxyService.TProxyIsRunning()) return "Туннель не работает или отключается.";
+            long[] x = TProxyService.TProxyGetStats();
+            if (x == null || x.length < 4) return "Счётчики туннеля недоступны.";
+            String value = "Пакеты TUN: отправлено " + x[ 0] + " (" + x[ 1] + " байт), получено " + x[ 2] + " (" + x[ 3] + " байт).";
+            audit("диагностика: TUN tx=" + x[ 0] + " пакетов/" + x[ 1] + " байт, rx=" + x[ 2] + " пакетов/" + x[ 3] + " байт; интернет приложений не проверен");
+            return value;
+            } catch (Throwable e) {
+            audit("диагностика: счётчики недоступны");
+            return "Не удалось получить счётчики туннеля.";
+            }
+        }
+    private void updateNotification() {
+        try {
+            ((NotificationManager) getSystemService(NOTIFICATION_SERVICE)).notify(105, notification());
+            } catch (Exception ignored) {
+            }
+        }
+    private void diagnoseImageHost(final int generation, final int strategy) {
+        new Thread(() -> {
+            if (stopping || current != this || generation != sessionStartId) return; long start = SystemClock.elapsedRealtime(); String phase = "ответ HTTPS", outcome; HttpURLConnection c = null; try {
+                URL url = new URL("https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg"); c = (HttpURLConnection) url.openConnection(new java.net.Proxy(java.net.Proxy.Type.HTTP, new InetSocketAddress("127.0.0.1", 19992))); c.setConnectTimeout(7000); c.setReadTimeout(7000); c.setInstanceFollowRedirects(false); c.setRequestProperty("Range", "bytes=0-16383"); c.setRequestProperty("Cache-Control", "no-cache"); int code = c.getResponseCode(); String type = c.getContentType(); long headers = SystemClock.elapsedRealtime() - start; if ((code == 200 || code == 206) && type != null && type.toLowerCase(java.util.Locale.ROOT).startsWith("image/")) {
+                    phase = "чтение изображения"; int count = 0; try(InputStream in = c.getInputStream()) {
+                        byte[] buf = new byte[ 4096]; int n; while (count < 16384 && (n = in.read(buf, 0, Math.min(buf.length, 16384 - count))) > 0) {
+                            count += n; if (stopping || generation != sessionStartId) return; }
+                        }
+                    outcome = count > 0 ? "HTTP " + code + ", заголовки " + headers + " мс, получено " + count + " байт за " + (SystemClock.elapsedRealtime() - start) + " мс" : "HTTP " + code + ", изображение пустое"; } else outcome = "HTTP " + code + ", " + (type != null && type.toLowerCase(java.util.Locale.ROOT).startsWith("text/html") ? "получена HTML-страница" : "ответ не является изображением") + ", " + headers + " мс"; } catch (java.net.SocketTimeoutException e) {
+                outcome = "тайм-аут: " + phase + ", прошло " + (SystemClock.elapsedRealtime() - start) + " мс"; } catch (javax.net.ssl.SSLException e) {
+                outcome = "ошибка TLS: " + phase; } catch (java.net.ConnectException e) {
+                outcome = "ошибка соединения с локальным прокси"; } catch (IOException e) {
+                outcome = "ошибка ввода-вывода: " + phase; } catch (Exception e) {
+                outcome = "ошибка диагностики (" + e.getClass().getSimpleName() + ")"; } finally {
+                if (c != null) c.disconnect(); }
+            if (!stopping && current == this && generation == sessionStartId) audit("тест изображений YouTube · вариант " + (strategy + 1) + ": " + outcome + "; тест через локальный HTTP-прокси, не проверка приложения YouTube, QUIC или всего VPN"); }, "dpi-image-check").start();
+        }
+    private void checkFinalDiscordPath(String mediaIp, String cdnIp, final int generation) {
+        new Thread(() -> {
+            String[] hosts = {
+                "media.discordapp.net", "cdn.discordapp.com" }; String[] ips = {
+                mediaIp, cdnIp }; for (int i = 0; i < hosts.length; i ++) {
+                if (stopping || generation != sessionStartId) return; if (ips[ i] == null) continue; String name = hosts[ i], ip = ips[ i]; String dns; try {
+                    java.util.List < InetAddress > a = PreviewAuto.dns(name); dns = a.contains(InetAddress.getByName(ip)) ? "выбранный адрес есть" : "выбранного адреса нет"; } catch (Exception e) {
+                    dns = "не проверен"; }
+                String transfer; try {
+                    DiscordMediaAuto.checkTwice(19991, InetAddress.getByName(ip), name); transfer = "2×128 КиБ получены"; } catch (java.net.SocketTimeoutException e) {
+                    transfer = "тайм-аут"; } catch (javax.net.ssl.SSLException e) {
+                    transfer = "ошибка TLS"; } catch (java.io.EOFException e) {
+                    transfer = "обрыв данных"; } catch (Exception e) {
+                    transfer = "ошибка " + e.getClass().getSimpleName(); }
+                if (!stopping && generation == sessionStartId) audit("итоговый Xray→ByeDPI " + name + " (адрес сервера " + ip + "): " + transfer + "; DNS Xray: " + dns + "; до двух последовательных тестов локального прокси, не проверка приложения"); }
+            }, "discord-final-chain-check").start();
+        }
+    private void checkStopped() throws IOException {
+        if (stopping) throw new IOException("Подключение остановлено");
+        }
+    private void checkFinalDiscordHome(final String ip, final int generation) {
+        new Thread(() -> {
+            if (stopping || generation != sessionStartId) return; String outcome; try {
+                DiscordRestAuto.checkPage(19991, InetAddress.getByName(ip)); outcome = "получены 32 КиБ HTML"; } catch (java.net.SocketTimeoutException e) {
+                outcome = "тайм-аут"; } catch (javax.net.ssl.SSLException e) {
+                outcome = "ошибка TLS"; } catch (Exception e) {
+                outcome = "ошибка " + e.getClass().getSimpleName(); }
+            if (!stopping && generation == sessionStartId) audit("итоговый Xray→ByeDPI discord.com/ (" + ip + "): " + outcome + "; не проверяет браузер или вход в Discord"); }, "discord-home-check").start();
+        }
+    private java.lang.Process startDpi(java.util.ArrayList < String > cmd) throws IOException {
+        ProcessBuilder builder = new ProcessBuilder(cmd).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.to(dpiLog()));
+        if (dpiDiscordFix && dpiStrategy == 1) {
+            builder.environment().put("SCOUT_VOICE_FAKE", "1");
+            builder.environment().put("SCOUT_VOICE_TRACE", "1");
+            }
+        return builder.start();
+        }
+    private void waitPort(int port, long timeout) throws Exception {
+        long end = SystemClock.elapsedRealtime() + timeout;
+        while (SystemClock.elapsedRealtime() < end) {
+            checkStopped();
+            if (core == null || !core.isAlive()) throw new IOException("Xray не запустился — проверьте конфигурацию");
+            try(Socket s = new Socket()) {
+                s.connect(new InetSocketAddress("127.0.0.1", port), 200);
+                return;
+                } catch (IOException e) {
+                Thread.sleep(80);
+                }
+            }
+        throw new IOException("Xray не открыл локальный порт");
+        }
+    private void restartCore(File exe) throws Exception {
+        synchronized (lock) {
+            checkStopped();
+            ProcessTermination.stop(core, 2000);
+            checkStopped();
+            core = new ProcessBuilder(exe.getAbsolutePath(), "run", "-c", config().getAbsolutePath()).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.to(xlog())).start();
+            }
+        }
+    private void restartCombined(String engine, java.util.List < TelegramAuto.Choice > telegram, int preview, GatewayAuto.Choice gateway, DiscordRestAuto.Choice rest, DiscordMediaAuto.Choice media, DiscordMediaAuto.Choice cdn) throws Exception {
+        synchronized (lock) {
+            checkStopped();
+            if (bypass != null) {
+                // Confirm the old engine is gone before rebinding port 19993;
+                // starting the replacement over a lingering child fails spuriously.
+                ProcessTermination.stop(bypass, 2000);
+                }
+            bypass = startDpi(DpiRules.build(engine, 19993, telegram, preview, gateway, rest, media, cdn, dpiDiscordFix));
+            }
+        long deadline = SystemClock.elapsedRealtime() + 4000;
+        while (SystemClock.elapsedRealtime() < deadline) {
+            checkStopped();
+            if (bypass == null || !bypass.isAlive()) break;
+            try(Socket s = new Socket()) {
+                s.connect(new InetSocketAddress("127.0.0.1", 19993), 200);
+                return;
+                } catch (IOException e) {
+                Thread.sleep(80);
+                }
+            }
+        throw new IOException("Движок обхода не запустился");
+        }
+    private GatewayAuto.Choice stabilizeGateway(final String engine, final java.util.List < TelegramAuto.Choice > telegram, final int preview, final GatewayAuto.Choice chosen, final DiscordRestAuto.Choice rest, final DiscordMediaAuto.Choice media, final DiscordMediaAuto.Choice cdn) throws Exception {
+        if (chosen == null) return null;
+        final InetAddress ip = InetAddress.getByName(chosen.ip);
+        final int[] attempts = {
+            0 };
+        GatewayRecovery.Result result = GatewayRecovery.run(chosen.method, GatewayAuto.METHODS, TimeUnit.SECONDS.toNanos(45), new GatewayRecovery.Ops() {
+            public void ensureRunning() throws Exception {
+                checkStopped(); }
+            public void install(int method) throws Exception {
+                attempts[ 0] ++; if (attempts[ 0] == 1) audit("Discord Gateway: проверяю альтернативы в итоговой цепочке"); restartCombined(engine, telegram, preview, new GatewayAuto.Choice(method, chosen.ip), rest, media, cdn); }
+            public boolean verify() throws Exception {
+                try {
+                    GatewayAuto.checkTwice(19991, ip); return true; } catch (Exception e) {
+                    checkStopped(); return false; }
+                }
+            public long now() {
+                return System.nanoTime(); }
+            });
+        if (result.verified) audit("Discord Gateway: итоговая цепочка дважды получила Hello и heartbeat ACK; способ " + (result.method + 1));
+        else audit("Discord Gateway: устойчивый способ в итоговой цепочке не найден; исходный способ возвращён");
+        return result.verified ? new GatewayAuto.Choice(result.method, chosen.ip) : null;
+        }
+    private void verifyProxy() throws Exception {
+        boolean passed = false;
+        for (String target : new String[] {
+            "https://www.gstatic.com/generate_204", "https://cp.cloudflare.com/generate_204" }) {
+            checkStopped();
+            HttpURLConnection c = null;
+            try {
+                c = (HttpURLConnection) new URL(target).openConnection(new java.net.Proxy(java.net.Proxy.Type.HTTP, new InetSocketAddress("127.0.0.1", 19992)));
+                c.setConnectTimeout(5000);
+                c.setReadTimeout(5000);
+                c.setInstanceFollowRedirects(false);
+                if (c.getResponseCode() == 204) {
+                    passed = true;
+                    break;
+                    }
+                } catch (IOException ignored) {
+                } finally {
+                if (c != null) c.disconnect();
+                }
+            }
+        if (!passed) throw new IOException("Сервер не прошёл проверку HTTPS; выберите другой");
+        }
+    private boolean[] verifyAdaptiveFinal(ServiceSelector.Selection preliminary) throws Exception {
+        final String engine = new File(getApplicationInfo().nativeLibraryDir, "libscoutfast.so").getAbsolutePath();
+        final int[] activePair = {
+            preliminary.youtube, preliminary.discord };
+        detail = "Проверяю выбранные способы через Xray";
+        updateNotification();
+        FinalChainSelector.Ops ops = new FinalChainSelector.Ops() {
+            public boolean cancelled() {
+                return stopping || Thread.currentThread().isInterrupted();
+                }
+            public void install(int y, int d) throws Exception {
+                checkStopped();
+                if (activePair[ 0] == y && activePair[ 1] == d && bypass != null && bypass.isAlive()) return;
+                synchronized (lock) {
+                    checkStopped();
+                    ProcessTermination.stop(bypass, 2000);
+                    checkStopped();
+                    bypass = startDpi(ServicePlanner.build(engine, 19993, y, d));
+                    }
+                if (!LocalEngine.await(bypass, 19993, 5000, () -> stopping)) throw new IOException("Движок DPI не открыл локальный порт");
+                activePair[ 0] = y;
+                activePair[ 1] = d;
+                }
+            public boolean check(ServiceSelector.Service service) throws Exception {
+                checkStopped();
+                String host = service == ServiceSelector.Service.YOUTUBE ? "www.youtube.com" : "discord.com";
+                try(FastProbe.Group group = new FastProbe.Group()) {
+                    boolean ok = QuickStrategy.check(19991, host, group, 3500);
+                    checkStopped();
+                    return ok;
+                    } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw e;
+                    } catch (Exception e) {
+                    checkStopped();
+                    return false;
+                    }
+                }
+            };
+        FinalChainSelector.Result r = FinalChainSelector.select(preliminary.youtubePassed, preliminary.discordPassed, 6, ops);
+        checkStopped();
+        if (activePair[ 0] != r.youtube || activePair[ 1] != r.discord) {
+            ops.install(r.youtube, r.discord);
+            checkStopped();
+            }
+        // Always recheck: earlier candidate successes may no longer be valid after reinstall.
+        boolean y = r.youtube >= 0 && ops.check(ServiceSelector.Service.YOUTUBE);
+        checkStopped();
+        boolean d = r.discord >= 0 && ops.check(ServiceSelector.Service.DISCORD);
+        checkStopped();
+        audit("Проверка итоговой пары через SOCKS Xray: YouTube " + (r.youtube < 0 ? "не выбран" : "#" + (r.youtube + 1) + " " + (y ? "страница отвечает" : "не подтверждён")) + ", Discord " + (r.discord < 0 ? "не выбран" : "#" + (r.discord + 1) + " " + (d ? "страница отвечает" : "не подтверждён")) + "; испытано пар: " + r.installs + ", максимум 6; видео, голос и VPN приложений не проверены");
+        String control = ChainDiagnostics.check("https://www.gstatic.com/generate_204", 204, false, 19992);
+        checkStopped();
+        audit("Контроль HTTP-прокси Xray до запуска VPN: " + control + "; не проверка приложений");
+        return new boolean[] { y, d };
+        }
+    private void runTunnel() {
+        long startupAt = SystemClock.elapsedRealtime();
+        try {
+            DpiRules.instagramMethod = - 1;
+            DpiRules.instagramCdnMethod = - 1;
+            checkStopped();
+            if (VpnService.prepare(this) != null) throw new IOException("Разрешение Android на VPN не выдано");
+            if (!config().isFile()) throw new IOException("Не найдена конфигурация сервера");
+            for (int port : (dpiMode ? new int[] {
+                19991, 19992, 19993 }
+            : new int[] {
+                19991, 19992 })) try(ServerSocket check = new ServerSocket()) {
+                check.bind(new InetSocketAddress("127.0.0.1", port));
+                }
+            ServiceSelector.Selection preliminary = null;
+            boolean[] finalPair = null;
+            if (dpiMode) {
+                File dpi = new File(getApplicationInfo().nativeLibraryDir, "libscoutfast.so");
+                java.util.ArrayList < String > cmd;
+                {
+                    detail = "Раздельный подбор YouTube и Discord · до 60 секунд";
+                    updateNotification();
+                    final int checkGeneration = sessionStartId;
+                    ServiceSelector.Selection v = AdaptiveProbe.select(dpi.getAbsolutePath(), message -> {
+                        if (!stopping && checkGeneration == sessionStartId) audit(message); });
+                    preliminary = v;
+                    checkStopped();
+                    String y = v.youtube < 0 ? "не подтверждён" : "способ " + (v.youtube + 1);
+                    String d = v.discord < 0 ? "не подтверждён" : "способ " + (v.discord + 1);
+                    audit("Раздельный подбор: YouTube " + y + ", Discord " + d + ", завершено проб " + v.completed + (v.timedOut ? ", лимит времени: проверены не все варианты" : "") + "; выбраны самые быстрые из успешно проверенных; предварительная проверка через ByeDPI, не через итоговый Xray; видео и голос не проверены");
+                    if (v.youtube < 0 || v.discord < 0) audit("Неподтверждённые сервисы: специальное правило не добавлено, доступ не гарантирован; для них нет подтверждённого способа");
+                    cmd = ServicePlanner.build(dpi.getAbsolutePath(), 19993, v.youtube, v.discord);
+                    detail = "Раздельный обход · проверяются страницы";
+                    }
+                updateNotification();
+                synchronized (lock) {
+                    checkStopped();
+                    bypass = startDpi(cmd);
+                    }
+                boolean ready = LocalEngine.await(bypass, 19993, 5000, () -> stopping);
+                checkStopped();
+                if (!ready) {
+                    if (!bypass.isAlive()) throw new IOException("Движок DPI не запустился; проверьте выбранный профиль");
+                    throw new IOException("Движок DPI не открыл локальный порт");
+                    }
+                }
+            File exe = new File(getApplicationInfo().nativeLibraryDir, "libxray.so");
+            synchronized (lock) {
+                checkStopped();
+                core = new ProcessBuilder(exe.getAbsolutePath(), "run", "-c", config().getAbsolutePath()).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.to(xlog())).start();
+                }
+            waitPort(19991, 5000);
+            waitPort(19992, 5000);
+            if (!dpiMode) verifyProxy();
+            checkStopped();
+            if (dpiMode && preliminary != null) finalPair = verifyAdaptiveFinal(preliminary);
+            android.net.Network directNetwork = null;
+            android.net.Network nat64Network = null;
+            String nat64Prefix = null;
+            if (false && dpiMode && dpiStrategy == 1 && (dpiPreviewFix || dpiDiscordFix || checkInstagram || !skipTgStartup)) {
+                detail = "Подбираю обход превью · до минуты";
+                updateNotification();
+                final int generation = sessionStartId;
+                File engine = new File(getApplicationInfo().nativeLibraryDir, "libbyedpi.so");
+                PreviewAuto.Reporter reporter = new PreviewAuto.Reporter() {
+                    public void log(String m) {
+                        audit(m);
+                        }
+                    public boolean cancelled() {
+                        return stopping || generation != sessionStartId;
+                        }
+                    };
+                android.content.SharedPreferences saved = getSharedPreferences("preview_choice", MODE_PRIVATE);
+                String imageIp = null;
+                int selected = - 1;
+                String lastIp = saved.getString("ip", "");
+                int lastMethod = saved.getInt("method", - 1);
+                long age = System.currentTimeMillis() - saved.getLong("at", 0);
+                if (dpiPreviewFix && age >= 0 && age < 24L * 60 * 60 * 1000 && PreviewMatrix.allowed(lastIp, lastMethod)) {
+                    detail = "Проверяю прошлое сочетание для превью";
+                    updateNotification();
+                    if (PreviewMatrix.verifySaved(engine.getAbsolutePath(), lastIp, lastMethod)) {
+                        selected = lastMethod;
+                        imageIp = lastIp;
+                        audit("превью: прошлое сочетание повторно прошло HTTPS-проверку");
+                        } else {
+                        saved.edit().clear().apply();
+                        audit("превью: прошлое сочетание не прошло проверку, запускаю подбор");
+                        }
+                    checkStopped();
+                    }
+                if (dpiPreviewFix && imageIp == null) {
+                    selected = PreviewAuto.select(engine.getAbsolutePath(), reporter);
+                    checkStopped();
+                    if (selected < 0) {
+                        detail = "Проверяю сочетания для превью · до 25 секунд";
+                        updateNotification();
+                        PreviewMatrix.Choice match = PreviewMatrix.select(engine.getAbsolutePath(), reporter);
+                        checkStopped();
+                        if (match != null) {
+                            selected = match.method;
+                            imageIp = match.ip;
+                            }
+                        }
+                    }
+                android.content.SharedPreferences gatewaySaved = getSharedPreferences("gateway_choice", MODE_PRIVATE);
+                GatewayAuto.Choice gateway = null;
+                long gatewayAge = System.currentTimeMillis() - gatewaySaved.getLong("at", 0);
+                int gatewayMethod = gatewaySaved.getInt("method", - 1);
+                String gatewayIp = gatewaySaved.getString("ip", "");
+                if (dpiDiscordFix) {
+                    detail = "Проверяю соединение Discord";
+                    updateNotification();
+                    if (gatewayAge >= 0 && gatewayAge < 24L * 60 * 60 * 1000 && GatewayAuto.verifySaved(engine.getAbsolutePath(), gatewayMethod, gatewayIp)) {
+                        gateway = new GatewayAuto.Choice(gatewayMethod, gatewayIp);
+                        audit("Discord Gateway: сохранённый способ дважды получил WebSocket Hello и heartbeat ACK без авторизации");
+                        } else {
+                        gatewaySaved.edit().clear().apply();
+                        checkStopped();
+                        gateway = GatewayAuto.select(engine.getAbsolutePath(), reporter);
+                        }
+                    checkStopped();
+                    }
+                android.content.SharedPreferences restSaved = getSharedPreferences("discord_rest_choice", MODE_PRIVATE);
+                DiscordRestAuto.Choice rest = null;
+                long restAge = System.currentTimeMillis() - restSaved.getLong("at", 0);
+                int restMethod = restSaved.getInt("method", - 1);
+                String restIp = restSaved.getString("ip", "");
+                if (dpiDiscordFix) {
+                    detail = "Проверяю Discord API";
+                    updateNotification();
+                    if (restAge >= 0 && restAge < 24L * 60 * 60 * 1000 && DiscordRestAuto.verifySaved(engine.getAbsolutePath(), restMethod, restIp)) {
+                        rest = new DiscordRestAuto.Choice(restMethod, restIp);
+                        audit("Discord API: сохранённый способ проверил API и 32 КиБ главной страницы без авторизации");
+                        } else {
+                        restSaved.edit().clear().apply();
+                        checkStopped();
+                        rest = DiscordRestAuto.select(engine.getAbsolutePath(), reporter);
+                        }
+                    checkStopped();
+                    }
+                android.content.SharedPreferences mediaSaved = getSharedPreferences("discord_media_choice", MODE_PRIVATE);
+                DiscordMediaAuto.Choice media = null;
+                long mediaAge = System.currentTimeMillis() - mediaSaved.getLong("at", 0);
+                int mediaMethod = mediaSaved.getInt("method", - 1);
+                String mediaIp = mediaSaved.getString("ip", "");
+                if (dpiDiscordFix) {
+                    detail = "Проверяю изображения Discord";
+                    updateNotification();
+                    if (mediaAge >= 0 && mediaAge < 24L * 60 * 60 * 1000 && mediaMethod != 5 && DiscordMediaAuto.verifySaved(engine.getAbsolutePath(), mediaMethod, mediaIp)) {
+                        media = new DiscordMediaAuto.Choice(mediaMethod, mediaIp);
+                        audit("Discord медиа: сохранённый способ повторно получил GIF");
+                        } else {
+                        mediaSaved.edit().clear().apply();
+                        checkStopped();
+                        media = DiscordMediaAuto.select(engine.getAbsolutePath(), reporter);
+                        }
+                    checkStopped();
+                    }
+                DiscordMediaAuto.Choice cdn = null;
+                if (dpiDiscordFix) {
+                    detail = "Проверяю CDN Discord";
+                    updateNotification();
+                    cdn = DiscordMediaAuto.selectCdn(engine.getAbsolutePath(), media, reporter);
+                    checkStopped();
+                    }
+                java.util.List < TelegramAuto.Choice > telegram = java.util.Collections.emptyList();
+                boolean telegramRule = false;
+                if (!skipTgStartup) {
+                    detail = "Проверяю Telegram MTProto";
+                    updateNotification();
+                    telegram = TelegramAuto.select(new File(getApplicationInfo().nativeLibraryDir, "libbyedpi_probe.so").getAbsolutePath(), reporter);
+                    checkStopped();
+                    for (TelegramAuto.Choice c : telegram) if (c.method >= 0) telegramRule = true;
+                    }
+                if (telegramRule || selected >= 0 || gateway != null || rest != null || media != null || cdn != null) restartCombined(engine.getAbsolutePath(), telegram, selected, gateway, rest, media, cdn);
+                if (telegramRule) {
+                    final int previewChoice = selected;
+                    final GatewayAuto.Choice gatewayChoice = gateway;
+                    final DiscordRestAuto.Choice restChoice = rest;
+                    final DiscordMediaAuto.Choice mediaChoice = media, cdnChoice = cdn;
+                    final String binary = engine.getAbsolutePath();
+                    final int[] restarts = {
+                        0 };
+                    telegram = TelegramRecovery.run(telegram, TelegramAuto.candidates(), 2, System.nanoTime() + TimeUnit.SECONDS.toNanos(22), new TelegramRecovery.Ops() {
+                        public void apply(java.util.List < TelegramAuto.Choice > choices) throws Exception {
+                            checkStopped(); restartCombined(binary, choices, previewChoice, gatewayChoice, restChoice, mediaChoice, cdnChoice); restarts[ 0] ++; }
+                        public java.util.List < TelegramAuto.Choice > verify(java.util.List < TelegramAuto.Choice > choices) throws Exception {
+                            checkStopped(); return TelegramAuto.verifyFinal(choices, reporter); }
+                        public boolean cancelled() {
+                            return reporter.cancelled(); }
+                        public long now() {
+                            return System.nanoTime(); }
+                        });
+                    checkStopped();
+                    telegramRule = !telegram.isEmpty();
+                    if (restarts[ 0] > 0) audit("Telegram: проверены альтернативы, непрошедшие правила удалены; приложение не проверено");
+                    }
+                if (imageIp != null || gateway != null || rest != null || media != null || cdn != null) {
+                    org.json.JSONObject conf = new org.json.JSONObject(new String(java.nio.file.Files.readAllBytes(config().toPath()), StandardCharsets.UTF_8));
+                    org.json.JSONObject dns = conf.getJSONObject("dns");
+                    org.json.JSONObject hosts = dns.optJSONObject("hosts");
+                    if (hosts == null) {
+                        hosts = new org.json.JSONObject();
+                        dns.put("hosts", hosts);
+                        }
+                    if (imageIp != null) hosts.put("full:i.ytimg.com", imageIp);
+                    if (gateway != null) hosts.put("full:gateway.discord.gg", gateway.ip);
+                    if (rest != null) hosts.put("full:discord.com", rest.ip);
+                    if (media != null) hosts.put("full:media.discordapp.net", media.ip);
+                    if (cdn != null) hosts.put("full:cdn.discordapp.com", cdn.ip);
+                    try(FileOutputStream f = new FileOutputStream(config())) {
+                        f.write(conf.toString().getBytes(StandardCharsets.UTF_8));
+                        f.getFD().sync();
+                        }
+                    restartCore(exe);
+                    waitPort(19991, 5000);
+                    waitPort(19992, 5000);
+                    if (dpiDiscordFix && gateway != null) {
+                        detail = "Проверяю устойчивость соединения Discord";
+                        updateNotification();
+                        gateway = stabilizeGateway(engine.getAbsolutePath(), telegram, selected, gateway, rest, media, cdn);
+                        if (gateway == null) {
+                            gatewaySaved.edit().clear().apply();
+                            // The failed gateway method must not survive only in the live ByeDPI process.
+                            restartCombined(engine.getAbsolutePath(), telegram, selected, null, rest, media, cdn);
+                            org.json.JSONObject currentConfig = new org.json.JSONObject(new String(java.nio.file.Files.readAllBytes(config().toPath()), StandardCharsets.UTF_8));
+                            org.json.JSONObject currentHosts = currentConfig.getJSONObject("dns").optJSONObject("hosts");
+                            if (currentHosts != null) currentHosts.remove("full:gateway.discord.gg");
+                            try(FileOutputStream f = new FileOutputStream(config())) {
+                                f.write(currentConfig.toString().getBytes(StandardCharsets.UTF_8));
+                                f.getFD().sync();
+                                }
+                            restartCore(exe);
+                            waitPort(19991, 5000);
+                            waitPort(19992, 5000);
+                            audit("Discord Gateway: непроверенное правило и локальная DNS-запись удалены; работа Discord не подтверждена");
+                            }
+                        }
+                    if (imageIp != null) {
+                        saved.edit().putString("ip", imageIp).putInt("method", selected).putLong("at", System.currentTimeMillis()).apply();
+                        audit("превью: локальная DNS-запись i.ytimg.com действует только во время экстренного режима; проверенное сочетание сохранено для следующего запуска");
+                        }
+                    if (gateway != null) {
+                        gatewaySaved.edit().putString("ip", gateway.ip).putInt("method", gateway.method).putLong("at", System.currentTimeMillis()).apply();
+                        audit("Discord Gateway: проверенный адрес и способ применены только на время экстренного режима; работа Discord целиком и голос не проверены");
+                        }
+                    if (rest != null) {
+                        restSaved.edit().putString("ip", rest.ip).putInt("method", rest.method).putLong("at", System.currentTimeMillis()).apply();
+                        audit("Discord API: проверенный адрес и способ применены только на время экстренного режима; работа аккаунта не проверена");
+                        }
+                    if (media != null) {
+                        mediaSaved.edit().putString("ip", media.ip).putInt("method", media.method).putLong("at", System.currentTimeMillis()).apply();
+                        audit("Discord медиа: адрес и способ применены только на время экстренного режима; изображения в приложении не проверены");
+                        }
+                    }
+                if (checkInstagram) {
+                    detail = "Проверяю сайт Instagram · до 20 секунд";
+                    updateNotification();
+                    InstagramAuto.Choice ig = InstagramAuto.select(engine.getAbsolutePath(), reporter);
+                    checkStopped();
+                    if (ig != null) {
+                        String before = new String(java.nio.file.Files.readAllBytes(config().toPath()), StandardCharsets.UTF_8);
+                        try {
+                            DpiRules.instagramMethod = ig.method;
+                            restartCombined(engine.getAbsolutePath(), telegram, selected, gateway, rest, media, cdn);
+                            org.json.JSONObject cfg = new org.json.JSONObject(before), dns = cfg.getJSONObject("dns"), hosts = dns.optJSONObject("hosts");
+                            if (hosts == null) {
+                                hosts = new org.json.JSONObject();
+                                dns.put("hosts", hosts);
+                                }
+                            hosts.put("full:www.instagram.com", ig.ip);
+                            try(FileOutputStream f = new FileOutputStream(config())) {
+                                f.write(cfg.toString().getBytes(StandardCharsets.UTF_8));
+                                f.getFD().sync();
+                                }
+                            restartCore(exe);
+                            waitPort(19991, 5000);
+                            waitPort(19992, 5000);
+                            InstagramAuto.check(19991, ig.ip);
+                            InstagramAuto.check(19991, ig.ip);
+                            audit("Instagram: итоговая цепочка дважды получила HTML с проверкой сертификата; браузер и вход не проверены");
+                            } catch (Exception failure) {
+                            checkStopped();
+                            DpiRules.instagramMethod = - 1;
+                            try(FileOutputStream f = new FileOutputStream(config())) {
+                                f.write(before.getBytes(StandardCharsets.UTF_8));
+                                f.getFD().sync();
+                                }
+                            restartCombined(engine.getAbsolutePath(), telegram, selected, gateway, rest, media, cdn);
+                            restartCore(exe);
+                            waitPort(19991, 5000);
+                            waitPort(19992, 5000);
+                            audit("Instagram: итоговая проверка не прошла; исходная конфигурация восстановлена");
+                            }
+                        }
+                    }
+                if (checkInstagram && DpiRules.instagramMethod >= 0) {
+                    detail = "Проверяю ресурсы Instagram · до 20 секунд";
+                    updateNotification();
+                    InstagramCdnAuto.Choice igcdn = null;
+                    try {
+                        org.json.JSONObject cfg = new org.json.JSONObject(new String(java.nio.file.Files.readAllBytes(config().toPath()), StandardCharsets.UTF_8));
+                        String ip = cfg.getJSONObject("dns").getJSONObject("hosts").getString("full:www.instagram.com");
+                        String path = InstagramCdnAuto.discoverPath(19991, ip);
+                        igcdn = InstagramCdnAuto.select(engine.getAbsolutePath(), path, reporter);
+                        } catch (Exception e) {
+                        audit("Instagram CDN: не удалось получить ссылку на скрипт, исходные настройки сохранены");
+                        }
+                    checkStopped();
+                    if (igcdn != null) {
+                        String before = new String(java.nio.file.Files.readAllBytes(config().toPath()), StandardCharsets.UTF_8);
+                        try {
+                            DpiRules.instagramCdnMethod = igcdn.method;
+                            restartCombined(engine.getAbsolutePath(), telegram, selected, gateway, rest, media, cdn);
+                            org.json.JSONObject cfg = new org.json.JSONObject(before);
+                            cfg.getJSONObject("dns").getJSONObject("hosts").put("full:static.cdninstagram.com", igcdn.ip);
+                            try(FileOutputStream f = new FileOutputStream(config())) {
+                                f.write(cfg.toString().getBytes(StandardCharsets.UTF_8));
+                                f.getFD().sync();
+                                }
+                            restartCore(exe);
+                            waitPort(19991, 5000);
+                            waitPort(19992, 5000);
+                            InstagramCdnAuto.check(19991, igcdn.ip, igcdn.path);
+                            InstagramCdnAuto.check(19991, igcdn.ip, igcdn.path);
+                            audit("Instagram CDN: итоговая цепочка дважды получила 4096 байт скрипта; браузер не проверен");
+                            } catch (Exception failure) {
+                            checkStopped();
+                            DpiRules.instagramCdnMethod = - 1;
+                            try(FileOutputStream f = new FileOutputStream(config())) {
+                                f.write(before.getBytes(StandardCharsets.UTF_8));
+                                f.getFD().sync();
+                                }
+                            restartCombined(engine.getAbsolutePath(), telegram, selected, gateway, rest, media, cdn);
+                            restartCore(exe);
+                            waitPort(19991, 5000);
+                            waitPort(19992, 5000);
+                            audit("Instagram CDN: итоговая проверка не прошла; прежняя конфигурация восстановлена");
+                            }
+                        }
+                    }
+                if (telegramRule) {
+                    int oldSize = telegram.size();
+                    telegram = TelegramAuto.verifyFinal(telegram, reporter);
+                    checkStopped();
+                    if (telegram.size() != oldSize) {
+                        restartCombined(engine.getAbsolutePath(), telegram, selected, gateway, rest, media, cdn);
+                        audit("Telegram: после настройки остальных сервисов удалены нестабильные правила");
+                        }
+                    telegramRule = !telegram.isEmpty();
+                    }
+                // Optional: these direct-transport tests are separate from the bridge.
+                if (!skipTgStartup) {
+                    android.net.ConnectivityManager cm = (android.net.ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
+                    final android.net.Network initialNetwork = cm == null ? null : cm.getActiveNetwork();
+                    if (initialNetwork != null) {
+                        detail = "Telegram: проверяю прямые адреса DC2";
+                        updateNotification();
+                        TelegramDirect.Reporter directReport = new TelegramDirect.Reporter() {
+                            public boolean cancelled() {
+                                return reporter.cancelled() || !initialNetwork.equals(cm.getActiveNetwork());
+                                }
+                            public void log(String x) {
+                                audit(x);
+                                }
+                            };
+                        java.util.List < TelegramDirect.Route > dc2 = TelegramDirect.select((ip, g) -> TelegramAuto.check(19991, ip, g), directReport, 14000);
+                        checkStopped();
+                        if (!dc2.isEmpty() && !directReport.cancelled()) {
+                            String before = new String(java.nio.file.Files.readAllBytes(config().toPath()), StandardCharsets.UTF_8);
+                            boolean accepted = false;
+                            try {
+                                String candidate = TelegramDirect.configure(before, dc2).toString();
+                                try(FileOutputStream f = new FileOutputStream(config())) {
+                                    f.write(candidate.getBytes(StandardCharsets.UTF_8));
+                                    f.getFD().sync();
+                                    }
+                                restartCore(exe);
+                                waitPort(19991, 5000);
+                                waitPort(19992, 5000);
+                                for (TelegramDirect.Route route : dc2) {
+                                    if (directReport.cancelled()) throw new IOException("network changed");
+                                    TelegramAuto.check(19991, route.from);
+                                    TelegramAuto.check(19991, route.from);
+                                    }
+                                if (rest != null) DiscordRestAuto.checkPage(19991, InetAddress.getByName(rest.ip));
+                                if (media != null) DiscordMediaAuto.checkHost(19991, InetAddress.getByName(media.ip), "media.discordapp.net");
+                                if (cdn != null) DiscordMediaAuto.checkHost(19991, InetAddress.getByName(cdn.ip), "cdn.discordapp.com");
+                                if (imageIp != null) PreviewAuto.probeAddress(19991, InetAddress.getByName(imageIp));
+                                if (directReport.cancelled()) throw new IOException("network changed");
+                                directNetwork = initialNetwork;
+                                accepted = true;
+                                audit("Telegram DC2: " + dc2.size() + " точных маршрутов прошли повторную проверку; вход и файлы не проверены");
+                                } catch (Exception failure) {
+                                checkStopped();
+                                audit("Telegram DC2: проверка общего маршрута не прошла; возвращаю исходную конфигурацию");
+                                }
+                            if (!accepted) {
+                                checkStopped();
+                                try(FileOutputStream f = new FileOutputStream(config())) {
+                                    f.write(before.getBytes(StandardCharsets.UTF_8));
+                                    f.getFD().sync();
+                                    }
+                                restartCore(exe);
+                                waitPort(19991, 5000);
+                                waitPort(19992, 5000);
+                                }
+                            } else if (!directReport.cancelled()) audit("Telegram DC2: безопасной замены не найдено; старые настройки сохранены");
+                        } else audit("Telegram DC2: сеть не определена, замена адресов отключена");
+                    }
+                // Research candidate only: exact Telegram bootstrap IPv4 on network-provided /96.
+                // No user data, new server, or Telegram client. Network binding remains unproven.
+                if (!skipTgStartup && directNetwork == null) {
+                    android.net.ConnectivityManager ncm = (android.net.ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
+                    android.net.Network network = ncm == null ? null : ncm.getActiveNetwork();
+                    String prefix = Nat64Android.findPrefix(ncm, network);
+                    if (prefix == null) audit("Telegram NAT64: доступный префикс сети /96 не обнаружен; настройки 0.69 сохранены");
+                    else {
+                        final String ip = "149.154.167.51";
+                        String before = new String(java.nio.file.Files.readAllBytes(config().toPath()), StandardCharsets.UTF_8);
+                        boolean accepted = false;
+                        try {
+                            String candidate = Nat64Direct.configure(before, prefix, 96, java.util.Collections.singletonList(ip)).toString();
+                            try(FileOutputStream f = new FileOutputStream(config())) {
+                                f.write(candidate.getBytes(StandardCharsets.UTF_8));
+                                f.getFD().sync();
+                                }
+                            restartCore(exe);
+                            waitPort(19991, 5000);
+                            waitPort(19992, 5000);
+                            for (int i = 0; i < 2; i ++) {
+                                checkStopped();
+                                if (!prefix.equals(Nat64Android.findPrefix(ncm, network))) throw new IOException("network changed");
+                                TelegramAuto.check(19991, ip);
+                                }
+                            if (rest != null) DiscordRestAuto.checkPage(19991, InetAddress.getByName(rest.ip));
+                            if (media != null) DiscordMediaAuto.checkHost(19991, InetAddress.getByName(media.ip), "media.discordapp.net");
+                            if (cdn != null) DiscordMediaAuto.checkHost(19991, InetAddress.getByName(cdn.ip), "cdn.discordapp.com");
+                            if (imageIp != null) PreviewAuto.probeAddress(19991, InetAddress.getByName(imageIp));
+                            if (!prefix.equals(Nat64Android.findPrefix(ncm, network))) throw new IOException("network changed");
+                            nat64Network = network;
+                            nat64Prefix = prefix;
+                            accepted = true;
+                            audit("Telegram NAT64: один адрес дважды ответил на пробу; приложение и файлы не проверены");
+                            } catch (Exception failure) {
+                            checkStopped();
+                            audit("Telegram NAT64: проба не прошла (" + failure.getClass().getSimpleName() + "); возвращаю настройки");
+                            }
+                        if (!accepted) {
+                            checkStopped();
+                            try(FileOutputStream f = new FileOutputStream(config())) {
+                                f.write(before.getBytes(StandardCharsets.UTF_8));
+                                f.getFD().sync();
+                                }
+                            restartCore(exe);
+                            waitPort(19991, 5000);
+                            waitPort(19992, 5000);
+                            }
+                        }
+                    }
+                // These diagnostics must start after every configuration change and restart.
+                if (dpiDiscordFix && rest != null) checkFinalDiscordHome(rest.ip, sessionStartId);
+                if (dpiDiscordFix && (media != null || cdn != null)) checkFinalDiscordPath(media == null ? null : media.ip, cdn == null ? null : cdn.ip, sessionStartId);
+                }
+            config().delete();
+            detail = "Создаю VPN-интерфейс";
+            boolean xrayDns = xrayDnsMode;
+            String conf = "tunnel:\n  mtu: 1500\n  ipv4: 198.18.0.1\n  ipv6: 'fc00:198:18::1'\n  icmp: 'reply'\nsocks5:\n  port: 19991\n  address: '127.0.0.1'\n  udp: 'udp'\n" + (xrayDns ? "" : "mapdns:\n  address: 198.18.0.2\n  port: 53\n  network: 240.0.0.0\n  netmask: 240.0.0.0\n  cache-size: 10000\n") + "misc:\n  log-file: null\n  log-level: error\n";
+            try(FileOutputStream f = new FileOutputStream(tunconfig())) {
+                f.write(conf.getBytes(StandardCharsets.UTF_8));
+                }
+            Builder b = new Builder().setSession("VPN Scout").setMtu(1500).setBlocking(false).addAddress("198.18.0.1", 30).addRoute("0.0.0.0", 0).addAddress("fc00:198:18::1", 126).addRoute("::", 0).addDnsServer(xrayDns ? "1.1.1.1" : "198.18.0.2");
+            b.addDisallowedApplication(getPackageName());
+            synchronized (lock) {
+                checkStopped();
+                tun = b.establish();
+                if (tun == null) throw new IOException("Android не создал VPN-интерфейс");
+                if (!TProxyService.TProxyStartService(tunconfig().getAbsolutePath(), tun.getFd())) throw new IOException("Не удалось запустить туннель");
+                }
+            if (dpiMode) audit("Новый движок: старый экспериментальный UDP-префикс не используется; голос Discord не проверен");
+            Thread.sleep(350);
+            checkStopped();
+            if (!TProxyService.TProxyIsRunning()) throw new IOException("Туннель остановился при запуске");
+            if (core == null || !core.isAlive()) throw new IOException("Xray остановился при запуске");
+            if (dpiMode) {
+                if (bypass == null || !bypass.isAlive()) throw new IOException("Движок DPI остановился при запуске");
+                state = "Экстренный режим включён";
+                detail = "Быстрый локальный обход · проверьте сайты";
+                if (finalPair != null && (!finalPair[ 0] || !finalPair[ 1])) {
+                    // A running tunnel is not a working method: say so plainly
+                    // in the status line and the journal instead of implying success.
+                    detail = "Обход включён · способ не подтверждён";
+                    audit("Итог запуска: туннель поднят, но подтверждённого рабочего способа нет для " + (!finalPair[ 0] && !finalPair[ 1] ? "YouTube и Discord" : !finalPair[ 0] ? "YouTube" : "Discord") + "; включённый VPN не означает работающий сервис");
+                    }
+                updateNotification();
+                audit("быстрый режим: новый локальный ByeDPI запущен; сервер VPN не используется, доступ приложений не проверен");
+                } else {
+                state = "VPN включён";
+                detail = "VPN включён · нажмите для управления";
+                updateNotification();
+                audit("сервер ответил на HTTPS, интерфейс VPN и туннель запущены; DNS=" + (xrayDns ? "Xray DoH" : "MapDNS") + "; сквозной тест приложений не выполнен");
+                }
+            if (dpiMode) {
+                audit("Telegram: автоматическая проверка и локальный мост не запускались; проверяются отдельно вручную");
+                final int gen = sessionStartId;
+                ChainDiagnostics.start(new ChainDiagnostics.Reporter() {
+                    public boolean active() {
+                        return !stopping && current == VpnTunnelService.this && gen == sessionStartId; }
+                    public void log(String text) {
+                        if (active()) audit(text); }
+                    });
+                }
+            if (dpiMode && dpiDiscordFix) {
+                try {
+                    android.net.ConnectivityManager dcm = (android.net.ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
+                    android.net.Network dn = dcm == null ? null : dcm.getActiveNetwork();
+                    android.net.NetworkCapabilities dc = dn == null ? null : dcm.getNetworkCapabilities(dn);
+                    android.net.LinkProperties dl = dn == null ? null : dcm.getLinkProperties(dn);
+                    String dt = dc == null ? "неизвестна" : dc.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN) ? "VPN" : dc.hasTransport(android.net.NetworkCapabilities.TRANSPORT_CELLULAR) ? "мобильная" : dc.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) ? "Wi-Fi" : "другая";
+                    boolean v4 = false, v6 = false;
+                    if (dl != null) for (android.net.LinkAddress a : dl.getLinkAddresses()) {
+                        if (a.getAddress() instanceof java.net.Inet4Address) v4 = true;
+                        if (a.getAddress() instanceof java.net.Inet6Address && !a.getAddress().isLinkLocalAddress()) v6 = true;
+                        }
+                    String np = "неизвестно/API<30";
+                    if (android.os.Build.VERSION.SDK_INT >= 30 && dl != null) {
+                        android.net.IpPrefix x = dl.getNat64Prefix();
+                        np = x == null ? "не сообщён" : "/" + x.getPrefixLength();
+                        }
+                    audit("Диагностика сеть: активная=" + dt + ", IPv4=" + v4 + ", IPv6 не link-local=" + v6 + ", NAT64=" + np + "; адреса устройства не записываются; это снимок, не доказательство маршрута ByeDPI");
+                    } catch (Exception e) {
+                    audit("Диагностика сеть: не удалось получить снимок (" + e.getClass().getSimpleName() + ")");
+                    }
+                }
+            if (false && dpiMode && !skipTgStartup) {
+                final int diagGeneration = sessionStartId;
+                TelegramDiagnostic.launch(new TelegramDiagnostic.Reporter() {
+                    public boolean cancelled() {
+                        return stopping || diagGeneration != sessionStartId; }
+                    public void log(String msg) {
+                        if (!cancelled()) audit(msg); }
+                    });
+                }
+            audit("Запуск: сборка " + BuildConfig.VERSION_NAME + " (" + BuildConfig.VERSION_CODE + "), " + (SystemClock.elapsedRealtime() - startupAt) + " мс до готовности VPN; проверки Telegram при запуске " + (skipTgStartup ? "пропущены" : "включены") + ", Instagram " + (checkInstagram ? "включены" : "пропущены") + "; приложения не проверены");
+            while (!stopping) {
+                Thread.sleep(2500);
+                if (nat64Network != null) {
+                    android.net.ConnectivityManager ncm = (android.net.ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
+                    if (!nat64Prefix.equals(Nat64Android.findPrefix(ncm, nat64Network))) throw new IOException("Сеть NAT64 изменилась: перезапустите экстренный режим");
+                    }
+                if (directNetwork != null) {
+                    android.net.ConnectivityManager cm = (android.net.ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
+                    if (cm == null || !directNetwork.equals(cm.getActiveNetwork())) throw new IOException("Сеть изменилась: перезапустите экстренный режим");
+                    }
+                if (core == null || !core.isAlive() || !TProxyService.TProxyIsRunning() || (dpiMode && (bypass == null || !bypass.isAlive()))) throw new IOException(dpiMode ? "Экстренный режим остановился" : "Туннель или Xray остановился");
+                }
+            } catch (Throwable e) {
+            if (!stopping) {
+                state = "Ошибка VPN";
+                String message = e.getMessage();
+                String[] safe = {
+                    "Разрешение Android на VPN не выдано", "Не найдена конфигурация сервера", "Движок DPI не запустился; проверьте выбранный профиль", "Движок DPI не открыл локальный порт", "Xray не запустился — проверьте конфигурацию", "Xray не открыл локальный порт", "Android не создал VPN-интерфейс", "Не удалось запустить туннель", "Туннель остановился при запуске", "Xray остановился при запуске", "Движок DPI остановился при запуске", "Экстренный режим остановился", "Туннель или Xray остановился" };
+                detail = "Не удалось запустить или сохранить VPN (" + e.getClass().getSimpleName() + ")";
+                for (String item : safe) if (item.equals(message)) {
+                    detail = item;
+                    break;
+                    }
+                audit("ошибка: " + detail);
+                }
+            } finally {
+            requestShutdown(state.equals("Ошибка VPN"));
+            }
+        }
+    private void requestShutdown(boolean keepStatus) {
+        synchronized (stopLock) {
+            if (stopping) return;
+            stopping = true;
+            }
+        final int stoppingId = sessionStartId;
+        final Thread oldConnect = connectThread;
+        if (oldConnect != null && oldConnect != Thread.currentThread()) oldConnect.interrupt();
+        if (!keepStatus) {
+            state = "Отключение…";
+            detail = "Завершаю туннель";
+            updateNotification();
+            }
+        new Handler(Looper.getMainLooper()).postDelayed(() -> {
+            if (active && stopping && current == this && sessionStartId == stoppingId) {
+                state = "Отключение…"; detail = "Туннель завершает работу дольше обычного"; audit("отключение продолжается дольше 8 секунд"); }
+            }, 8000);
+        new Thread(() -> {
+            try {
+                if (oldConnect != null && oldConnect != Thread.currentThread()) {
+                    try {
+                        oldConnect.join(3000); } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt(); }
+                    }
+                synchronized (lock) {
+                    if (telegramBridge != null) {
+                        try {
+                            telegramBridge.stop(); } catch (Throwable ignored) {
+                            }
+                        telegramBridge = null; }
+                    if (tun != null) {
+                        try {
+                            tun.close(); } catch (Exception ignored) {
+                            }
+                        tun = null; }
+                    if (core != null) {
+                        try {
+                            ProcessTermination.stop(core, 1000); } catch (Exception ignored) {
+                            }
+                        core = null; }
+                    if (bypass != null) {
+                        try {
+                            ProcessTermination.stop(bypass, 1000); } catch (Exception ignored) {
+                            }
+                        bypass = null; }
+                    }
+                try {
+                    TProxyService.TProxyStopService(); } catch (Throwable e) {
+                    audit("остановка туннеля: " + e.getClass().getSimpleName()); }
+                } finally {
+                if (oldConnect != null && oldConnect != Thread.currentThread()) {
+                    boolean interrupted = false; while (oldConnect.isAlive()) {
+                        try {
+                            oldConnect.join(); } catch (InterruptedException e) {
+                            interrupted = true; }
+                        }
+                    if (interrupted) Thread.currentThread().interrupt(); }
+                connectThread = null; readVoiceTrace(); config().delete(); tunconfig().delete(); xlog().delete(); dpiLog().delete(); synchronized (voiceTraceLock) {
+                    voiceTraceCounts = null; }
+                audit("сервис VPN остановлен"); synchronized (stopLock) {
+                    current = null; selectedKey = ""; if (!keepStatus) {
+                        state = "Отключён"; detail = ""; }
+                    active = false; }
+                new Handler(Looper.getMainLooper()).post(() -> {
+                    synchronized (stopLock) {
+                        if (!active && current == null && stopping) stopSelfResult(sessionStartId); }
+                    }); }
+            }, "vpn-stop").start();
+        }
+    @Override public void onRevoke() {
+        state = "VPN отключён системой";
+        detail = "Разрешение VPN отозвано";
+        requestShutdown(true);
+        super.onRevoke();
+        }
+    @Override public void onDestroy() {
+        requestShutdown(state.equals("Ошибка VPN") || state.equals("VPN отключён системой"));
+        stopForeground(true);
+        super.onDestroy();
+        }
+    }
