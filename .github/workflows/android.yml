@@ -58,7 +58,7 @@ jobs:
           set +e
           gradle --no-daemon :app:assembleDebug 2>&1 | tee "$RUNNER_TEMP/gradle.log"
           code=${PIPESTATUS[0]}
-          grep -E "error:|e: |FAILED|What went wrong|Execution failed|Caused by|Unresolved" "$RUNNER_TEMP/gradle.log" | head -80 | while IFS= read -r line; do echo "::error::$line"; done
+          grep -E -A4 "What went wrong" ; grep -E "error:|e: |FAILED|Execution failed|Caused by|Unresolved|MissingMethod|No such|Could not" "$RUNNER_TEMP/gradle.log" | head -80 | while IFS= read -r line; do echo "::error::$line"; done
           exit $code
 
       - name: Verify debug APK structure
@@ -74,7 +74,7 @@ jobs:
           set +e
           gradle --no-daemon :app:assembleSmoke 2>&1 | tee "$RUNNER_TEMP/gradle.log"
           code=${PIPESTATUS[0]}
-          grep -E "error:|e: |FAILED|What went wrong|Execution failed|Caused by|Unresolved" "$RUNNER_TEMP/gradle.log" | head -80 | while IFS= read -r l; do echo "::error::$l"; done
+          grep -E -A4 "What went wrong" ; grep -E "error:|e: |FAILED|Execution failed|Caused by|Unresolved|MissingMethod|No such|Could not" "$RUNNER_TEMP/gradle.log" | head -80 | while IFS= read -r l; do echo "::error::$l"; done
           exit $code
 
       - name: Verify emulator smoke APK structure

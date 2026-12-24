@@ -82,10 +82,8 @@ android {
 // Variant-scoped on purpose: a shared packaging excludes mutation here
 // silently strip the .so files from the real debug APK as well.
 androidComponents {
-    beforeVariants { variantBuilder ->
-        if (variantBuilder.buildType == "smoke") {
-            variantBuilder.packaging.jniLibs.excludes.add("lib/arm64-v8a/**")
-        }
+    beforeVariants(selector().withBuildType("smoke")) { variantBuilder ->
+        variantBuilder.packaging.jniLibs.excludes.add("lib/arm64-v8a/**")
     }
 }
 
