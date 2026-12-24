@@ -50,10 +50,11 @@ android {
         // exists only so an x86_64 emulator can install and launch the app.
         // Launching the main screen does not load any native library.
         smoke {
-            initWith debug
-            ndk {
-                abiFilters.clear()
-            }
+            // NOTE: no initWith debug here — initWith shares collection
+            // instances with the debug type, and mutating them (abiFilters /
+            // packaging excludes) then corrupts the real debug APK config.
+            debuggable true
+            signingConfig signingConfigs.getByName("debug")
             packaging {
                 jniLibs {
                     excludes.add("lib/arm64-v8a/*.so")

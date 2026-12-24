@@ -62,7 +62,12 @@ jobs:
           exit $code
 
       - name: Verify debug APK structure
-        run: python3 scripts/verify_apk.py app/build/outputs/apk/debug/app-debug.apk
+        run: |
+          set +e
+          python3 scripts/verify_apk.py app/build/outputs/apk/debug/app-debug.apk 2>&1 | tee "$RUNNER_TEMP/verify.log"
+          code=${PIPESTATUS[0]}
+          grep "^FAIL" "$RUNNER_TEMP/verify.log" | while IFS= read -r l; do echo "::error::$l"; done
+          exit $code
 
       - name: Assemble emulator smoke APK (no native libs, x86_64)
         run: |
