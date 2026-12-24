@@ -18,7 +18,11 @@ This file states, per layer, what is actually verified and what is not.
   `LateProbeRetry` (fresh long re-check only after a late HTTP stall; early
   failures are not retried into a false success).
 - `assembleDebug` (+ signed `assembleRelease` when the `KEYSTORE_*` secrets
-  are configured) and `scripts/verify_apk.py` on the produced APK.
+  are configured) and `scripts/verify_apk.py` on the produced APK. The
+  emulator smoke job installs the separate `smoke` build type (same code/UI
+  with native libraries stripped) because x86_64 emulators cannot install
+  the arm64-only real APK; it proves install + main-screen launch + relaunch
+  only, never VPN functionality.
 
 Honest limits: CI has no device and no carrier network. These tests verify
 selection logic, budgets and build integrity — not any network path. Linux

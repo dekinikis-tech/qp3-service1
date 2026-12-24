@@ -45,6 +45,21 @@ android {
             minifyEnabled false
             signingConfig signingConfigs.release
         }
+        // CI emulator (x86_64) smoke build: same code/UI, native libraries
+        // stripped. The real arm64 APK is assembleDebug/Release; this variant
+        // exists only so an x86_64 emulator can install and launch the app.
+        // Launching the main screen does not load any native library.
+        smoke {
+            initWith debug
+            ndk {
+                abiFilters.clear()
+            }
+            packaging {
+                jniLibs {
+                    excludes.add("lib/arm64-v8a/*.so")
+                }
+            }
+        }
     }
 
     compileOptions {
