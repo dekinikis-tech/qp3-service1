@@ -95,7 +95,12 @@ jobs:
           done
           KS="$HOME/.android/debug.keystore"
           echo "::warning::apksigner=${APKSIGNER:-NOT-FOUND} keystore=$KS exists=$([ -f "$KS" ] && echo yes || echo no)"
-          if [ -z "$APKSIGNER" ] || [ ! -f "$KS" ]; then echo "::error::apksigner or debug keystore not found"; exit 1; fi
+          if [ ! -f "$KS" ]; then
+            mkdir -p "$(dirname "$KS")"
+            keytool -genkeypair -keystore "$KS" -storepass android -alias AndroidDebugKey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US" 2>&1 | tee "$RUNNER_TEMP/keytool.log"
+            if [ ! -f "$KS" ]; then echo "::error::could not create throwaway debug keystore"; exit 1; fi
+          fi
+          if [ -z "$APKSIGNER" ]; then echo "::error::apksigner not found"; exit 1; fi
           "$APKSIGNER" sign --ks "$KS" --ks-pass pass:android --ks-key-alias AndroidDebugKey --key-pass pass:android --out "$APK" "$APK.tmp" 2>&1 | tee "$RUNNER_TEMP/sign.log"
           code=${PIPESTATUS[0]}
           if [ "$code" -ne 0 ]; then
