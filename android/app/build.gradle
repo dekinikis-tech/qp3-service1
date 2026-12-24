@@ -87,7 +87,6 @@ androidComponents {
         }
     }
 }
-}
 
 dependencies {
     // Vendored jars from the 0.96 snapshot (OkHttp 4.x + Okio 3.6.0).
