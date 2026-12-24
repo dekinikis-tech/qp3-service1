@@ -69,7 +69,7 @@ import java.util.concurrent.*;
             out.write(new byte[] {
                 5, 1, 0, 1 });
             out.write(addr);
-            out.write((port >> > 8) & 255);
+            out.write((port >>> 8) & 255);
             out.write(port & 255);
             s.getOutputStream().write(out.toByteArray());
             byte[] hdr = read(s.getInputStream(), 4);

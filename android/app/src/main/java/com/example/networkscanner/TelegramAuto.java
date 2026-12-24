@@ -35,7 +35,7 @@ import javax.crypto.spec.SecretKeySpec;
         }
     static byte[] le(int n) {
         return new byte[] {
-            (byte) n, (byte) (n >> > 8), (byte) (n >> > 16), (byte) (n >> > 24) };
+            (byte) n, (byte) (n >>> 8), (byte) (n >>> 16), (byte) (n >>> 24) };
         }
     static Cipher aes(byte[] key, byte[] iv) throws Exception {
         Cipher c = Cipher.getInstance("AES/CTR/NoPadding");
@@ -107,7 +107,7 @@ import javax.crypto.spec.SecretKeySpec;
                 ByteArrayOutputStream msg = new ByteArrayOutputStream();
                 msg.write(new byte[ 8]);
                 long mid = (System.currentTimeMillis() / 1000L) << 32;
-                for (int i = 0; i < 8; i ++) msg.write((int) (mid >> > (8 * i)) & 255);
+                for (int i = 0; i < 8; i ++) msg.write((int) (mid >>> (8 * i)) & 255);
                 msg.write(le(20));
                 msg.write(le(0xbe7e8ef1));
                 msg.write(nonce);
@@ -150,7 +150,7 @@ import javax.crypto.spec.SecretKeySpec;
         RANDOM.nextBytes(bytes);
         char[] alphabet = "0123456789abcdef".toCharArray(), out = new char[ 32];
         for (int i = 0; i < bytes.length; i ++) {
-            out[ 2 * i] = alphabet[ (bytes[ i] & 255) >> > 4];
+            out[ 2 * i] = alphabet[ (bytes[ i] & 255) >>> 4];
             out[ 2 * i + 1] = alphabet[ bytes[ i] & 15];
             }
         return new String(out);
