@@ -111,6 +111,12 @@ guard for the scheme), and `securityLevel()` compares `security` and
   is no longer presented as a working service.
 - Journal now starts each run with the build version
   (`BuildConfig.VERSION_NAME/CODE`, `buildFeatures.buildConfig` enabled).
+- `OfficialRecoveryTest.java` was referenced by `VpnTunnelService` but missing
+  from the 0.96 snapshot (the snapshot did not compile). Reconstructed as a
+  bounded direct resPQ probe to DC4/DC1 over the protected socket, mirroring
+  `TelegramAuto`'s packet logic; report separates stages and prints no addresses.
+- The formatter that produced this tree had split the `>>>` operator into
+  `>> >` in `TelegramAuto`/`TelegramDiagnostic` (javac rejects it); fixed.
 - `../test-app/`: separate-application TUN/DNS/TCP/TLS/HTTPS stage checker
   for the real third-party path. See `TESTING.md` for what it proves and
   what still needs a device on a carrier network (real apps, playback,
