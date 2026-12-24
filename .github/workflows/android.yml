@@ -172,68 +172,77 @@ jobs:
           name: vpn-scout-apk
           path: ci-apk
 
-      - name: Install and launch in emulator (API 35)
-        uses: reactivecircus/android-emulator-runner@v2
+      - name: Set up Android SDK + emulator (API 35, x86_64)
+        uses: android-actions/setup-android@v3
         with:
-          api-level: 35
-          target: google_apis
-          arch: x86_64
-          profile: pixel_6
-          emulator-boot-timeout: 900
-          disable-animations: true
-          script: |
-            # POSIX sh only: this action runs the script under /usr/bin/sh
-            # (no PIPESTATUS/bashisms), and runner env vars may be absent.
-            # NB: no bare `set -e` around adb calls — a failing install must
-            # print its log instead of dying silently. Exit codes are
-            # captured explicitly.
-            TMP="${RUNNER_TEMP:-/tmp}"
-            echo "::warning::SMOKE pwd=$PWD GITHUB_WORKSPACE=${GITHUB_WORKSPACE:-UNSET}"
-            APK=""
-            for root in "${GITHUB_WORKSPACE:-}" "$PWD" "$HOME"; do
-              if [ -n "$root" ] && [ -d "$root/ci-apk" ]; then
-                echo "::warning::SMOKE ci-apk under $root:"
-                ls -laR "$root/ci-apk" | head -30
-                APK=$(find "$root/ci-apk" -name 'app-smoke.apk' | head -1)
-                [ -n "$APK" ] && break
-              fi
-            done
-            if [ -z "$APK" ]; then
-              echo "::error::smoke APK not found under any ci-apk root"
-              exit 1
-            fi
-            echo "::warning::SMOKE installing $APK ($(stat -c%s "$APK" 2>/dev/null || echo '?') bytes)"
-            inst=0
-            adb install -r "$APK" > "$TMP/install.log" 2>&1 || inst=$?
-            cat "$TMP/install.log"
-            if [ "$inst" -ne 0 ] || ! grep -q "Success" "$TMP/install.log"; then
-              while IFS= read -r l; do echo "::error::adb-install: $l"; done < "$TMP/install.log"
-              echo "::error::adb install failed (exit $inst)"
-              exit 1
-            fi
-            echo "::warning::SMOKE install OK"
-            echo "::warning::SMOKE launching MainActivity"
-            adb shell am start -W -n com.example.networkscanner/.MainActivity || echo "::warning::am start returned non-zero (PID check below is the gate)"
-            sleep 6
-            PID=$(adb shell pidof com.example.networkscanner || true)
-            echo "MainActivity process after launch: $PID"
-            if [ -z "$PID" ]; then echo "::error::app process not running after launch"; adb logcat -d | grep -A 25 "FATAL EXCEPTION" || true; exit 1; fi
-            SHOT="${GITHUB_WORKSPACE:-$PWD}/main-screen.png"
-            adb exec-out screencap -p > "$SHOT" || adb exec-out screencap -p > main-screen.png
-            cp "$SHOT" main-screen.png 2>/dev/null || true
-            echo "Force-stop and relaunch (process cleanup check)"
-            adb shell am force-stop com.example.networkscanner || true
-            adb shell am start -W -n com.example.networkscanner/.MainActivity || echo "::warning::am start (relaunch) returned non-zero"
+          packages: "platforms;android-35 build-tools;35.0.0 platform-tools emulator system-images;android-35;google_apis;x86_64"
+
+      - name: Boot emulator, install smoke APK and launch main screen
+        timeout-minutes: 20
+        run: |
+          set +e
+          echo "::warning::SMOKE creating AVD and booting emulator (API 35)"
+          avdmanager create avd -n smoke -k "system-images;android-35;google_apis;x86_64" --device "pixel_6" --force
+          SDK_DIR="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          EMU_BIN="$SDK_DIR/emulator/emulator"
+          [ -x "$EMU_BIN" ] || EMU_BIN=$(command -v emulator || echo emulator)
+          echo "::warning::SMOKE emulator binary: $EMU_BIN"
+          nohup "$EMU_BIN" -avd smoke -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          EMU_PID=$!
+          adb wait-for-device
+          booted=""
+          for i in $(seq 1 90); do
+            B=$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r\n')
+            if [ "$B" = "1" ]; then booted=1; break; fi
             sleep 5
-            PID=$(adb shell pidof com.example.networkscanner || true)
-            echo "MainActivity process after relaunch: $PID"
-            if [ -z "$PID" ]; then echo "::error::app process not running after relaunch"; exit 1; fi
-            if adb logcat -d | grep -q "FATAL EXCEPTION"; then
-              echo "FATAL EXCEPTION found in logcat:"
-              adb logcat -d | grep -A 25 "FATAL EXCEPTION" || true
-              exit 1
-            fi
-            echo "SMOKE OK: installed, main screen launched, survived relaunch, no fatal exception"
+          done
+          if [ -z "$booted" ]; then
+            echo "::error::emulator did not finish booting"
+            tail -50 "$RUNNER_TEMP/emulator.log" | while IFS= read -r l; do echo "::error::emu: $l"; done
+            kill $EMU_PID 2>/dev/null
+            exit 1
+          fi
+          echo "::warning::SMOKE emulator booted, installing APK"
+          APK=$(find "$GITHUB_WORKSPACE/ci-apk" -name 'app-smoke.apk' | head -1)
+          if [ -z "$APK" ]; then APK=$(find "$GITHUB_WORKSPACE/ci-apk" -name '*.apk' | head -1); fi
+          if [ -z "$APK" ]; then echo "::error::smoke APK not found under ci-apk"; ls -laR "$GITHUB_WORKSPACE/ci-apk" | head -40; kill $EMU_PID 2>/dev/null; exit 1; fi
+          echo "::warning::SMOKE installing $APK"
+          adb install -r "$APK" 2>&1 | tee "$RUNNER_TEMP/install.log"
+          inst=${PIPESTATUS[0]}
+          if [ "$inst" -ne 0 ] || ! grep -q "Success" "$RUNNER_TEMP/install.log"; then
+            grep -E "Failure|Error|error" "$RUNNER_TEMP/install.log" | while IFS= read -r l; do echo "::error::adb-install: $l"; done
+            echo "::error::adb install failed (exit $inst)"
+            kill $EMU_PID 2>/dev/null
+            exit 1
+          fi
+          echo "::warning::SMOKE install OK, launching MainActivity"
+          adb shell am start -W -n com.example.networkscanner/.MainActivity
+          sleep 6
+          PID=$(adb shell pidof com.example.networkscanner || true)
+          echo "MainActivity process after launch: $PID"
+          if [ -z "$PID" ]; then
+            echo "::error::app process not running after launch"
+            adb logcat -d | grep -A 25 "FATAL EXCEPTION" | while IFS= read -r l; do echo "::error::logcat: $l"; done
+            kill $EMU_PID 2>/dev/null
+            exit 1
+          fi
+          adb exec-out screencap -p > main-screen.png || true
+          echo "Force-stop and relaunch (process cleanup check)"
+          adb shell am force-stop com.example.networkscanner || true
+          adb shell am start -W -n com.example.networkscanner/.MainActivity
+          sleep 5
+          PID=$(adb shell pidof com.example.networkscanner || true)
+          echo "MainActivity process after relaunch: $PID"
+          if [ -z "$PID" ]; then echo "::error::app process not running after relaunch"; kill $EMU_PID 2>/dev/null; exit 1; fi
+          if adb logcat -d | grep -q "FATAL EXCEPTION"; then
+            echo "FATAL EXCEPTION found in logcat:"
+            adb logcat -d | grep -A 25 "FATAL EXCEPTION" || true
+            kill $EMU_PID 2>/dev/null
+            exit 1
+          fi
+          echo "SMOKE OK: installed, main screen launched, survived relaunch, no fatal exception"
+          kill $EMU_PID 2>/dev/null
+          exit 0
 
       - name: Upload main screen screenshot
         if: always()
