@@ -178,7 +178,7 @@ jobs:
           packages: "platforms;android-35 build-tools;35.0.0 platform-tools emulator system-images;android-35;google_apis;x86_64"
 
       - name: Boot emulator, install smoke APK and launch main screen
-        timeout-minutes: 20
+        timeout-minutes: 15
         run: |
           set +e
           echo "::warning::SMOKE creating AVD and booting emulator (API 35)"
@@ -189,16 +189,23 @@ jobs:
           echo "::warning::SMOKE emulator binary: $EMU_BIN"
           nohup "$EMU_BIN" -avd smoke -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect > "$RUNNER_TEMP/emulator.log" 2>&1 &
           EMU_PID=$!
-          adb wait-for-device
+          adb start-server 2>/dev/null || true
+          timeout 90 adb wait-for-device || echo "::warning::SMOKE wait-for-device timed out, polling boot state anyway"
           booted=""
-          for i in $(seq 1 90); do
-            B=$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r\n')
+          for i in $(seq 1 60); do
+            if ! kill -0 $EMU_PID 2>/dev/null; then
+              echo "::error::emulator process died during boot (pid $EMU_PID)"
+              tail -80 "$RUNNER_TEMP/emulator.log" | while IFS= read -r l; do echo "::error::emu: $l"; done
+              exit 1
+            fi
+            B=$(timeout 15 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r\n')
             if [ "$B" = "1" ]; then booted=1; break; fi
+            if [ $((i % 6)) -eq 0 ]; then echo "::warning::SMOKE still booting (attempt $i of 60)"; timeout 10 adb devices 2>/dev/null | tail -n +2; fi
             sleep 5
           done
           if [ -z "$booted" ]; then
-            echo "::error::emulator did not finish booting"
-            tail -50 "$RUNNER_TEMP/emulator.log" | while IFS= read -r l; do echo "::error::emu: $l"; done
+            echo "::error::emulator did not finish booting within ~6 minutes"
+            tail -80 "$RUNNER_TEMP/emulator.log" | while IFS= read -r l; do echo "::error::emu: $l"; done
             kill $EMU_PID 2>/dev/null
             exit 1
           fi
