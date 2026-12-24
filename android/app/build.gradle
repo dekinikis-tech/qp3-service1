@@ -50,16 +50,12 @@ android {
         // exists only so an x86_64 emulator can install and launch the app.
         // Launching the main screen does not load any native library.
         smoke {
-            // NOTE: no initWith debug here — initWith shares collection
-            // instances with the debug type, and mutating them (abiFilters /
-            // packaging excludes) then corrupts the real debug APK config.
+            // No initWith debug (shares config collections with debug) and no
+            // packaging{} here (build-type packaging is shared with other
+            // variants in AGP 8.7 and silently stripped .so from the real
+            // debug APK). The lib exclusion below is variant-scoped instead.
             debuggable true
             signingConfig signingConfigs.getByName("debug")
-            packaging {
-                jniLibs {
-                    excludes.add("lib/arm64-v8a/*.so")
-                }
-            }
         }
     }
 
@@ -79,6 +75,18 @@ android {
             useLegacyPackaging = true
         }
     }
+
+// Smoke variant only: remove jniLibs sources so app-smoke.apk ships without
+// native libraries (x86_64 emulator cannot install the arm64-only APK).
+// Variant-scoped on purpose: a shared packaging excludes mutation here
+// silently strip the .so files from the real debug APK as well.
+androidComponents {
+    beforeVariants { variantBuilder ->
+        if (variantBuilder.buildType == "smoke") {
+            variantBuilder.packaging.jniLibs.excludes.add("lib/arm64-v8a/**")
+        }
+    }
+}
 }
 
 dependencies {

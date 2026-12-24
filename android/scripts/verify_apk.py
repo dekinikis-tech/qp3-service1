@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """Inspect a built APK before it is sent anywhere.
 
-Usage: verify_apk.py <path-to.apk>
+Usage: verify_apk.py [--no-native] <path-to.apk>
+
+--no-native (CI emulator smoke APK): native libraries are EXPECTED to be
+absent; everything else is still required.
 
 Fails (exit 1) when required entries are missing: manifest, dex, all five
 native libraries, the dpi-xray.json asset, notification/launcher drawables.
@@ -23,10 +26,12 @@ REQUIRED_LIBS = {
 
 
 def main():
-    if len(sys.argv) != 2:
+    args = [a for a in sys.argv[1:] if a != "--no-native"]
+    expect_native = len(sys.argv[1:]) == len(args)
+    if len(args) != 1:
         print(__doc__)
         return 2
-    apk = pathlib.Path(sys.argv[1])
+    apk = pathlib.Path(args[0])
     if not apk.is_file():
         print(f"FAIL no such file: {apk}")
         return 1
@@ -44,7 +49,10 @@ def main():
     req(any(n.startswith("classes") and n.endswith(".dex") for n in names), "contains classes*.dex")
     req("assets/dpi-xray.json" in names, "contains assets/dpi-xray.json")
     for lib in sorted(REQUIRED_LIBS):
-        req(lib in names, f"contains {lib}")
+        if expect_native:
+            req(lib in names, f"contains {lib}")
+        else:
+            req(lib not in names, f"no native lib (smoke): {lib}")
     req(any("ic_stat_vpn" in n for n in names), "contains ic_stat_vpn drawable")
     req(any("ic_launcher" in n for n in names), "contains ic_launcher drawable")
 

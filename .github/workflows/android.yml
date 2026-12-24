@@ -74,7 +74,15 @@ jobs:
           set +e
           gradle --no-daemon :app:assembleSmoke 2>&1 | tee "$RUNNER_TEMP/gradle.log"
           code=${PIPESTATUS[0]}
-          grep -E "error:|e: |FAILED|What went wrong|Execution failed|Caused by|Unresolved" "$RUNNER_TEMP/gradle.log" | head -80 | while IFS= read -r line; do echo "::error::$line"; done
+          grep -E "error:|e: |FAILED|What went wrong|Execution failed|Caused by|Unresolved" "$RUNNER_TEMP/gradle.log" | head -80 | while IFS= read -r l; do echo "::error::$l"; done
+          exit $code
+
+      - name: Verify emulator smoke APK structure
+        run: |
+          set +e
+          python3 scripts/verify_apk.py --no-native app/build/outputs/apk/smoke/app-smoke.apk 2>&1 | tee "$RUNNER_TEMP/verify-smoke.log"
+          code=${PIPESTATUS[0]}
+          grep "^FAIL" "$RUNNER_TEMP/verify-smoke.log" | while IFS= read -r l; do echo "::error::$l"; done
           exit $code
 
       - name: Check whether a release keystore secret is configured
