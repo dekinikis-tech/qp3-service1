@@ -12,7 +12,7 @@ import java.util.Set;
 import org.junit.Test;
 
 public class FinalChainSelectorTest {
-    static final class FakeOps implements FinalChainSelector.Ops {
+    static class FakeOps implements FinalChainSelector.Ops {
         final Set<Integer> yPass = new HashSet<>();
         final Set<Integer> dPass = new HashSet<>();
         int lastY = Integer.MIN_VALUE, lastD = Integer.MIN_VALUE, installs = 0;
