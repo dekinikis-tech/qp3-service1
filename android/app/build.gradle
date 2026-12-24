@@ -75,6 +75,7 @@ android {
             useLegacyPackaging = true
         }
     }
+}
 
 // Smoke variant only: remove jniLibs sources so app-smoke.apk ships without
 // native libraries (x86_64 emulator cannot install the arm64-only APK).
