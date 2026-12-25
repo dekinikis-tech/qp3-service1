@@ -4,6 +4,7 @@ import java.net.*;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.function.BooleanSupplier;
+import java.nio.charset.StandardCharsets;
 /** Isolated process per (service, method). Success = two fresh unauthenticated page probes. */ final class AdaptiveProbe {
     interface Reporter {
         void log(String message);
@@ -122,7 +123,7 @@ import java.util.function.BooleanSupplier;
         writeExt(ext, 13, new byte[] { 0, 20, 4, 3, 8, 4, 4, 1, 8, 5, 8, 6, 4, 2, 2, 1, 2, 3, 2, 2 });
         writeExt(ext, 43, new byte[] { 2, 3, 4 });
         writeExt(ext, 45, new byte[] { 1, 1 });
-        byte[] suites = new byte[] { 0x13, 0x01, 0x13, 0x02, 0x13, 0x03, (byte) 0xc0, 0x2f, (byte) 0xc0, 0x30, (byte) 0xcc, (byte) 0xa9, (byte) 0xcc, (byte) 0xa8, (byte) 0xc0, 0x2b, (byte) 0xc0, 0x2c, 0x00, 0x9e, 0x00, 0x9c, 0x00, 0x33, 0x00, 0x2f };
+        byte[] suites = new byte[] { 0x13, 0x01, 0x13, 0x02, 0x13, 0x03, (byte) 0xc0, 0x2f, (byte) 0xc0, 0x30, (byte) 0xcc, (byte) 0xa9, (byte) 0xcc, (byte) 0xa8, (byte) 0xc0, 0x2b, (byte) 0xc0, 0x2c, 0x00, (byte) 0x9e, 0x00, (byte) 0x9c, 0x00, 0x33, 0x00, 0x2f };
         int bodyFixed = 2 + 32 + 1 + 2 + suites.length + 1 + 1 + 2 + ext.size();
         int padLen = Math.max(0, target - 5 - 4 - bodyFixed - 4);
         writeExt(ext, 21, new byte[padLen]);
