@@ -2,7 +2,7 @@ package com.example.networkscanner;
 import java.util.*;
 /** Laboratory plan, no server addresses or credentials. Each group is an atomic method. */ public final class ServicePlanner {
     static final String[] YOUTUBE = {
-        "youtube.com", "youtu.be", "ytimg.com", "googlevideo.com", "ggpht.com", "suggestqueries.google.com", "youtubei.googleapis.com" };
+        "youtube.com", "youtu.be", "ytimg.com", "googlevideo.com", "ggpht.com", "suggestqueries.google.com" };
     static final String[] DISCORD = {
         "discord.com", "discordapp.com", "discordapp.net", "discord.media", "discordcdn.com", "discordcdn.net" };
     static final String[] [] METHODS = {
@@ -89,6 +89,16 @@ import java.util.*;
         // under disoob #9 got past the first flight (2.4-2.5 KB) but
         // flows still died waiting-reply after 6-19s, so the gateway
         // gets the decoy-SNI mechanism instead of another split.
+        // youtubei.googleapis.com (app feed/player API) back on #9:
+        // 96072 moved it to light #2 for speed and every app flow
+        // died - large ClientHellos (1551-2046 B) reached the server
+        // with recv=0 and closed waiting-reply after 5.6-26s, while
+        // the small probe hello to www.youtube.com passes #2 fine.
+        // #9 answers slower (slow-reply rounds, retransmit-based
+        // disorder) but is the only method with observed complete
+        // youtubei flows on device (96069-96071). Working slowly
+        // beats not working at all.
+        addGroup(out, new String[] { "youtubei.googleapis.com" }, 8);
         addGroupRaw(out, new String[] { "gateway.discord.gg", "discord.gg" },
             "--split", "0+h", "--fake", "0+he", "--fake-offset", "0+h",
             "--ttl", "8", "--fake-sni", "www.google.com", "--fake-tls-mod", "orig");

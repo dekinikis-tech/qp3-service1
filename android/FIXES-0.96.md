@@ -371,6 +371,16 @@ guard for the scheme), and `securityLevel()` compares `security` and
   switches to clean hostfake flags (no embedded -Ku segments,
   first group); selection budget halved to 30s (YouTube winner
   confirms in seconds; Discord is pinned anyway).
+- 96072 dump (02:24): moving youtubei to light #2 KILLED the
+  YouTube app - every youtubei flow (large app ClientHellos
+  1551-2046 B) shows server recv=0 and close-while-waiting-reply
+  after 5.6-26s; www/googlevideo under #2 mostly work. The #2 probe
+  pass uses a ~125-byte hello and does not extrapolate to app
+  hellos. Gateway clean hostfake now matches (group=0, calls=3)
+  but still stalls at recv=519 after 18-22s. 96073: youtubei back
+  on dedicated #9 (proven complete flows, slower replies) - the
+  speed experiment is reverted for this host only; www/googlevideo
+  stay on the light selected method.
 - `../test-app/`: separate-application TUN/DNS/TCP/TLS/HTTPS stage checker
   for the real third-party path. See `TESTING.md` for what it proves and
   what still needs a device on a carrier network (real apps, playback,
