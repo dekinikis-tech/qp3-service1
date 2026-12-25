@@ -105,9 +105,9 @@ final class VideoFragmentProbe {
         }
 
     private static final String MOBILE_WATCH_URL = "https://m.youtube.com/watch?v=dQw4w9WgXcQ";
-    private static final String ALT_WATCH_URL = "https://www.youtube.com/watch?v=aqz-KE-bpKQ";
+    private static final String TV_UA = "Mozilla/5.0 (SMART-TV; Linux; Tizen 5.0) AppleWebkit/605.1.15 (KHTML, like Gecko) SamsungBrowser/4.0 TV Safari/605.1.15";
     private static final String ANDROID_UA = "com.google.android.youtube/19.47.53 (Linux; U; Android 11) gzip";
-    // Extra probe attempts (mobile-client page, second video) are spent at
+    // Extra probe attempts (mobile-client page, TV-client page) are spent at
     // most twice per app process: pair verification re-probes per candidate
     // pair, and the multi-attempt fallback must not multiply worst-case
     // startup latency. Later probes use the single desktop attempt only.
@@ -212,7 +212,9 @@ final class VideoFragmentProbe {
         // 403 to any non-JS client even on a healthy path (a real browser
         // plays through this same chain). The mobile page fetched with an
         // Android-app UA still returns direct formats for many videos, and
-        // a second long-stable Creative-Commons video is another chance.
+        // the same page fetched with a Smart-TV client UA (TV clients
+        // historically receive direct formats without a po_token) is
+        // another chance.
         // Any one >=1MiB fragment through the chain is the proof; the
         // checked/ok rejection semantics are unchanged for failures.
         if (extraAttemptsLeft > 0) {
@@ -223,7 +225,7 @@ final class VideoFragmentProbe {
         if (best.ok) return best;
         if (extraAttemptsLeft > 0) {
             extraAttemptsLeft--;
-            Outcome alt = attempt(proxy, ALT_WATCH_URL, USER_AGENT, started);
+            Outcome alt = attempt(proxy, WATCH_URL, TV_UA, started);
             if (alt.ok || (!best.checked && alt.checked) || (best.checked && alt.checked && alt.bytes > best.bytes)) best = alt;
             }
         return best;

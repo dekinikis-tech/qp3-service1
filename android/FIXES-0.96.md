@@ -216,6 +216,28 @@ guard for the scheme), and `securityLevel()` compares `security` and
   because every previous CI build carried a different ephemeral
   debug signature. The signing key/cert lives only in repository
   secrets — never committed (this repo is public).
+- Device journal 20:30 (Wi-Fi, build 96060 from the rolling release):
+  the tunnel itself forwards fine (gstatic 204 in 53 ms, YouTube page
+  302, thumbnail 206 complete, DNS answers) and Discord passed
+  preliminary selection with several methods on Wi-Fi, yet the
+  YouTube/Discord apps still loaded nothing on Wi-Fi and mobile
+  alike, and the video probe got HTTP 403 on every attempt while a
+  real browser had played video through this same chain earlier.
+  Two separate walls: (1) apps stall on QUIC/UDP 443, so on top of
+  ByeDPI's `--drop-quic` group the Xray config now blackholes
+  UDP/443 at routing level (first rule, dedicated blackhole
+  outbound), forcing TCP fallback for every app regardless of proxy
+  QUIC handling; non-QUIC UDP is untouched. (2) The Discord host
+  list had `discordcdn.com` — the real CDN is `discordcdn.net`
+  (media/images timed out in final diagnostics) — added. The video
+  probe's 403s are googlevideo rejecting SABR playback URLs that
+  lack a browser-computed po_token (an HTTP-layer refusal, not a
+  DPI blackhole: 0 bytes with an instant 403 on a chain whose page
+  and image probes pass), so the second-video attempt was replaced
+  by a Smart-TV-UA fetch of the same watch page, whose client
+  historically receives direct formats. Telegram bridge working on
+  Wi-Fi but not mobile is a separate path (own probe engine/DC
+  reachability) and is not claimed fixed.
 - `../test-app/`: separate-application TUN/DNS/TCP/TLS/HTTPS stage checker
   for the real third-party path. See `TESTING.md` for what it proves and
   what still needs a device on a carrier network (real apps, playback,

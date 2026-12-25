@@ -4,7 +4,7 @@ import java.util.*;
     static final String[] YOUTUBE = {
         "youtube.com", "youtu.be", "ytimg.com", "googlevideo.com", "ggpht.com", "youtubei.googleapis.com" };
     static final String[] DISCORD = {
-        "discord.com", "discord.gg", "discordapp.com", "discordapp.net", "discord.media", "discordcdn.com" };
+        "discord.com", "discord.gg", "discordapp.com", "discordapp.net", "discord.media", "discordcdn.com", "discordcdn.net" };
     static final String[] [] METHODS = {
         {
             "--split", "1+s", "--disorder", "3+s", "--oob", "1+s" }, {
