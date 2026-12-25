@@ -351,8 +351,12 @@ final class AppUpdater {
                 session.fsync(out);
                 }
             Intent intent = new Intent(context, AppUpdateReceiver.class);
+            // PackageInstaller requires a MUTABLE status receiver: the
+            // system fills the result extras into it (immutable throws
+            // "The commit() status receiver should come from a mutable
+            // Pendingintent" at commit time, device journal 22:4x).
             android.app.PendingIntent pending = android.app.PendingIntent.getBroadcast(context, 0, intent,
-                    android.app.PendingIntent.FLAG_UPDATE_CURRENT | android.app.PendingIntent.FLAG_IMMUTABLE);
+                    android.app.PendingIntent.FLAG_UPDATE_CURRENT | android.app.PendingIntent.FLAG_MUTABLE);
             session.commit(pending.getIntentSender());
             } finally {
             session.close();

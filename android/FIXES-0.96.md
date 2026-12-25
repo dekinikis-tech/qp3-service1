@@ -270,6 +270,13 @@ guard for the scheme), and `securityLevel()` compares `security` and
   TLS failures and partial 2xx bodies still reject the pair; the
   journal continues to print the strict fragment verdict (403,
   0 bytes) verbatim and claims nothing beyond connection survival.
+- In-app install fix: PackageInstaller.commit() requires the status
+  receiver PendingIntent to be MUTABLE (the system fills result
+  extras into it); FLAG_IMMUTABLE made every in-app update fail at
+  commit time with "The commit() status receiver should come from a
+  mutable Pendingintent" (device journal). Switched to FLAG_MUTABLE.
+  Previous "successful" updates were manual installs from the
+  release page.
 - `../test-app/`: separate-application TUN/DNS/TCP/TLS/HTTPS stage checker
   for the real third-party path. See `TESTING.md` for what it proves and
   what still needs a device on a carrier network (real apps, playback,
