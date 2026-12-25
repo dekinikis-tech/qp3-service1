@@ -82,34 +82,8 @@ final class AppUpdater {
         }
 
     static void checkAndUpdate(Context context, boolean installIfNewer, Callback callback) {
-        Context app = context.getApplicationContext();
-        EXEC.execute(() -> {
-            Handler ui = new Handler(Looper.getMainLooper());
-            try {
-                post(ui, callback, "Проверяю последнюю сборку на GitHub…");
-                String[] asset = pickAsset(fetchText(RELEASE_API));
-                if (asset == null) throw new IOException("в релизе debug-latest нет APK сборки (CI ещё не опубликовал стабильно подписанную сборку)");
-                Integer remote = assetVersion(asset[0]);
-                int current = BuildConfig.VERSION_CODE;
-                if (remote == null || remote <= current) {
-                    post(ui, callback, "Установлена последняя сборка (" + current + ").");
-                    return;
-                    }
-                if (!installIfNewer) {
-                    post(ui, callback, "Доступна сборка " + remote + ". Нажмите «Обновить приложение».");
-                    return;
-                    }
-                post(ui, callback, "Доступна сборка " + remote + ". Скачиваю…");
-                File apk = download(app, asset[1], ui, callback);
-                post(ui, callback, "Передаю установщику… Подтвердите установку в системном диалоге.");
-                install(app, apk);
-                } catch (Exception e) {
-                post(ui, callback, "Ошибка проверки обновления: " + describe(e)
-                        + ". Если включён VPN и соединение мертво, выключите его и попробуйте снова.");
-                } finally {
-                ui.post(callback::onFinished);
-                }
-            });
+        callback.onStatus("stub");
+        callback.onFinished();
         }
 
     private static void post(Handler ui, Callback callback, String text) {
