@@ -59,10 +59,8 @@ import java.util.function.BooleanSupplier;
             boolean ok = false;
             try {
                 ok = youtubeiProbe(binary, method, cancelled) && youtubeiProbe(binary, method, cancelled);
-                } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                ok = false;
                 } catch (Exception e) {
+                if (e instanceof InterruptedException) Thread.currentThread().interrupt();
                 if (!cancelled.getAsBoolean()) reporter.log("Подбор youtubei (большой ClientHello) #" + (method + 1) + ": ошибка " + e.getClass().getSimpleName());
                 ok = false;
                 }
