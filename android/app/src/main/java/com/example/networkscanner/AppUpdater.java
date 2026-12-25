@@ -161,7 +161,6 @@ final class AppUpdater {
         PackageInstaller installer = context.getPackageManager().getPackageInstaller();
         PackageInstaller.SessionParams params = new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
         params.setAppPackageName(context.getPackageName());
-        params.setInstallReason(PackageInstaller.INSTALL_REASON_USER);
         int sessionId = installer.createSession(params);
         // BISECT: commit half removed
         }
