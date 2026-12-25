@@ -21,6 +21,13 @@ import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.io.RandomAccessFile;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Future;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -136,7 +143,7 @@ final class AppUpdater {
         ui.post(() -> callback.onStatus(text));
         }
 
-    private static String describe(Exception e) {
+    private static String describe(Throwable e) {
         String message = e.getMessage();
         return message == null || message.isEmpty() ? e.getClass().getSimpleName() : message;
         }
@@ -167,11 +174,66 @@ final class AppUpdater {
             }
         }
 
+    /**
+     * GET following redirects manually so the Range header survives the
+     * redirect to the asset CDN (HttpURLConnection drops custom headers
+     * on redirect, which would silently defeat segmented download).
+     * Caller disconnects the returned connection.
+     */
+    private static HttpURLConnection openGet(String url, String range) throws IOException {
+        String current = url;
+        for (int hop = 0; hop < 6; hop++) {
+            HttpURLConnection c = (HttpURLConnection) new URL(current).openConnection();
+            c.setInstanceFollowRedirects(false);
+            c.setConnectTimeout(15000);
+            c.setReadTimeout(30000);
+            c.setRequestProperty("User-Agent", "VPNScout-Updater");
+            if (range != null) c.setRequestProperty("Range", range);
+            int code = c.getResponseCode();
+            if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
+                String location = c.getHeaderField("Location");
+                c.disconnect();
+                if (location == null) throw new IOException("HTTP " + code + " без адреса перенаправления");
+                current = new URL(new URL(current), location).toString();
+                continue;
+                }
+            return c;
+            }
+        throw new IOException("слишком много перенаправлений");
+        }
+
+    private static long parseTotal(String contentRange) {
+        if (contentRange == null) return -1;
+        int slash = contentRange.lastIndexOf('/');
+        if (slash < 0) return -1;
+        try {
+            return Long.parseLong(contentRange.substring(slash + 1).trim());
+            } catch (NumberFormatException e) {
+            return -1;
+            }
+        }
+
     private static File download(Context context, String url, Handler ui, Callback callback) throws IOException {
-        HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
-        c.setConnectTimeout(15000);
-        c.setReadTimeout(30000);
-        c.setRequestProperty("User-Agent", "VPNScout-Updater");
+        // Probe with a 1-byte range: if the CDN honours Range (206 +
+        // Content-Range total), download in 4 parallel segments. A single
+        // flow to the GitHub asset CDN was throttled to tens of KB/s by
+        // the carrier path (an 18 MB update took minutes); parallel
+        // ranges multiply that per-flow ceiling. Any doubt about range
+        // support falls back to the previous single-stream download.
+        try {
+            HttpURLConnection probe = openGet(url, "bytes=0-0");
+            try {
+                if (probe.getResponseCode() == 206) {
+                    long total = parseTotal(probe.getHeaderField("Content-Range"));
+                    if (total > 0) return downloadSegmented(context, url, total, ui, callback);
+                    }
+                } finally {
+                probe.disconnect();
+                }
+            } catch (IOException probeFailed) {
+            // fall through to the single-stream path
+            }
+        HttpURLConnection c = openGet(url, null);
         try {
             int code = c.getResponseCode();
             if (code != 200) throw new IOException("HTTP " + code + " при скачивании APK");
@@ -201,6 +263,78 @@ final class AppUpdater {
             } finally {
             c.disconnect();
             }
+        }
+
+    private static File downloadSegmented(Context context, String url, long total, Handler ui, Callback callback) throws IOException {
+        File apk = new File(context.getCacheDir(), "update.apk");
+        if (apk.exists()) apk.delete();
+        final int segments = 4;
+        final long segLen = (total + segments - 1) / segments;
+        final AtomicLong doneBytes = new AtomicLong();
+        final AtomicBoolean failed = new AtomicBoolean();
+        final long[] lastPosted = { -1 };
+        try (RandomAccessFile preparer = new RandomAccessFile(apk, "rw")) {
+            preparer.setLength(total);
+            }
+        ExecutorService pool = Executors.newFixedThreadPool(segments);
+        List<Future<?>> futures = new ArrayList<>();
+        try {
+            for (int i = 0; i < segments; i++) {
+                final long start = i * segLen;
+                final long end = Math.min(total - 1, start + segLen - 1);
+                if (start > end) continue;
+                futures.add(pool.submit(() -> {
+                    HttpURLConnection c = openGet(url, "bytes=" + start + "-" + end);
+                    try {
+                        int code = c.getResponseCode();
+                        if (code != 206) throw new IOException("HTTP " + code + " на сегменте " + start);
+                        try (InputStream in = c.getInputStream(); RandomAccessFile raf = new RandomAccessFile(apk, "rw")) {
+                            raf.seek(start);
+                            byte[] buf = new byte[65536];
+                            long remaining = end - start + 1;
+                            while (remaining > 0 && !failed.get()) {
+                                int n = in.read(buf, 0, (int) Math.min(buf.length, remaining));
+                                if (n < 0) break;
+                                raf.write(buf, 0, n);
+                                remaining -= n;
+                                long done = doneBytes.addAndGet(n);
+                                long pct = done * 100 / total;
+                                synchronized (lastPosted) {
+                                    if (pct != lastPosted[0]) {
+                                        lastPosted[0] = pct;
+                                        post(ui, callback, "Скачивание… " + pct + "% (" + (done >> 20) + " из " + (total >> 20) + " МБ)");
+                                        }
+                                    }
+                                }
+                            if (remaining > 0) throw new IOException("сегмент " + start + " оборвался");
+                            raf.getFD().sync();
+                            }
+                        } finally {
+                        c.disconnect();
+                        }
+                    return null;
+                    }));
+                }
+            for (Future<?> f : futures) {
+                try {
+                    f.get();
+                    } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    failed.set(true);
+                    throw new IOException("скачивание прервано");
+                    } catch (ExecutionException e) {
+                    failed.set(true);
+                    throw new IOException(describe(e.getCause()));
+                    }
+                }
+            } finally {
+            pool.shutdownNow();
+            }
+        if (doneBytes.get() != total) {
+            apk.delete();
+            throw new IOException("скачано " + doneBytes.get() + " из " + total + " байт");
+            }
+        return apk;
         }
 
     private static void install(Context context, File apk) throws IOException {

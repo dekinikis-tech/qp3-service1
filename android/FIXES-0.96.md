@@ -244,6 +244,15 @@ guard for the scheme), and `securityLevel()` compares `security` and
   build. The publish step now deletes existing release assets before
   uploading, and pickAsset selects the highest versionCode among all
   matches regardless of order.
+- Updater download speed: a full 18 MB update took ~5 minutes on the
+  device (~55 KB/s single flow to the GitHub asset CDN, a per-flow
+  throttle on the carrier path; the updater intentionally bypasses
+  the tunnel). The download now probes with a 1-byte Range request
+  and, when the CDN honours it (206 + Content-Range), fetches four
+  parallel segments written at offsets into a pre-sized file, with
+  manual redirect following so Range survives the CDN redirect; any
+  doubt falls back to the previous single-stream download. Settings
+  panel also hints to update over Wi-Fi with the VPN off.
 - `../test-app/`: separate-application TUN/DNS/TCP/TLS/HTTPS stage checker
   for the real third-party path. See `TESTING.md` for what it proves and
   what still needs a device on a carrier network (real apps, playback,

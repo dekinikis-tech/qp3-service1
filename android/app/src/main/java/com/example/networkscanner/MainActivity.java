@@ -528,6 +528,7 @@ public class MainActivity extends Activity {
         updateStatus.setLayoutParams(usp);
         Button update = action("Обновить приложение", 0xff303c59, 0xffecf2ff);
         updateBox.addView(update, space(10));
+        label(updateBox, "Совет: апдейтер качает напрямую с GitHub (не через туннель), быстрее всего — по Wi-Fi при выключенном VPN.", 12, 0xff94a6c6, false);
         update.setOnClickListener(v -> {
             if (!AppUpdater.canInstall(this)) {
                 AppUpdater.requestInstallPermission(this);
