@@ -58,14 +58,34 @@ final class AppUpdater {
             }
         }
 
-    /** Returns {assetName, downloadUrl} for the updater APK in a release JSON body, or null. */
+    /**
+     * Returns {assetName, downloadUrl} for the newest updater APK in a
+     * release JSON body, or null. Old assets may linger in the release
+     * (each build has a unique versionCode filename), so the highest
+     * versionCode wins rather than the first match.
+     */
     static String[] pickAsset(String releaseJson) {
         if (releaseJson == null) return null;
+        String[] best = null;
+        int bestVersion = -1;
         Matcher m = ASSET_PATTERN.matcher(releaseJson);
-        if (m.find()) return new String[] { m.group(1), m.group(2) };
+        while (m.find()) {
+            Integer v = assetVersion(m.group(1));
+            if (v != null && v > bestVersion) {
+                bestVersion = v;
+                best = new String[] { m.group(1), m.group(2) };
+                }
+            }
+        if (best != null) return best;
         Matcher u = ASSET_URL_PATTERN.matcher(releaseJson);
-        if (u.find()) return new String[] { u.group(2), u.group(1) };
-        return null;
+        while (u.find()) {
+            Integer v = assetVersion(u.group(2));
+            if (v != null && v > bestVersion) {
+                bestVersion = v;
+                best = new String[] { u.group(2), u.group(1) };
+                }
+            }
+        return best;
         }
 
     // ---- device side ----

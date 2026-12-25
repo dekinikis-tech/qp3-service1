@@ -43,6 +43,22 @@ public class AppUpdaterTest {
         }
 
     @Test
+    public void pickAssetPicksHighestVersion() {
+        String olderFirst = "{\"assets\":["
+                + "{\"name\":\"vpn-scout-96060.apk\",\"browser_download_url\":\"https://example.com/vpn-scout-96060.apk\"},"
+                + "{\"name\":\"vpn-scout-96061.apk\",\"browser_download_url\":\"https://example.com/vpn-scout-96061.apk\"}]}";
+        String[] hit = AppUpdater.pickAsset(olderFirst);
+        assertNotNull(hit);
+        assertEquals("vpn-scout-96061.apk", hit[0]);
+        String newerFirst = "{\"assets\":["
+                + "{\"name\":\"vpn-scout-96061.apk\",\"browser_download_url\":\"https://example.com/vpn-scout-96061.apk\"},"
+                + "{\"name\":\"vpn-scout-96060.apk\",\"browser_download_url\":\"https://example.com/vpn-scout-96060.apk\"}]}";
+        hit = AppUpdater.pickAsset(newerFirst);
+        assertNotNull(hit);
+        assertEquals("vpn-scout-96061.apk", hit[0]);
+        }
+
+    @Test
     public void pickAssetNullWhenAbsent() {
         assertNull(AppUpdater.pickAsset(null));
         assertNull(AppUpdater.pickAsset("{\"assets\":[]}"));

@@ -116,6 +116,9 @@ jobs:
           if ! gh release view debug-latest >/dev/null 2>&1; then
             gh release create debug-latest --prerelease --title "VPN Scout debug build (rolling)" --notes "Rolling stable-signed build for the in-app updater; the single APK asset is replaced on every push. versionCode $SCOUT_VERSION_CODE (run $GITHUB_RUN_NUMBER, commit $GITHUB_SHA)."
           fi
+          for aid in $(gh api "repos/$GITHUB_REPOSITORY/releases/tags/debug-latest" --jq '.assets[].id' 2>/dev/null); do
+            gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/assets/$aid" >/dev/null 2>&1 || true
+          done
           gh release upload debug-latest "$OUT" --clobber
           code=$?
           if [ "$code" -ne 0 ]; then echo "::error::rolling release upload failed"; exit 1; fi

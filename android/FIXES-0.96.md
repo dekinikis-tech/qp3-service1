@@ -238,6 +238,12 @@ guard for the scheme), and `securityLevel()` compares `security` and
   historically receives direct formats. Telegram bridge working on
   Wi-Fi but not mobile is a separate path (own probe engine/DC
   reachability) and is not claimed fixed.
+- Release hygiene: every CI run uploads vpn-scout-<versionCode>.apk
+  under a new name, so stale assets accumulated in debug-latest and
+  the updater (first regex match) would have stuck on the oldest
+  build. The publish step now deletes existing release assets before
+  uploading, and pickAsset selects the highest versionCode among all
+  matches regardless of order.
 - `../test-app/`: separate-application TUN/DNS/TCP/TLS/HTTPS stage checker
   for the real third-party path. See `TESTING.md` for what it proves and
   what still needs a device on a carrier network (real apps, playback,
