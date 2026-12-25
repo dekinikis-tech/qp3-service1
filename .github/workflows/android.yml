@@ -90,6 +90,11 @@ jobs:
             exit 0
           fi
           printf '%s' "$SCOUT_SIGNING_PEM" | tr -d '\r' > "$RUNNER_TEMP/scout.pem"
+          echo "::warning::pem-bytes=$(wc -c < "$RUNNER_TEMP/scout.pem") first=[$(head -1 "$RUNNER_TEMP/scout.pem")]"
+          openssl x509 -in "$RUNNER_TEMP/scout.pem" -noout -subject -fingerprint -sha256 2>&1 | head -3 | while IFS= read -r l; do echo "::warning::pem-cert: $l"; done
+          openssl pkey -in "$RUNNER_TEMP/scout.pem" -noout -check 2>&1 | head -2 | while IFS= read -r l; do echo "::warning::pem-key: $l"; done
+          openssl x509 -in "$RUNNER_TEMP/scout.pem" -outform DER -out "$RUNNER_TEMP/scout-cert.der" 2>/dev/null || { echo "::error::sign: cert is not parseable PEM (secret corrupted during paste?)"; exit 1; }
+          openssl pkcs8 -topk8 -nocrypt -in "$RUNNER_TEMP/scout.pem" -outform DER -out "$RUNNER_TEMP/scout-key.der" 2>/dev/null || { echo "::error::sign: key is not parseable PEM (secret corrupted during paste?)"; exit 1; }
           APKSIGNER=""
           for d in "${ANDROID_HOME:-}" "${ANDROID_SDK_ROOT:-}" "$HOME/Android/Sdk" "/usr/local/lib/android/sdk"; do
             if [ -n "$d" ] && [ -d "$d/build-tools" ]; then
@@ -99,7 +104,7 @@ jobs:
           done
           if [ -z "$APKSIGNER" ]; then echo "::error::apksigner not found"; exit 1; fi
           OUT="$RUNNER_TEMP/vpn-scout-$SCOUT_VERSION_CODE.apk"
-          "$APKSIGNER" sign --key "$RUNNER_TEMP/scout.pem" --cert "$RUNNER_TEMP/scout.pem" --out "$OUT" app/build/outputs/apk/debug/app-debug.apk 2>&1 | tee "$RUNNER_TEMP/stable-sign.log"
+          "$APKSIGNER" sign --key "$RUNNER_TEMP/scout-key.der" --cert "$RUNNER_TEMP/scout-cert.der" --out "$OUT" app/build/outputs/apk/debug/app-debug.apk 2>&1 | tee "$RUNNER_TEMP/stable-sign.log"
           code=${PIPESTATUS[0]}
           if [ "$code" -ne 0 ]; then
             grep -iE "error|exception|failed|invalid" "$RUNNER_TEMP/stable-sign.log" | cut -c1-220 | head -10 | while IFS= read -r l; do echo "::error::sign: $l"; done
