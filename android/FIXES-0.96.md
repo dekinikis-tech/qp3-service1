@@ -186,6 +186,22 @@ guard for the scheme), and `securityLevel()` compares `security` and
   and the final chain both spawn libscoutfast.so, which supports all
   of these flags (verified against the binary's own --help strings);
   the older libbyedpi_probe.so (Telegram only) is untouched.
+- Device journal 15:36: Discord passed preliminary selection for the
+  first time via the new hostfake method #9 (ya.ru decoy) and answered
+  through the final chain (page 200 complete, Gateway API 206); voice
+  remains unconfirmed. The same journal explains the app-vs-browser
+  split: YouTube played in the browser through the chain while the
+  YouTube app loaded nothing at all. The app prefers QUIC and the
+  carrier blackholes UDP 443, so it stalls instead of falling back to
+  TCP; the browser falls back quickly. The final ByeDPI command now
+  ends with a `-Kq --drop-quic` group: QUIC Initials are dropped in
+  userspace, forcing every app onto TCP, while non-QUIC UDP (Discord
+  voice ranges, DNS) is untouched. Separately, the video probe's
+  persistent HTTP 403 on a chain where a real browser demonstrably
+  plays video points at SABR/po_token gating of desktop watch-page
+  URLs, so the probe now also tries the mobile page with an
+  Android-app UA and a second stable video (budgeted to two extra
+  attempts per process; the >=1 MiB fragment requirement is unchanged).
 - `../test-app/`: separate-application TUN/DNS/TCP/TLS/HTTPS stage checker
   for the real third-party path. See `TESTING.md` for what it proves and
   what still needs a device on a carrier network (real apps, playback,

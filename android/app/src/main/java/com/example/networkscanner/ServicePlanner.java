@@ -54,6 +54,15 @@ import java.util.*;
         ArrayList < String > out = new ArrayList < > (Arrays.asList(engine, "--ip", "127.0.0.1", "--port", Integer.toString(port)));
         addGroup(out, YOUTUBE, youtube);
         addGroup(out, DISCORD, discord);
+        // The carrier blackholes UDP 443 and the YouTube/Discord apps
+        // prefer QUIC: with QUIC Initials silently dropped by the carrier
+        // the apps stall and load nothing, while a browser falls back to
+        // TCP quickly and plays fine through the same chain (device
+        // journal 15:36). Dropping QUIC Initials here in userspace forces
+        // the TCP fallback for every app; non-QUIC UDP (Discord voice
+        // ranges, DNS) matches other groups and is unaffected.
+        out.add("-Kq");
+        out.add("--drop-quic");
         return out;
         }
     }

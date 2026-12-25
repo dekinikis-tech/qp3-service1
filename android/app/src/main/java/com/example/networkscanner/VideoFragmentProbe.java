@@ -104,19 +104,28 @@ final class VideoFragmentProbe {
         long bytes = 0;
         }
 
-    private static FragmentResult fetchFragment(String url, Proxy proxy, String cookie, boolean ranged) throws IOException {
+    private static final String MOBILE_WATCH_URL = "https://m.youtube.com/watch?v=dQw4w9WgXcQ";
+    private static final String ALT_WATCH_URL = "https://www.youtube.com/watch?v=aqz-KE-bpKQ";
+    private static final String ANDROID_UA = "com.google.android.youtube/19.47.53 (Linux; U; Android 11) gzip";
+    // Extra probe attempts (mobile-client page, second video) are spent at
+    // most twice per app process: pair verification re-probes per candidate
+    // pair, and the multi-attempt fallback must not multiply worst-case
+    // startup latency. Later probes use the single desktop attempt only.
+    private static int extraAttemptsLeft = 2;
+
+    private static FragmentResult fetchFragment(String url, Proxy proxy, String cookie, boolean ranged, String ua, String referer) throws IOException {
         HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection(proxy);
         FragmentResult result = new FragmentResult();
         try {
             c.setConnectTimeout(8000);
             c.setReadTimeout(10000);
             c.setUseCaches(false);
-            // Same browser identity as the watch-page fetch: playback URLs
-            // are issued for that client, and a bare Java UA / missing
-            // cookies / missing Referer gets an HTTP 403 from googlevideo
-            // even when the network path itself is fine.
-            c.setRequestProperty("User-Agent", USER_AGENT);
-            c.setRequestProperty("Referer", WATCH_URL);
+            // Same client identity as the page fetch that issued the URL:
+            // playback URLs are issued for that client, and a bare Java UA
+            // / missing cookies / missing Referer gets an HTTP 403 from
+            // googlevideo even when the network path itself is fine.
+            c.setRequestProperty("User-Agent", ua);
+            c.setRequestProperty("Referer", referer);
             if (cookie != null) c.setRequestProperty("Cookie", cookie);
             if (ranged) c.setRequestProperty("Range", "bytes=0-" + (RANGE_MAX - 1));
             result.code = c.getResponseCode();
@@ -137,20 +146,18 @@ final class VideoFragmentProbe {
             }
         }
 
-    static Outcome probe(int proxyPort) {
-        long started = System.nanoTime();
+    private static Outcome attempt(Proxy proxy, String watchUrl, String ua, long started) {
         String stage = "загрузка страницы видео";
         boolean urlObtained = false;
         long bytes = 0;
         int code = -1;
-        Proxy proxy = new Proxy(Proxy.Type.HTTP, new InetSocketAddress("127.0.0.1", proxyPort));
         HttpURLConnection c = null;
         try {
-            c = (HttpURLConnection) new URL(WATCH_URL).openConnection(proxy);
+            c = (HttpURLConnection) new URL(watchUrl).openConnection(proxy);
             c.setConnectTimeout(8000);
             c.setReadTimeout(8000);
             c.setUseCaches(false);
-            c.setRequestProperty("User-Agent", USER_AGENT);
+            c.setRequestProperty("User-Agent", ua);
             c.setRequestProperty("Accept-Language", "en-US,en;q=0.9");
             code = c.getResponseCode();
             if (code != 200) return new Outcome(false, false, 0, code, elapsed(started), stage + ": HTTP " + code);
@@ -167,7 +174,7 @@ final class VideoFragmentProbe {
             if (url == null) return new Outcome(false, false, 0, -1, elapsed(started), "ссылка на видео не найдена в странице");
             urlObtained = true;
             stage = "запрос фрагмента видео";
-            FragmentResult ranged = fetchFragment(url, proxy, cookie, true);
+            FragmentResult ranged = fetchFragment(url, proxy, cookie, true, ua, watchUrl);
             code = ranged.code;
             bytes = ranged.bytes;
             if (!videoOk(code, bytes)) {
@@ -175,7 +182,7 @@ final class VideoFragmentProbe {
                 // signature for; a plain capped download is the same proof
                 // of sustained transfer. One bounded second attempt only.
                 stage = "запрос фрагмента видео без диапазона";
-                FragmentResult plain = fetchFragment(url, proxy, cookie, false);
+                FragmentResult plain = fetchFragment(url, proxy, cookie, false, ua, watchUrl);
                 if (plain.bytes > bytes) {
                     code = plain.code;
                     bytes = plain.bytes;
@@ -193,6 +200,33 @@ final class VideoFragmentProbe {
             } finally {
             if (c != null) c.disconnect();
             }
+        }
+
+    static Outcome probe(int proxyPort) {
+        long started = System.nanoTime();
+        Proxy proxy = new Proxy(Proxy.Type.HTTP, new InetSocketAddress("127.0.0.1", proxyPort));
+        Outcome best = attempt(proxy, WATCH_URL, USER_AGENT, started);
+        if (best.ok) return best;
+        // Desktop watch pages increasingly expose only SABR playback URLs
+        // that need a po_token computed by browser JS; those answer HTTP
+        // 403 to any non-JS client even on a healthy path (a real browser
+        // plays through this same chain). The mobile page fetched with an
+        // Android-app UA still returns direct formats for many videos, and
+        // a second long-stable Creative-Commons video is another chance.
+        // Any one >=1MiB fragment through the chain is the proof; the
+        // checked/ok rejection semantics are unchanged for failures.
+        if (extraAttemptsLeft > 0) {
+            extraAttemptsLeft--;
+            Outcome mobile = attempt(proxy, MOBILE_WATCH_URL, ANDROID_UA, started);
+            if (mobile.ok || (!best.checked && mobile.checked)) best = mobile;
+            }
+        if (best.ok) return best;
+        if (extraAttemptsLeft > 0) {
+            extraAttemptsLeft--;
+            Outcome alt = attempt(proxy, ALT_WATCH_URL, USER_AGENT, started);
+            if (alt.ok || (!best.checked && alt.checked) || (best.checked && alt.checked && alt.bytes > best.bytes)) best = alt;
+            }
+        return best;
         }
 
     private static long elapsed(long started) {
