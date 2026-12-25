@@ -2,9 +2,9 @@ package com.example.networkscanner;
 import java.util.*;
 /** Laboratory plan, no server addresses or credentials. Each group is an atomic method. */ public final class ServicePlanner {
     static final String[] YOUTUBE = {
-        "youtube.com", "youtu.be", "ytimg.com", "googlevideo.com", "ggpht.com", "youtubei.googleapis.com" };
+        "youtube.com", "youtu.be", "ytimg.com", "googlevideo.com", "ggpht.com", "suggestqueries.google.com" };
     static final String[] DISCORD = {
-        "discord.com", "discord.gg", "discordapp.com", "discordapp.net", "discord.media", "discordcdn.com", "discordcdn.net" };
+        "discord.com", "discordapp.com", "discordapp.net", "discord.media", "discordcdn.com", "discordcdn.net" };
     static final String[] [] METHODS = {
         {
             "--split", "1+s", "--disorder", "3+s", "--oob", "1+s" }, {
@@ -62,6 +62,21 @@ import java.util.*;
         // through Xray then also exercises the fallback.
         addGroup(out, YOUTUBE, youtube < 0 ? 1 : youtube);
         addGroup(out, DISCORD, discord < 0 ? 8 : discord);
+        // App-specific endpoints get the strong disoob cascade (#9)
+        // regardless of the page-selected method. The browser-proven
+        // light YouTube method (#2) is only probe-evidenced for
+        // www.youtube.com; the app home feed goes to
+        // youtubei.googleapis.com and Discord chat rides the
+        // gateway.discord.gg websocket, both with large app
+        // ClientHellos the light methods were never measured against
+        // (96067 dump: suggestqueries/redirector flows stalling in
+        // the catch-all group, gateway recv=517 stalls). #9 is the
+        // only method with observed full final-chain successes
+        // (Discord page 200 at 22:21, Gateway API 206 in the 96068
+        // journal), so it is the evidenced strong choice here; the
+        // hostfake methods #10-#14 never passed a probe on device.
+        addGroup(out, new String[] { "youtubei.googleapis.com" }, 8);
+        addGroup(out, new String[] { "gateway.discord.gg", "discord.gg" }, 8);
         // The carrier blackholes UDP 443 and the YouTube/Discord apps
         // prefer QUIC. Silent drops (carrier blackhole, ByeDPI
         // --drop-quic, an Xray blackhole rule) left the apps hanging:

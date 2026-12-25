@@ -320,6 +320,16 @@ guard for the scheme), and `securityLevel()` compares `security` and
   Discord #9) for unconfirmed services instead of no group.
   Diagnostics (-x1/access log) kept for one verification run; apps
   still not claimed fixed until the device retest.
+- 96068 journal (00:43) interim reading: header confirms UDP/443 no
+  longer blackholed; Discord Gateway API probe completed (206/35 B,
+  696 ms) under the #9 fallback while the discord.com page probe
+  timed out just before it - the fallback path works intermittently.
+  The pasted journal was copied before shutdown, so the access/ByeDPI
+  dumps were not in it. Regardless, app-only endpoints are split out
+  of the page-method groups: youtubei.googleapis.com (app feed) and
+  gateway.discord.gg (Discord websocket) now always use method #9;
+  suggestqueries.google.com (seen stalling in the 96067 dump) joins
+  the YouTube host list. Still not claimed fixed until apps work.
 - `../test-app/`: separate-application TUN/DNS/TCP/TLS/HTTPS stage checker
   for the real third-party path. See `TESTING.md` for what it proves and
   what still needs a device on a carrier network (real apps, playback,
