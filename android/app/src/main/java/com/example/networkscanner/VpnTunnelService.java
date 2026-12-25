@@ -492,7 +492,16 @@ import hev.htproxy.TProxyService;
                         }
                     checkStopped();
                     if (!videoCache[0].checked) return true;
-                    return videoCache[0].ok;
+                    // An HTTP error response (403/404) from googlevideo
+                    // proves the playback flow reached the server through
+                    // this desync pair; a timeout/TLS failure means DPI
+                    // killed it, which is what this gate exists to reject.
+                    // The 403 is the po_token/SABR artifact (probe URLs
+                    // lack the browser-computed token; a real browser
+                    // plays through this same chain, journal 22:21), and
+                    // the journal still prints the strict fragment verdict
+                    // verbatim. A partial 2xx body still fails via ok.
+                    return videoCache[0].ok || videoCache[0].code >= 400;
                     } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
                     throw e;

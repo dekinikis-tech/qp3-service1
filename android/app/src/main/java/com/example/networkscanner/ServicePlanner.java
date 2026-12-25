@@ -55,14 +55,16 @@ import java.util.*;
         addGroup(out, YOUTUBE, youtube);
         addGroup(out, DISCORD, discord);
         // The carrier blackholes UDP 443 and the YouTube/Discord apps
-        // prefer QUIC: with QUIC Initials silently dropped by the carrier
-        // the apps stall and load nothing, while a browser falls back to
-        // TCP quickly and plays fine through the same chain (device
-        // journal 15:36). Dropping QUIC Initials here in userspace forces
-        // the TCP fallback for every app; non-QUIC UDP (Discord voice
-        // ranges, DNS) matches other groups and is unaffected.
+        // prefer QUIC. Silent drops (carrier blackhole, ByeDPI
+        // --drop-quic, an Xray blackhole rule) left the apps hanging:
+        // journals 20:30/22:21 show the tunnel healthy and the browser
+        // playing while both apps load nothing on Wi-Fi and mobile.
+        // A v2-upgrade decoy instead breaks the QUIC handshake
+        // immediately, so Cronet-style stacks fall back to TCP fast.
+        // Non-QUIC UDP (Discord voice ranges, DNS) matches other
+        // groups and is unaffected.
         out.add("-Kq");
-        out.add("--drop-quic");
+        out.add("--quic-upgrade");
         return out;
         }
     }

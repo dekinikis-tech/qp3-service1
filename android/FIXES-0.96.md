@@ -253,6 +253,23 @@ guard for the scheme), and `securityLevel()` compares `security` and
   manual redirect following so Range survives the CDN redirect; any
   doubt falls back to the previous single-stream download. Settings
   panel also hints to update over Wi-Fi with the VPN off.
+- Device journal 22:21 (mobile, build 96063): tunnel healthy
+  (Discord page 200 complete with hostfake #9, Gateway 206, DNS ok),
+  browser YouTube plays, yet both apps still load nothing. Silent
+  QUIC drops are the prime suspect for the app stall (Cronet waits
+  out handshake timeouts and retries QUIC per host/segment), so the
+  Xray UDP/443 blackhole was removed and ByeDPI's group switched
+  from `--drop-quic` to `--quic-upgrade`: a v2 decoy breaks the QUIC
+  handshake immediately and forces fast TCP fallback.
+- Video gate semantics: googlevideo answers the probe's SABR URLs
+  with HTTP 403 (no browser po_token) even on a chain where a real
+  browser demonstrably plays video, so the >=1 MiB fragment could
+  never pass and every startup reported YouTube unconfirmed. The
+  pair gate now treats any HTTP error response (code >= 400) from
+  googlevideo as "flow survived DPI to the server" while timeouts,
+  TLS failures and partial 2xx bodies still reject the pair; the
+  journal continues to print the strict fragment verdict (403,
+  0 bytes) verbatim and claims nothing beyond connection survival.
 - `../test-app/`: separate-application TUN/DNS/TCP/TLS/HTTPS stage checker
   for the real third-party path. See `TESTING.md` for what it proves and
   what still needs a device on a carrier network (real apps, playback,
