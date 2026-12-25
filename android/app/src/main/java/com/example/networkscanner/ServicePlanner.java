@@ -65,6 +65,21 @@ import java.util.*;
         // groups and is unaffected.
         out.add("-Kq");
         out.add("--quic-upgrade");
+        // Discord voice UDP fakes for every selection outcome: preliminary
+        // selection only measures TCP/TLS page probes, so a light TCP
+        // method can win while voice flows go unfaked (Wi-Fi journal chose
+        // Discord #2, which has no UDP groups). Harmless when unused;
+        // zapret applies the same fakes on the voice ranges unconditionally.
+        out.add("-Ku");
+        out.add("-V");
+        out.add("19294-19344");
+        out.add("-a");
+        out.add("6");
+        out.add("-Ku");
+        out.add("-V");
+        out.add("50000-50100");
+        out.add("-a");
+        out.add("6");
         return out;
         }
     }

@@ -277,6 +277,21 @@ guard for the scheme), and `securityLevel()` compares `security` and
   mutable Pendingintent" (device journal). Switched to FLAG_MUTABLE.
   Previous "successful" updates were manual installs from the
   release page.
+- Audit pass (device journals through 22:21): audit() rewrote the
+  whole journal file on every call (O(n^2) during selection probing);
+  it is now append-only with an occasional trim past the 120 KB cap.
+  Shutdown closed the TUN fd before calling TProxyStopService();
+  order is now stop-hev, then close fd, then kill engines. Discord
+  voice UDP fake groups (19294-19344, 50000-50100, x6) are appended
+  for every build() outcome instead of only inside hostfake methods,
+  because preliminary selection scores TCP page probes only and a
+  light method winning on Wi-Fi left voice unfaked. Checked and
+  found sound: TUN builder carries IPv4+IPv6 routes, DNS server and
+  own-package exclusion; ByeDPI hosts matching covers the app host
+  suffixes in use (media.discordapp.net stall in diagnostics is a
+  body-read artifact of that single sticker URL, TLS itself passes).
+  Still unverified on device: whether --quic-upgrade breaks the
+  apps' QUIC fast enough (vs a v2 retry loop) — needs the app test.
 - `../test-app/`: separate-application TUN/DNS/TCP/TLS/HTTPS stage checker
   for the real third-party path. See `TESTING.md` for what it proves and
   what still needs a device on a carrier network (real apps, playback,

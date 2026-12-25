@@ -136,26 +136,34 @@ import hev.htproxy.TProxyService;
         synchronized (MainActivity.journalLock) {
             try {
                 File target = new File(getFilesDir(), "journal.txt");
-                StringBuilder data = new StringBuilder();
-                if (target.exists()) try(BufferedReader r = new BufferedReader(new InputStreamReader(new FileInputStream(target), StandardCharsets.UTF_8))) {
-                    String l;
-                    while ((l = r.readLine()) != null) data.append(l).append('\n');
-                    }
                 String now = new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.ROOT).format(new java.util.Date());
-                data.append(now).append("  VPN: ").append(entry).append('\n');
-                while (data.length() > 120000) {
-                    int i = data.indexOf("\n");
-                    if (i < 0) {
-                        data.setLength(0);
-                        break;
+                // Append-only fast path: selection audits per probe, and
+                // rewriting the whole (up to 120 KB) journal on every call
+                // was O(n^2) flash churn during startup. Trimming to the
+                // cap happens only once the file grows past it.
+                try(FileOutputStream out = new FileOutputStream(target, true)) {
+                    out.write((now + "  VPN: " + entry + "\n").getBytes(StandardCharsets.UTF_8));
+                    }
+                if (target.length() > 120000) {
+                    StringBuilder data = new StringBuilder();
+                    try(BufferedReader r = new BufferedReader(new InputStreamReader(new FileInputStream(target), StandardCharsets.UTF_8))) {
+                        String l;
+                        while ((l = r.readLine()) != null) data.append(l).append('\n');
                         }
-                    data.delete(0, i + 1);
+                    while (data.length() > 120000) {
+                        int k = data.indexOf("\n");
+                        if (k < 0) {
+                            data.setLength(0);
+                            break;
+                            }
+                        data.delete(0, k + 1);
+                        }
+                    File temp = new File(getFilesDir(), "journal.tmp");
+                    try(FileOutputStream out = new FileOutputStream(temp)) {
+                        out.write(data.toString().getBytes(StandardCharsets.UTF_8));
+                        }
+                    temp.renameTo(target);
                     }
-                File temp = new File(getFilesDir(), "journal.tmp");
-                try(FileOutputStream out = new FileOutputStream(temp)) {
-                    out.write(data.toString().getBytes(StandardCharsets.UTF_8));
-                    }
-                temp.renameTo(target);
                 } catch (Exception ignored) {
                 }
             }
@@ -1186,6 +1194,12 @@ import hev.htproxy.TProxyService;
                         oldConnect.join(3000); } catch (InterruptedException e) {
                         Thread.currentThread().interrupt(); }
                     }
+                // Stop hev BEFORE closing the tun fd: its reader threads
+                // own the fd lifecycle; closing it first (previous order)
+                // raced the service stop. Engines die after the tunnel.
+                try {
+                    TProxyService.TProxyStopService(); } catch (Throwable e) {
+                    audit("остановка туннеля: " + e.getClass().getSimpleName()); }
                 synchronized (lock) {
                     if (telegramBridge != null) {
                         try {
@@ -1208,9 +1222,6 @@ import hev.htproxy.TProxyService;
                             }
                         bypass = null; }
                     }
-                try {
-                    TProxyService.TProxyStopService(); } catch (Throwable e) {
-                    audit("остановка туннеля: " + e.getClass().getSimpleName()); }
                 } finally {
                 if (oldConnect != null && oldConnect != Thread.currentThread()) {
                     boolean interrupted = false; while (oldConnect.isAlive()) {
