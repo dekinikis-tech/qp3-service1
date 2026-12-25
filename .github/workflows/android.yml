@@ -57,9 +57,9 @@ jobs:
           gradle --no-daemon :app:testDebugUnitTest 2>&1 | tee "$RUNNER_TEMP/gradle.log"
           code=${PIPESTATUS[0]}
           sed -i 's/\x1b\[[0-9;]*[A-Za-z]//g' "$RUNNER_TEMP/gradle.log"
-          awk '/\* What went wrong:/{f=1} f{print} f&&++c>=30{exit}' "$RUNNER_TEMP/gradle.log" | while IFS= read -r l; do echo "::error::$l"; done
+          tail -45 "$RUNNER_TEMP/gradle.log" | cut -c1-220 | while IFS= read -r line; do echo "::error::$line"; done
+          awk '/\* What went wrong:/{f=1} f{print} f&&++c>=12{exit}' "$RUNNER_TEMP/gradle.log" | while IFS= read -r l; do echo "::error::$l"; done
           grep -E "\.java:[0-9]+:|error:|FAILED|AssertionError|What went wrong|Execution failed|Caused by|Unresolved" "$RUNNER_TEMP/gradle.log" | cut -c1-220 | head -40 | while IFS= read -r line; do echo "::error::$line"; done
-          tail -60 "$RUNNER_TEMP/gradle.log" | cut -c1-220 | while IFS= read -r line; do echo "::error::$line"; done
           exit $code
 
       - name: Assemble debug APK
