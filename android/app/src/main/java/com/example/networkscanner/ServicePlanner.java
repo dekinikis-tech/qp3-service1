@@ -13,7 +13,15 @@ import java.util.*;
             "--disoob", "1", "--disorder", "3+s" }, {
             "--disorder", "1", "--tlsrec", "1+s" }, {
             "--split", "1+s", "--disorder", "3+s" }, {
-            "--oob", "3+s" }
+            "--oob", "3+s" }, {
+            // Heavy cascades copied from ScoutProfiles.FLAGS. On a real mobile
+            // network every light method above timed out at the TLS stage for
+            // Discord (YouTube passed with method 2), so selection gets these
+            // stronger variants too; the search stays bounded by the thread
+            // and 60s caps in ServiceSelector/AdaptiveProbe.
+            "-d1", "-d3+s", "-s6+s", "-d9+s", "-s12+s", "-d15+s", "-s20+s", "-d25+s", "-s30+s", "-d35+s", "-r1+s", "-S", "-a1", "-As", "-d1", "-d3+s", "-s6+s", "-d9+s", "-s12+s", "-d15+s", "-s20+s", "-d25+s", "-s30+s", "-d35+s", "-S", "-a1" }, {
+            "-q1+s", "-s25+s", "-o5+s", "-As" }, {
+            "-Ku", "-a1", "-An", "-d1", "-s0+s", "-d3+s", "-s6+s", "-d9+s", "-s12+s", "-d15+s", "-s20+s", "-d25+s", "-s30+s", "-d35+s", "-At,r,s", "-s1", "-q1", "-At,r,s", "-s5", "-o25000+s", "-At,r,s", "-o1", "-d1", "-r1+s", "-t10", "-b1500", "-s0+s", "-d3+s", "-At,r,s", "-f-1", "-r1+s", "-At,r,s", "-s1", "-o1+s", "-s-1" }
         };
     static void addGroup(ArrayList < String > out, String[] hosts, int method) {
         if (method < 0) return;

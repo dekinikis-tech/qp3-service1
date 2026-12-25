@@ -29,9 +29,11 @@ public class LateProbeRetryTest {
 
     static final class CountingListener implements LateProbeRetry.Listener {
         int calls;
+        String lastPhase;
 
-        public void lateRetry() {
+        public void lateRetry(String phase) {
             calls++;
+            lastPhase = phase;
         }
     }
 
@@ -52,6 +54,16 @@ public class LateProbeRetryTest {
         // No reuse of the earlier half-result: two fresh long probes must pass.
         assertEquals(java.util.Arrays.asList(2800, 7000, 7000), script.timeouts);
         assertEquals(1, listener.calls);
+    }
+
+    @Test
+    public void tlsHandshakeTimeoutRetriesFreshWithLongerTimeout() throws Exception {
+        Script script = new Script(new QuickStrategy.ProbeTimeout("TLS handshake"), true, true);
+        CountingListener listener = new CountingListener();
+        assertTrue(LateProbeRetry.twice(script, listener, new FastProbe.Group()));
+        assertEquals(java.util.Arrays.asList(2800, 7000, 7000), script.timeouts);
+        assertEquals(1, listener.calls);
+        assertEquals("TLS handshake", listener.lastPhase);
     }
 
     @Test

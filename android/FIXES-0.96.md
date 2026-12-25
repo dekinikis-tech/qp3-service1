@@ -126,6 +126,13 @@ guard for the scheme), and `securityLevel()` compares `security` and
   of a silent crash. `TProxyService` class init no longer throws on
   `loadLibrary` failure; it records `LOAD_ERROR` (exception simple name
   only) and tunnel startup reports it readably.
+- Device journal (real mobile network): every light preliminary method timed
+  out at the TLS stage for Discord while YouTube method 2 passed twice;
+  DNS for both resolved. Selection now also tries the three heavy
+  cascade flag sets from `ScoutProfiles` (planner methods 8-10), and a
+  TLS-stage timeout gets one bounded retry at a longer timeout (success
+  still requires two fresh full probe passes). Discord remains
+  unconfirmed until a method actually passes on device.
 - `../test-app/`: separate-application TUN/DNS/TCP/TLS/HTTPS stage checker
   for the real third-party path. See `TESTING.md` for what it proves and
   what still needs a device on a carrier network (real apps, playback,
