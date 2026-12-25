@@ -2,16 +2,18 @@ package com.example.networkscanner;
 import java.io.*;
 import java.net.*;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import javax.net.ssl.SSLException;
 /**
  * Hard YouTube check through Scout's local HTTP inbound (final chain):
- * fetch a public watch page anonymously, extract a googlevideo playback
- * URL from it, then download a large ranged fragment (2 MiB requested,
- * at least 1 MiB must actually arrive). A page response or a 4 KiB image
- * is not accepted as proof that video flows. The signed playback URL and
- * its host are never logged; only stage, byte count and duration are.
+ * fetch a public watch page anonymously (keeping its cookies, like a
+ * browser would), extract a googlevideo playback URL from it, then
+ * download a large fragment (2 MiB cap, at least 1 MiB must actually
+ * arrive). A page response or a 4 KiB image is not accepted as proof
+ * that video flows. The signed playback URL and its host are never
+ * logged; only stage, status code, byte count and duration are.
  */
 final class VideoFragmentProbe {
     private static final String WATCH_URL = "https://www.youtube.com/watch?v=dQw4w9WgXcQ";
@@ -45,7 +47,7 @@ final class VideoFragmentProbe {
         }
 
     static boolean videoOk(int code, long bytes) {
-        return code == 206 && bytes >= VIDEO_MIN;
+        return (code == 206 || code == 200) && bytes >= VIDEO_MIN;
         }
 
     static String extractVideoUrl(String html) {
@@ -79,6 +81,62 @@ final class VideoFragmentProbe {
         return new String(out.toByteArray(), StandardCharsets.UTF_8);
         }
 
+    private static String cookieHeader(HttpURLConnection c) {
+        try {
+            List<String> cookies = c.getHeaderFields().get("Set-Cookie");
+            if (cookies == null || cookies.isEmpty()) return null;
+            StringBuilder sb = new StringBuilder();
+            for (String cookie : cookies) {
+                int semi = cookie.indexOf(';');
+                String pair = (semi >= 0 ? cookie.substring(0, semi) : cookie).trim();
+                if (pair.isEmpty()) continue;
+                if (sb.length() > 0) sb.append("; ");
+                sb.append(pair);
+                }
+            return sb.length() > 0 ? sb.toString() : null;
+            } catch (Exception ignored) {
+            return null;
+            }
+        }
+
+    private static final class FragmentResult {
+        int code = -1;
+        long bytes = 0;
+        }
+
+    private static FragmentResult fetchFragment(String url, Proxy proxy, String cookie, boolean ranged) throws IOException {
+        HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection(proxy);
+        FragmentResult result = new FragmentResult();
+        try {
+            c.setConnectTimeout(8000);
+            c.setReadTimeout(10000);
+            c.setUseCaches(false);
+            // Same browser identity as the watch-page fetch: playback URLs
+            // are issued for that client, and a bare Java UA / missing
+            // cookies / missing Referer gets an HTTP 403 from googlevideo
+            // even when the network path itself is fine.
+            c.setRequestProperty("User-Agent", USER_AGENT);
+            c.setRequestProperty("Referer", WATCH_URL);
+            if (cookie != null) c.setRequestProperty("Cookie", cookie);
+            if (ranged) c.setRequestProperty("Range", "bytes=0-" + (RANGE_MAX - 1));
+            result.code = c.getResponseCode();
+            if (result.code == 200 || result.code == 206) {
+                try (InputStream in = c.getInputStream()) {
+                    byte[] buf = new byte[65536];
+                    while (result.bytes < RANGE_MAX) {
+                        int n = in.read(buf, 0, (int) Math.min(buf.length, RANGE_MAX - result.bytes));
+                        if (n < 0) break;
+                        if (n == 0) continue;
+                        result.bytes += n;
+                        }
+                    }
+                }
+            return result;
+            } finally {
+            c.disconnect();
+            }
+        }
+
     static Outcome probe(int proxyPort) {
         long started = System.nanoTime();
         String stage = "загрузка страницы видео";
@@ -96,6 +154,7 @@ final class VideoFragmentProbe {
             c.setRequestProperty("Accept-Language", "en-US,en;q=0.9");
             code = c.getResponseCode();
             if (code != 200) return new Outcome(false, false, 0, code, elapsed(started), stage + ": HTTP " + code);
+            String cookie = cookieHeader(c);
             stage = "чтение страницы видео";
             String page;
             try (InputStream in = c.getInputStream()) {
@@ -108,22 +167,18 @@ final class VideoFragmentProbe {
             if (url == null) return new Outcome(false, false, 0, -1, elapsed(started), "ссылка на видео не найдена в странице");
             urlObtained = true;
             stage = "запрос фрагмента видео";
-            c = (HttpURLConnection) new URL(url).openConnection(proxy);
-            c.setConnectTimeout(8000);
-            c.setReadTimeout(10000);
-            c.setUseCaches(false);
-            c.setRequestProperty("Range", "bytes=0-" + (RANGE_MAX - 1));
-            code = c.getResponseCode();
-            if (code == 206) {
-                stage = "чтение фрагмента видео";
-                try (InputStream in = c.getInputStream()) {
-                    byte[] buf = new byte[65536];
-                    while (bytes < RANGE_MAX) {
-                        int n = in.read(buf, 0, (int) Math.min(buf.length, RANGE_MAX - bytes));
-                        if (n < 0) break;
-                        if (n == 0) continue;
-                        bytes += n;
-                        }
+            FragmentResult ranged = fetchFragment(url, proxy, cookie, true);
+            code = ranged.code;
+            bytes = ranged.bytes;
+            if (!videoOk(code, bytes)) {
+                // Some formats/endpoints reject a Range we did not ask the
+                // signature for; a plain capped download is the same proof
+                // of sustained transfer. One bounded second attempt only.
+                stage = "запрос фрагмента видео без диапазона";
+                FragmentResult plain = fetchFragment(url, proxy, cookie, false);
+                if (plain.bytes > bytes) {
+                    code = plain.code;
+                    bytes = plain.bytes;
                     }
                 }
             return new Outcome(true, videoOk(code, bytes), bytes, code, elapsed(started), stage);

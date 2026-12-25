@@ -143,6 +143,12 @@ guard for the scheme), and `securityLevel()` compares `security` and
   Post-tunnel diagnostics got the same video line, image/body caps rose
   from 4 KiB to 256 KiB with a minimum-body qualifier, and TUN MTU went
   1500 -> 1280 for lossy mobile paths.
+- Follow-up device journal: the video fragment request reached googlevideo
+  (HTTP 403, i.e. TCP/TLS fine) but was rejected as non-browser. The probe
+  now sends the watch page's User-Agent, Referer and cookies on the
+  fragment request and retries once without Range (200 with >=1 MiB also
+  counts). Image diagnostics no longer flag a complete small file
+  (stream EOF) as insufficient data.
 - `../test-app/`: separate-application TUN/DNS/TCP/TLS/HTTPS stage checker
   for the real third-party path. See `TESTING.md` for what it proves and
   what still needs a device on a carrier network (real apps, playback,

@@ -41,12 +41,15 @@ public class VideoFragmentProbeTest {
     }
 
     @Test
-    public void videoOkRequires206AndAtLeastOneMiB() {
+    public void videoOkRequires206Or200AndAtLeastOneMiB() {
         assertTrue(VideoFragmentProbe.videoOk(206, 1024 * 1024));
         assertTrue(VideoFragmentProbe.videoOk(206, 2 * 1024 * 1024));
+        assertTrue(VideoFragmentProbe.videoOk(200, 2 * 1024 * 1024));
+        assertTrue(VideoFragmentProbe.videoOk(200, 1024 * 1024));
         assertFalse(VideoFragmentProbe.videoOk(206, 4096));
         assertFalse(VideoFragmentProbe.videoOk(206, 1024 * 1024 - 1));
-        assertFalse(VideoFragmentProbe.videoOk(200, 2 * 1024 * 1024));
+        assertFalse(VideoFragmentProbe.videoOk(200, 4096));
+        assertFalse(VideoFragmentProbe.videoOk(403, 2 * 1024 * 1024));
         assertFalse(VideoFragmentProbe.videoOk(404, 2 * 1024 * 1024));
     }
 }

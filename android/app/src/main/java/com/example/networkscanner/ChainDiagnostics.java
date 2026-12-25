@@ -86,22 +86,23 @@ import javax.net.ssl.SSLException;
             if (code >= 300 && code < 400) return "HTTP " + code + ", перенаправление: " + redirectKind(url, c.getHeaderField("Location")) + "; адрес не записан, конечная страница не проверена";
             if (code != expected && !(expected == 200 && code == 206)) return "HTTP " + code + ", ожидался " + expected + " или частичный ответ";
             int count = 0;
+            boolean eof = false;
             if (needBody) {
                 phase = "чтение тела";
                 try(InputStream in = c.getInputStream()) {
                     byte[] buf = new byte[ 1024];
                     while (count < 262144) {
                         int n = in.read(buf, 0, Math.min(buf.length, 262144 - count));
-                        if (n < 0) break;
+                        if (n < 0) { eof = true; break; }
                         if (n == 0) continue;
                         count += n;
                         }
                     }
                 if (count == 0) return "HTTP " + code + ", пустое тело";
-                if (count < minBody) return "HTTP " + code + ", получено только " + count + " байт; для подтверждения недостаточно данных";
+                if (count < minBody && !eof) return "HTTP " + code + ", получено только " + count + " байт; для подтверждения недостаточно данных";
                 }
             long ms = (System.nanoTime() - started) / 1000000;
-            return "HTTP " + code + (needBody ? ", получено " + count + " байт" : "") + ", " + ms + " мс";
+            return "HTTP " + code + (needBody ? ", получено " + count + " байт" + (eof ? " (поток завершён)" : "") : "") + ", " + ms + " мс";
             } catch (SocketTimeoutException e) {
             return "тайм-аут: " + phase;
             } catch (SSLException e) {
