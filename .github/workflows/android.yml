@@ -89,7 +89,7 @@ jobs:
             echo "::warning::SCOUT_SIGNING_PEM secret not configured; in-app updater release skipped (activates once the secret is added)"
             exit 0
           fi
-          printf '%s' "$SCOUT_SIGNING_PEM" > "$RUNNER_TEMP/scout.pem"
+          printf '%s' "$SCOUT_SIGNING_PEM" | tr -d '\r' > "$RUNNER_TEMP/scout.pem"
           APKSIGNER=""
           for d in "${ANDROID_HOME:-}" "${ANDROID_SDK_ROOT:-}" "$HOME/Android/Sdk" "/usr/local/lib/android/sdk"; do
             if [ -n "$d" ] && [ -d "$d/build-tools" ]; then
