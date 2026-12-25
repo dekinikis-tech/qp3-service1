@@ -381,6 +381,14 @@ guard for the scheme), and `securityLevel()` compares `security` and
   on dedicated #9 (proven complete flows, slower replies) - the
   speed experiment is reverted for this host only; www/googlevideo
   stay on the light selected method.
+- 96073 dump (02:36): youtubei on dedicated #9 confirmed alive
+  again (group=0 milestones, a 259 KB flow); delay unchanged -
+  slow-reply rounds of 6-14s on youtubei and 2-9s on several #2
+  hosts this session. Gateway hostfake still stalls at recv=519.
+  96074: youtubei gets its own on-device selection with a raw
+  ~1700-byte ClientHello probe (app-sized, unlike the small www
+  probe): lightest methods first, two fresh server answers
+  required, #9 remains the fallback/control.
 - `../test-app/`: separate-application TUN/DNS/TCP/TLS/HTTPS stage checker
   for the real third-party path. See `TESTING.md` for what it proves and
   what still needs a device on a carrier network (real apps, playback,

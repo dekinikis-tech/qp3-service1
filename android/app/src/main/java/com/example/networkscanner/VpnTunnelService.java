@@ -651,6 +651,7 @@ import hev.htproxy.TProxyService;
                         v = AdaptiveProbe.select(dpi.getAbsolutePath(), message -> {
                             if (!stopping && checkGeneration == sessionStartId) audit(message); });
                         } else {
+                        ServicePlanner.youtubeiMethod = 8;
                         v = new ServiceSelector.Selection(-1, -1, 0, false);
                         }
                     preliminary = v;
@@ -659,6 +660,8 @@ import hev.htproxy.TProxyService;
                     String d = v.discord < 0 ? "не подтверждён" : "способ " + (v.discord + 1);
                     audit("Раздельный подбор: YouTube " + y + ", Discord " + d + ", завершено проб " + v.completed + (v.timedOut ? ", лимит времени: проверены не все варианты" : "") + "; выбраны самые быстрые из успешно проверенных; предварительная проверка через ByeDPI, не через итоговый Xray; видео и голос не проверены");
                     if (v.youtube < 0 || v.discord < 0) audit("Неподтверждённые сервисы: применён запасной способ без подтверждения пробами (YouTube вариант 2, Discord вариант 9), доступ не гарантирован");
+                    if (directPre.startsWith("HTTP")) AdaptiveProbe.selectYoutubei(dpi.getAbsolutePath(), message -> {
+                            if (!stopping && checkGeneration == sessionStartId) audit(message); }, () -> stopping || checkGeneration != sessionStartId);
                     cmd = ServicePlanner.build(dpi.getAbsolutePath(), 19993, v.youtube, v.discord);
                     detail = "Раздельный обход · проверяются страницы";
                     }

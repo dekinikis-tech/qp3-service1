@@ -5,6 +5,9 @@ import java.util.*;
         "youtube.com", "youtu.be", "ytimg.com", "googlevideo.com", "ggpht.com", "suggestqueries.google.com" };
     static final String[] DISCORD = {
         "discord.com", "discordapp.com", "discordapp.net", "discord.media", "discordcdn.com", "discordcdn.net" };
+    // Method for youtubei.googleapis.com, set by the large-hello
+    // probe in AdaptiveProbe (default 8 = #9, the proven fallback).
+    static volatile int youtubeiMethod = 8;
     static final String[] [] METHODS = {
         {
             "--split", "1+s", "--disorder", "3+s", "--oob", "1+s" }, {
@@ -98,7 +101,7 @@ import java.util.*;
         // disorder) but is the only method with observed complete
         // youtubei flows on device (96069-96071). Working slowly
         // beats not working at all.
-        addGroup(out, new String[] { "youtubei.googleapis.com" }, 8);
+        addGroup(out, new String[] { "youtubei.googleapis.com" }, youtubeiMethod);
         addGroupRaw(out, new String[] { "gateway.discord.gg", "discord.gg" },
             "--split", "0+h", "--fake", "0+he", "--fake-offset", "0+h",
             "--ttl", "8", "--fake-sni", "www.google.com", "--fake-tls-mod", "orig");

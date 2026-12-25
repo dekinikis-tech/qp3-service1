@@ -3,6 +3,7 @@ import java.io.*;
 import java.net.*;
 import java.util.*;
 import java.util.concurrent.*;
+import java.util.function.BooleanSupplier;
 /** Isolated process per (service, method). Success = two fresh unauthenticated page probes. */ final class AdaptiveProbe {
     interface Reporter {
         void log(String message);
@@ -37,5 +38,123 @@ import java.util.concurrent.*;
         }
     static String name(ServiceSelector.Service s) {
         return s == ServiceSelector.Service.YOUTUBE ? "YouTube" : "Discord";
+        }
+    /**
+     * youtubei.googleapis.com gets its own selection with an
+     * app-sized ClientHello: the www.youtube.com probe that wins
+     * light method #2 uses a small hello, and under #2 every large
+     * app hello to youtubei died (server recv=0, 96072 dump), while
+     * #9 works but replies slowly. Candidates are tried lightest
+     * first with a raw ~1700-byte ClientHello through an ephemeral
+     * ByeDPI; a method must make the server answer twice on fresh
+     * processes. #9 is the control/fallback - if nothing lighter
+     * passes, behavior is exactly the proven one.
+     */
+    static int selectYoutubei(String binary, Reporter reporter, BooleanSupplier cancelled) {
+        ServicePlanner.youtubeiMethod = 8;
+        int[] candidates = { 1, 3, 2, 0, 8 };
+        for (int method : candidates) {
+            if (cancelled.getAsBoolean()) break;
+            long started = System.nanoTime();
+            boolean ok = false;
+            try {
+                ok = youtubeiProbe(binary, method, cancelled) && youtubeiProbe(binary, method, cancelled);
+                } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                ok = false;
+                } catch (Exception e) {
+                if (!cancelled.getAsBoolean()) reporter.log("Подбор youtubei (большой ClientHello) #" + (method + 1) + ": ошибка " + e.getClass().getSimpleName());
+                ok = false;
+                }
+            long ms = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started);
+            if (!cancelled.getAsBoolean()) reporter.log("Подбор youtubei (большой ClientHello) #" + (method + 1) + ": " + (ok ? "сервер ответил дважды на hello ~1700 байт" : "не подтверждён") + "; проба " + ms + " мс");
+            if (ok) {
+                ServicePlanner.youtubeiMethod = method;
+                return method;
+                }
+            }
+        if (!cancelled.getAsBoolean()) reporter.log("Подбор youtubei (большой ClientHello): лёгкие методы не прошли, остаётся способ 9");
+        return 8;
+        }
+    static boolean youtubeiProbe(String binary, int method, BooleanSupplier cancelled) throws Exception {
+        int port; try(ServerSocket s = new ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))) {
+            port = s.getLocalPort(); }
+        ArrayList<String> cmd = new ArrayList<>(Arrays.asList(binary, "--ip", "127.0.0.1", "--port", Integer.toString(port)));
+        Collections.addAll(cmd, ServicePlanner.METHODS[method]);
+        Process child = new ProcessBuilder(cmd).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.to(new File("/dev/null"))).start();
+        try {
+            if (!LocalEngine.await(child, port, 800, cancelled)) return false;
+            byte[] hello = largeClientHello("youtubei.googleapis.com", 1700);
+            try (Socket raw = new Socket()) {
+                raw.connect(new InetSocketAddress("127.0.0.1", port), 600);
+                raw.setSoTimeout(2200);
+                InputStream in = raw.getInputStream();
+                OutputStream out = raw.getOutputStream();
+                out.write(new byte[] { 5, 1, 0 });
+                out.flush();
+                if (!Arrays.equals(QuickStrategy.exact(in, 2), new byte[] { 5, 0 })) return false;
+                byte[] h = "youtubei.googleapis.com".getBytes(StandardCharsets.US_ASCII);
+                ByteArrayOutputStream req = new ByteArrayOutputStream();
+                req.write(new byte[] { 5, 1, 0, 3, (byte) h.length });
+                req.write(h);
+                req.write(new byte[] { 1, (byte) 187 });
+                out.write(req.toByteArray());
+                out.flush();
+                byte[] resp = QuickStrategy.exact(in, 4);
+                if (resp[1] != 0) return false;
+                int len = resp[3] == 1 ? 4 : resp[3] == 4 ? 16 : resp[3] == 3 ? (QuickStrategy.exact(in, 1)[0] & 255) : -1;
+                if (len < 0) return false;
+                QuickStrategy.exact(in, len + 2);
+                out.write(hello);
+                out.flush();
+                return in.read() == 0x16;
+                }
+            } finally {
+            try { ProcessTermination.stop(child, 300); } catch (Exception ignored) { }
+            }
+        }
+    /** Synthetic TLS1.2 ClientHello padded (extension 21) to an app-like size. */
+    static byte[] largeClientHello(String host, int target) throws IOException {
+        byte[] random = new byte[32];
+        new java.security.SecureRandom().nextBytes(random);
+        ByteArrayOutputStream ext = new ByteArrayOutputStream();
+        byte[] hb = host.getBytes(StandardCharsets.US_ASCII);
+        writeExt(ext, 0, concat(new byte[] { (byte) ((hb.length + 3) >> 8), (byte) (hb.length + 3), 0, (byte) (hb.length >> 8), (byte) hb.length }, hb));
+        writeExt(ext, 10, new byte[] { 0, 8, 0, 29, 0, 23, 0, 24, 0, 25 });
+        writeExt(ext, 13, new byte[] { 0, 20, 4, 3, 8, 4, 4, 1, 8, 5, 8, 6, 4, 2, 2, 1, 2, 3, 2, 2 });
+        writeExt(ext, 43, new byte[] { 2, 3, 4 });
+        writeExt(ext, 45, new byte[] { 1, 1 });
+        byte[] suites = new byte[] { 0x13, 0x01, 0x13, 0x02, 0x13, 0x03, (byte) 0xc0, 0x2f, (byte) 0xc0, 0x30, (byte) 0xcc, (byte) 0xa9, (byte) 0xcc, (byte) 0xa8, (byte) 0xc0, 0x2b, (byte) 0xc0, 0x2c, 0x00, 0x9e, 0x00, 0x9c, 0x00, 0x33, 0x00, 0x2f };
+        int bodyFixed = 2 + 32 + 1 + 2 + suites.length + 1 + 1 + 2 + ext.size();
+        int padLen = Math.max(0, target - 5 - 4 - bodyFixed - 4);
+        writeExt(ext, 21, new byte[padLen]);
+        byte[] extBytes = ext.toByteArray();
+        ByteArrayOutputStream body = new ByteArrayOutputStream();
+        body.write(3); body.write(3);
+        body.write(random);
+        body.write(0);
+        body.write(suites.length >> 8); body.write(suites.length);
+        body.write(suites);
+        body.write(1); body.write(0);
+        body.write(extBytes.length >> 8); body.write(extBytes.length);
+        body.write(extBytes);
+        byte[] b = body.toByteArray();
+        ByteArrayOutputStream rec = new ByteArrayOutputStream();
+        rec.write(22); rec.write(3); rec.write(1);
+        rec.write((b.length + 4) >> 8); rec.write(b.length + 4);
+        rec.write(1);
+        rec.write(b.length >> 16); rec.write(b.length >> 8); rec.write(b.length);
+        rec.write(b);
+        return rec.toByteArray();
+        }
+    static void writeExt(ByteArrayOutputStream out, int type, byte[] data) throws IOException {
+        out.write(type >> 8); out.write(type);
+        out.write(data.length >> 8); out.write(data.length);
+        out.write(data);
+        }
+    static byte[] concat(byte[] a, byte[] b) {
+        byte[] r = Arrays.copyOf(a, a.length + b.length);
+        System.arraycopy(b, 0, r, a.length, b.length);
+        return r;
         }
     }
