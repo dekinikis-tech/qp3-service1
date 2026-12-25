@@ -189,14 +189,16 @@ final class AppUpdater {
         params.setAppPackageName(context.getPackageName());
         params.setInstallReason(PackageInstaller.INSTALL_REASON_USER);
         int sessionId = installer.createSession(params);
-        try (PackageInstaller.Session session = installer.openSession(sessionId);
-             InputStream in = new FileInputStream(apk)) {
-            try (OutputStream out = session.openWrite("update.apk", 0, apk.length())) {
+        PackageInstaller.Session session = installer.openSession(sessionId);
+        try {
+            try (InputStream in = new FileInputStream(apk); OutputStream out = session.openWrite("update.apk", 0, apk.length())) {
                 byte[] buf = new byte[65536];
                 int n;
                 while ((n = in.read(buf)) >= 0) out.write(buf, 0, n);
                 session.fsync(out);
                 }
+            } finally {
+            session.close();
             }
         Intent intent = new Intent(context, AppUpdateReceiver.class);
         android.app.PendingIntent pending = android.app.PendingIntent.getBroadcast(context, 0, intent,
