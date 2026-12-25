@@ -257,7 +257,17 @@ import hev.htproxy.TProxyService;
             stopping = false;
             state = "Подключение…";
             detail = dpiMode ? "Запускаю локальный обход DPI" : "Проверяю сервер";
-            startForeground(105, notification());
+            try {
+                startForeground(105, notification());
+                } catch (Throwable e) {
+                audit("Запуск остановлен на этапе foreground-сервиса (" + e.getClass().getSimpleName() + "); туннель не запускался");
+                state = "Ошибка VPN";
+                detail = "Не удалось запустить foreground-сервис (" + e.getClass().getSimpleName() + ")";
+                active = false;
+                current = null;
+                stopSelf(startId);
+                return START_NOT_STICKY;
+                }
             connectThread = new Thread(this :: runTunnel, "vpn-connect");
             connectThread.start();
             return START_NOT_STICKY;
@@ -969,6 +979,10 @@ import hev.htproxy.TProxyService;
                 checkStopped();
                 tun = b.establish();
                 if (tun == null) throw new IOException("Android не создал VPN-интерфейс");
+                if (TProxyService.LOAD_ERROR != null) {
+                    audit("native tunnel library unavailable: " + TProxyService.LOAD_ERROR);
+                    throw new IOException("Не удалось запустить туннель");
+                    }
                 if (!TProxyService.TProxyStartService(tunconfig().getAbsolutePath(), tun.getFd())) throw new IOException("Не удалось запустить туннель");
                 }
             if (dpiMode) audit("Новый движок: старый экспериментальный UDP-префикс не используется; голос Discord не проверен");

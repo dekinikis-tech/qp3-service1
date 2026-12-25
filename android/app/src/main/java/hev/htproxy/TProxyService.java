@@ -10,8 +10,20 @@ package hev.htproxy;
  */ public final class TProxyService {
     private TProxyService() {
         }
+    /** Simple name of the failure that prevented loading the native tunnel
+        library, or null when it loaded. Lets callers report a readable
+        startup error instead of dying with ExceptionInInitializerError
+        (e.g. lib-stripped smoke APK, or a device of another ABI). */
+    public static final String LOAD_ERROR;
     static {
-        System.loadLibrary("hev-socks5-tunnel");
+        String error;
+        try {
+            System.loadLibrary("hev-socks5-tunnel");
+            error = null;
+            } catch (Throwable t) {
+            error = t.getClass().getSimpleName();
+            }
+        LOAD_ERROR = error;
         }
     public static native boolean TProxyStartService(String config_path, int fd);
     public static native boolean TProxyStopService();

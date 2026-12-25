@@ -117,6 +117,15 @@ guard for the scheme), and `securityLevel()` compares `security` and
   `TelegramAuto`'s packet logic; report separates stages and prints no addresses.
 - The formatter that produced this tree had split the `>>>` operator into
   `>> >` in `TelegramAuto`/`TelegramDiagnostic` (javac rejects it); fixed.
+- `FOREGROUND_SERVICE_SPECIAL_USE` permission was missing from the manifest:
+  on Android 14+ `startForeground()` for the `specialUse` service throws
+  `SecurityException`, killing the process the moment the user taps
+  Connect (found via a device report: app closed instantly on Connect).
+  Permission added; `startForeground` in `VpnTunnelService` is now
+  guarded so an FGS failure becomes a readable journal/UI error instead
+  of a silent crash. `TProxyService` class init no longer throws on
+  `loadLibrary` failure; it records `LOAD_ERROR` (exception simple name
+  only) and tunnel startup reports it readably.
 - `../test-app/`: separate-application TUN/DNS/TCP/TLS/HTTPS stage checker
   for the real third-party path. See `TESTING.md` for what it proves and
   what still needs a device on a carrier network (real apps, playback,
