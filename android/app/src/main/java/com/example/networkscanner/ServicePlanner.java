@@ -60,8 +60,26 @@ import java.util.*;
         // therefore gets its best-known method as an unverified fallback
         // (YouTube #2, Discord #9) instead of no group. Pair verification
         // through Xray then also exercises the fallback.
+        // Dedicated app-endpoint groups come FIRST and Discord's main
+        // group is pinned to #9: the 96070 dump shows the previous
+        // arrangement failing twice over - gateway.discord.gg fell
+        // into the plain catch-all group (exit stats: the hostfake
+        // gateway group had calls=0, every gateway flow stalled after
+        // a 517-byte first flight for 5-17s), and discord.com under a
+        // probe-confirmed light method #2 passed our small-hello
+        // probes while the app's own flows stalled mid-response
+        // (1-8 KB received, then waiting-reply timeouts of 6-17s).
+        // The hostfake method #10 embeds -Ku segments that appear to
+        // detach the --hosts binding in planner context, so the
+        // gateway uses the same #9 disoob whose group matching is
+        // proven on youtubei (group 2 in the same dump, flows
+        // completing with milestones). Discord selection still runs
+        // and is journaled, but the final engine no longer trusts a
+        // light Discord confirmation.
+        addGroup(out, new String[] { "youtubei.googleapis.com" }, 8);
+        addGroup(out, new String[] { "gateway.discord.gg", "discord.gg" }, 8);
         addGroup(out, YOUTUBE, youtube < 0 ? 1 : youtube);
-        addGroup(out, DISCORD, discord < 0 ? 8 : discord);
+        addGroup(out, DISCORD, 8);
         // App-specific endpoints get the strong disoob cascade (#9)
         // regardless of the page-selected method. The browser-proven
         // light YouTube method (#2) is only probe-evidenced for
@@ -80,9 +98,8 @@ import java.util.*;
         // hostfake, and the 96069 final chain proves discord.com
         // itself is fine under #9 (page 200 complete, Gateway API
         // 206) while the app still cannot connect, so the gateway
-        // group alone switches to hostfake #10 (index 9).
-        addGroup(out, new String[] { "youtubei.googleapis.com" }, 8);
-        addGroup(out, new String[] { "gateway.discord.gg", "discord.gg" }, 9);
+        // (Superseded by the 96070 dump evidence above: that hostfake
+        // gateway group never matched a single flow.)
         // The carrier blackholes UDP 443 and the YouTube/Discord apps
         // prefer QUIC. Silent drops (carrier blackhole, ByeDPI
         // --drop-quic, an Xray blackhole rule) left the apps hanging:

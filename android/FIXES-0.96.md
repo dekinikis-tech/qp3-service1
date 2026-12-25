@@ -345,6 +345,18 @@ guard for the scheme), and `securityLevel()` compares `security` and
   log tails are now appended to the journal every monitor cycle
   (~30s) mid-session, not only at shutdown, because copied journals
   kept missing the shutdown dump.
+- 96070 dump (02:00, periodic tails worked): YouTube app fully
+  alive (youtubei milestones, googlevideo flows to 10 MB, QUIC
+  decoy switching UDP->TCP in milliseconds). Discord app dead
+  because (1) gateway.discord.gg matched the plain catch-all group
+  (exit stats gateway group calls=0; every gateway flow recv=517,
+  waiting-reply 5-17s) - the hostfake #10 group with embedded -Ku
+  segments never bound its --hosts in planner context; (2)
+  discord.com under probe-confirmed light method #2: app flows
+  stall mid-response (1-8 KB, waiting 6-17s) while small-hello
+  probes complete. 96071: dedicated youtubei/gateway groups moved
+  first on proven-matching method #9, Discord main group pinned to
+  #9 regardless of selection. Telegram mobile still untouched.
 - `../test-app/`: separate-application TUN/DNS/TCP/TLS/HTTPS stage checker
   for the real third-party path. See `TESTING.md` for what it proves and
   what still needs a device on a carrier network (real apps, playback,
