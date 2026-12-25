@@ -149,6 +149,13 @@ guard for the scheme), and `securityLevel()` compares `security` and
   fragment request and retries once without Range (200 with >=1 MiB also
   counts). Image diagnostics no longer flag a complete small file
   (stream EOF) as insufficient data.
+- Device journal: with the underlying mobile link dead, every preliminary
+  probe timed out at the SOCKS CONNECT stage and the direct (outside
+  tunnel) control timed out too; the tunnel faithfully routed apps into
+  the dead upstream. Selection now runs a direct no-VPN control first
+  and skips method probing when the network itself is unreachable, and
+  the startup outcome distinguishes 'network unavailable' from 'upstream
+  not answering' from 'method unconfirmed' in status and journal.
 - `../test-app/`: separate-application TUN/DNS/TCP/TLS/HTTPS stage checker
   for the real third-party path. See `TESTING.md` for what it proves and
   what still needs a device on a carrier network (real apps, playback,

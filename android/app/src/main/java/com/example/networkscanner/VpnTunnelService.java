@@ -543,8 +543,15 @@ import hev.htproxy.TProxyService;
                     detail = "Раздельный подбор YouTube и Discord · до 60 секунд";
                     updateNotification();
                     final int checkGeneration = sessionStartId;
-                    ServiceSelector.Selection v = AdaptiveProbe.select(dpi.getAbsolutePath(), message -> {
-                        if (!stopping && checkGeneration == sessionStartId) audit(message); });
+                    String directPre = ChainDiagnostics.directControl();
+                    if (!stopping && checkGeneration == sessionStartId) audit("Прямая сеть до подбора (без VPN): " + directPre + "; при тайм-ауте/ошибке сеть недоступна уже вне туннеля, и методы честно не проверяются");
+                    ServiceSelector.Selection v;
+                    if (directPre.startsWith("HTTP")) {
+                        v = AdaptiveProbe.select(dpi.getAbsolutePath(), message -> {
+                            if (!stopping && checkGeneration == sessionStartId) audit(message); });
+                        } else {
+                        v = new ServiceSelector.Selection(-1, -1, 0, false);
+                        }
                     preliminary = v;
                     checkStopped();
                     String y = v.youtube < 0 ? "не подтверждён" : "способ " + (v.youtube + 1);
@@ -1016,8 +1023,23 @@ import hev.htproxy.TProxyService;
                 if (finalPair != null && (!finalPair[ 0] || !finalPair[ 1])) {
                     // A running tunnel is not a working method: say so plainly
                     // in the status line and the journal instead of implying success.
-                    detail = "Обход включён · способ не подтверждён";
-                    audit("Итог запуска: туннель поднят, но подтверждённого рабочего способа нет для " + (!finalPair[ 0] && !finalPair[ 1] ? "YouTube и Discord" : !finalPair[ 0] ? "YouTube" : "Discord") + "; включённый VPN не означает работающий сервис");
+                    // Distinguish a dead underlying network (the direct,
+                    // bypassing-the-tunnel check fails too: no method could
+                    // have been confirmed then) from a live network whose
+                    // upstream chain is dead.
+                    String directNow = ChainDiagnostics.directControl();
+                    String chainNow = ChainDiagnostics.check("https://www.gstatic.com/generate_204", 204, false, 19992, 0);
+                    String missing = !finalPair[ 0] && !finalPair[ 1] ? "YouTube и Discord" : !finalPair[ 0] ? "YouTube" : "Discord";
+                    if (!directNow.startsWith("HTTP")) {
+                        detail = "Сеть недоступна · проверьте связь";
+                        audit("Итог запуска: туннель поднят, но сеть недоступна уже без VPN (прямая проверка: " + directNow + "; цепочка: " + chainNow + "); подтверждённого способа нет для " + missing + " по причине сети; включённый VPN не означает работающий сервис");
+                        } else if (!chainNow.startsWith("HTTP")) {
+                        detail = "Обход включён · upstream не отвечает";
+                        audit("Итог запуска: туннель поднят, прямая сеть работает (" + directNow + "), но цепочка Xray→ByeDPI не отвечает (" + chainNow + "); подтверждённого рабочего способа нет для " + missing + "; включённый VPN не означает работающий сервис");
+                        } else {
+                        detail = "Обход включён · способ не подтверждён";
+                        audit("Итог запуска: туннель поднят, но подтверждённого рабочего способа нет для " + missing + "; включённый VPN не означает работающий сервис");
+                        }
                     }
                 updateNotification();
                 audit("быстрый режим: новый локальный ByeDPI запущен; сервер VPN не используется, доступ приложений не проверен");
