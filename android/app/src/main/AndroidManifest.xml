@@ -52,5 +52,9 @@
             </intent-filter>
         </activity>
 
+        <receiver
+            android:name=".AppUpdateReceiver"
+            android:exported="false" />
+
     </application>
 </manifest>
