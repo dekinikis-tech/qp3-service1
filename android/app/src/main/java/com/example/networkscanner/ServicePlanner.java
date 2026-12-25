@@ -21,6 +21,25 @@ import java.util.*;
             // and 60s caps in ServiceSelector/AdaptiveProbe.
             "-d1", "-d3+s", "-s6+s", "-d9+s", "-s12+s", "-d15+s", "-s20+s", "-d25+s", "-s30+s", "-d35+s", "-r1+s", "-S", "-a1", "-As", "-d1", "-d3+s", "-s6+s", "-d9+s", "-s12+s", "-d15+s", "-s20+s", "-d25+s", "-s30+s", "-d35+s", "-S", "-a1" }, {
             "-q1+s", "-s25+s", "-o5+s", "-As" }, {
+            // zapret hostfake (ALT3 translation): split at Host start, send
+            // fake ClientHello copy spanning the Host segment with SNI
+            // rewritten to a decoy (www.google.com) and orig TLS random/key
+            // fields. The DPI sees a decoy allowed SNI; the server reassembles
+            // the real ClientHello. TTL 8 dies beyond the DPI.
+            "--split", "0+h", "--fake", "0+he", "--fake-offset", "0+h", "--ttl", "8", "--fake-sni", "www.google.com", "--fake-tls-mod", "orig", "-Ku", "-V", "19294-19344", "-a", "6", "-Ku", "-V", "50000-50100", "-a", "6", "-Ku", "-V", "443", "-a", "6", "--quic-rand" }, {
+            // ALT3 with ya.ru decoy (same shape, Russian-allowed decoy SNI).
+            "--split", "0+h", "--fake", "0+he", "--fake-offset", "0+h", "--ttl", "8", "--fake-sni", "ya.ru", "--fake-tls-mod", "orig", "-Ku", "-V", "19294-19344", "-a", "6", "-Ku", "-V", "50000-50100", "-a", "6", "-Ku", "-V", "443", "-a", "6", "--quic-rand" }, {
+            // zapret fake-with-overlap (ALT2/ALT6 translation): fake the whole
+            // first part with a decoy-SNI ClientHello copy; real bytes follow.
+            "--split", "1", "--fake", "-1", "--fake-offset", "1", "--ttl", "8", "--fake-sni", "www.google.com", "--fake-tls-mod", "orig", "-Ku", "-V", "19294-19344", "-a", "6", "-Ku", "-V", "50000-50100", "-a", "6", "-Ku", "-V", "443", "-a", "6", "--quic-rand" }, {
+            // hostfake + dupsid: duplicate session id in the fake separates it
+            // from the original at the server (zapret FAKE TLS AUTO / ALT9).
+            "--split", "0+h", "--fake", "0+he", "--fake-offset", "0+h", "--ttl", "8", "--fake-sni", "www.google.com", "--fake-tls-mod", "dupsid", "-Ku", "-V", "19294-19344", "-a", "6", "-Ku", "-V", "50000-50100", "-a", "6", "-Ku", "-V", "443", "-a", "6", "--quic-rand" }, {
+            // hostfake with randomized TLS fields (rand) + google decoy.
+            "--split", "0+h", "--fake", "0+he", "--fake-offset", "0+h", "--ttl", "8", "--fake-sni", "www.google.com", "--fake-tls-mod", "rand", "-Ku", "-V", "19294-19344", "-a", "6", "-Ku", "-V", "50000-50100", "-a", "6", "-Ku", "-V", "443", "-a", "6", "--quic-rand" }, {
+            // multisplit-disorder clone (Flowseal ALT6: split+disorder at
+            // seqovl-like offsets inside SNI).
+            "--split", "1+s", "--disorder", "1+s", "-Ku", "-V", "19294-19344", "-a", "6", "-Ku", "-V", "50000-50100", "-a", "6", "-Ku", "-V", "443", "-a", "6", "--quic-rand" }, {
             "-Ku", "-a1", "-An", "-d1", "-s0+s", "-d3+s", "-s6+s", "-d9+s", "-s12+s", "-d15+s", "-s20+s", "-d25+s", "-s30+s", "-d35+s", "-At,r,s", "-s1", "-q1", "-At,r,s", "-s5", "-o25000+s", "-At,r,s", "-o1", "-d1", "-r1+s", "-t10", "-b1500", "-s0+s", "-d3+s", "-At,r,s", "-f-1", "-r1+s", "-At,r,s", "-s1", "-o1+s", "-s-1" }
         };
     static void addGroup(ArrayList < String > out, String[] hosts, int method) {

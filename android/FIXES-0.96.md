@@ -172,6 +172,20 @@ guard for the scheme), and `securityLevel()` compares `security` and
   YouTube/Discord TLS in the final chain. Pre-check now retries up to
   3 times before declaring the network dead, and the Xray DNS config
   gained plain UDP fallbacks behind the DoH servers.
+- zapret-derived methods: researched Flowseal/zapret-discord-youtube and
+  its Android ByeDPI translations (zapret-cap-android ALT2/ALT3/ALT6/
+  ALT11/ALT12, ZapretDroid). True nfqws packet tricks (badseq, seqovl,
+  syndata, fake with bad checksum) need raw sockets/root and cannot run
+  in our userspace proxy, but the hostfake family translates 1:1 through
+  libscoutfast.so flags: `--split 0+h --fake 0+he --fake-offset 0+h
+  --ttl 8 --fake-sni <decoy> --fake-tls-mod orig|dupsid|rand`. Six such
+  methods (google/ya.ru decoys, overlap fake, multisplit clone) were
+  added to ServicePlanner.METHODS, each with UDP fake groups for the
+  Discord voice ranges (19294-19344, 50000-50100) and QUIC/443
+  (`-Ku -V <range> -a 6`, `--quic-rand` on 443). preliminary selection
+  and the final chain both spawn libscoutfast.so, which supports all
+  of these flags (verified against the binary's own --help strings);
+  the older libbyedpi_probe.so (Telegram only) is untouched.
 - `../test-app/`: separate-application TUN/DNS/TCP/TLS/HTTPS stage checker
   for the real third-party path. See `TESTING.md` for what it proves and
   what still needs a device on a carrier network (real apps, playback,
