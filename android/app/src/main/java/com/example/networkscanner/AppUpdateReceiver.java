@@ -17,7 +17,7 @@ public class AppUpdateReceiver extends BroadcastReceiver {
             if (Build.VERSION.SDK_INT >= 33) {
                 confirm = intent.getParcelableExtra(Intent.EXTRA_INTENT, Intent.class);
                 } else {
-                confirm = intent.getParcelableExtra(Intent.EXTRA_INTENT);
+                confirm = (Intent) intent.getParcelableExtra(Intent.EXTRA_INTENT);
                 }
             if (confirm != null) {
                 confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
