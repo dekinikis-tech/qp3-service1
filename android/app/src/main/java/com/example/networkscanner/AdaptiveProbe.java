@@ -8,7 +8,12 @@ import java.util.concurrent.*;
         void log(String message);
         }
     static ServiceSelector.Selection select(String binary, Reporter reporter) throws InterruptedException {
-        return ServiceSelector.select(ServicePlanner.METHODS.length, 4, 60000, (service, method, group) -> {
+        // 30s budget (was 60s): YouTube's winner (#2) confirms within the
+        // first seconds; Discord's final method is pinned to #9 in the
+        // planner regardless, so probing Discord to exhaustion only
+        // hammered the carrier DPI and doubled startup time (96071
+        // journal: selection consumed the full minute, startup 66s).
+        return ServiceSelector.select(ServicePlanner.METHODS.length, 4, 30000, (service, method, group) -> {
             long started = System.nanoTime(); int port; try(ServerSocket s = new ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))) {
                 port = s.getLocalPort(); }
             ArrayList < String > cmd = new ArrayList < > (Arrays.asList(binary, "--ip", "127.0.0.1", "--port", Integer.toString(port))); Collections.addAll(cmd, ServicePlanner.METHODS[ method]); Process child; try {

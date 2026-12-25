@@ -2,7 +2,7 @@ package com.example.networkscanner;
 import java.util.*;
 /** Laboratory plan, no server addresses or credentials. Each group is an atomic method. */ public final class ServicePlanner {
     static final String[] YOUTUBE = {
-        "youtube.com", "youtu.be", "ytimg.com", "googlevideo.com", "ggpht.com", "suggestqueries.google.com" };
+        "youtube.com", "youtu.be", "ytimg.com", "googlevideo.com", "ggpht.com", "suggestqueries.google.com", "youtubei.googleapis.com" };
     static final String[] DISCORD = {
         "discord.com", "discordapp.com", "discordapp.net", "discord.media", "discordcdn.com", "discordcdn.net" };
     static final String[] [] METHODS = {
@@ -49,6 +49,12 @@ import java.util.*;
         Collections.addAll(out, METHODS[ method]);
         Collections.addAll(out, "--auto", "none");
         }
+    static void addGroupRaw(ArrayList < String > out, String[] hosts, String... flags) {
+        out.add("--hosts");
+        out.add(":" + String.join(" ", hosts));
+        Collections.addAll(out, flags);
+        Collections.addAll(out, "--auto", "none");
+        }
     public static ArrayList < String > build(String engine, int port, int youtube, int discord) {
         if (engine == null || engine.isEmpty() || port < 1 || port > 65535 || youtube < - 1 || youtube >= METHODS.length || discord < - 1 || discord >= METHODS.length) throw new IllegalArgumentException();
         ArrayList < String > out = new ArrayList < > (Arrays.asList(engine, "--ip", "127.0.0.1", "--port", Integer.toString(port)));
@@ -70,14 +76,22 @@ import java.util.*;
         // probes while the app's own flows stalled mid-response
         // (1-8 KB received, then waiting-reply timeouts of 6-17s).
         // The hostfake method #10 embeds -Ku segments that appear to
-        // detach the --hosts binding in planner context, so the
-        // gateway uses the same #9 disoob whose group matching is
-        // proven on youtubei (group 2 in the same dump, flows
-        // completing with milestones). Discord selection still runs
+        // detach the --hosts binding in planner context. Reordering
+        // the groups first + disoob #9 (96071) made the gateway match
+        // and pass the first flight, but flows still died at
+        // 2.4-2.5 KB after 6-19s waits - hence clean hostfake above.
+        // Discord selection still runs
         // and is journaled, but the final engine no longer trusts a
         // light Discord confirmation.
-        addGroup(out, new String[] { "youtubei.googleapis.com" }, 8);
-        addGroup(out, new String[] { "gateway.discord.gg", "discord.gg" }, 8);
+        // Gateway: clean hostfake (zapret ALT3 TLS part only, no
+        // embedded -Ku segments - those are added globally below
+        // anyway). 96071 dump: with group matching fixed the gateway
+        // under disoob #9 got past the first flight (2.4-2.5 KB) but
+        // flows still died waiting-reply after 6-19s, so the gateway
+        // gets the decoy-SNI mechanism instead of another split.
+        addGroupRaw(out, new String[] { "gateway.discord.gg", "discord.gg" },
+            "--split", "0+h", "--fake", "0+he", "--fake-offset", "0+h",
+            "--ttl", "8", "--fake-sni", "www.google.com", "--fake-tls-mod", "orig");
         addGroup(out, YOUTUBE, youtube < 0 ? 1 : youtube);
         addGroup(out, DISCORD, 8);
         // App-specific endpoints get the strong disoob cascade (#9)

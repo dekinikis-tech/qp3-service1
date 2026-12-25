@@ -357,6 +357,20 @@ guard for the scheme), and `securityLevel()` compares `security` and
   probes complete. 96071: dedicated youtubei/gateway groups moved
   first on proven-matching method #9, Discord main group pinned to
   #9 regardless of selection. Telegram mobile still untouched.
+- 96071 dump (02:10): gateway group now matches (group=2 disoob,
+  flows pass the 517-byte first flight, die at 2.4-2.5 KB after
+  6-19s waiting-reply); discord.com under pinned #9 mostly completes
+  short app API flows but long ones still stall mid-response, and
+  final-chain Discord probes timed out this session (same #9 passed
+  fully in 96069 - carrier DPI behavior is time-varying and the
+  60s selection hammering likely worsens it). YouTube delay is
+  visible as ByeDPI "slow reply" rounds of 2.3-4.5s on
+  youtubei.googleapis.com under dedicated #9, while www/googlevideo
+  under light #2 answer immediately. 96072: youtubei returns to the
+  main YouTube group (selected light method, delay fix); gateway
+  switches to clean hostfake flags (no embedded -Ku segments,
+  first group); selection budget halved to 30s (YouTube winner
+  confirms in seconds; Discord is pinned anyway).
 - `../test-app/`: separate-application TUN/DNS/TCP/TLS/HTTPS stage checker
   for the real third-party path. See `TESTING.md` for what it proves and
   what still needs a device on a carrier network (real apps, playback,
