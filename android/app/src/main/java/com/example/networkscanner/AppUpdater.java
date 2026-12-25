@@ -158,5 +158,25 @@ final class AppUpdater {
         }
 
     private static void install(Context context, File apk) throws IOException {
+        PackageInstaller installer = context.getPackageManager().getPackageInstaller();
+        PackageInstaller.SessionParams params = new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
+        params.setAppPackageName(context.getPackageName());
+        params.setInstallReason(PackageInstaller.INSTALL_REASON_USER);
+        int sessionId = installer.createSession(params);
+        PackageInstaller.Session session = installer.openSession(sessionId);
+        try {
+            try (InputStream in = new FileInputStream(apk); OutputStream out = session.openWrite("update.apk", 0, apk.length())) {
+                byte[] buf = new byte[65536];
+                int n;
+                while ((n = in.read(buf)) >= 0) out.write(buf, 0, n);
+                session.fsync(out);
+                }
+            } finally {
+            session.close();
+            }
+        Intent intent = new Intent(context, AppUpdateReceiver.class);
+        android.app.PendingIntent pending = android.app.PendingIntent.getBroadcast(context, 0, intent,
+                android.app.PendingIntent.FLAG_UPDATE_CURRENT | android.app.PendingIntent.FLAG_IMMUTABLE);
+        installer.commitSession(sessionId, pending.getIntentSender());
         }
     }
