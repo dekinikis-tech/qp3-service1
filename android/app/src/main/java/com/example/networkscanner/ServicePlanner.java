@@ -74,9 +74,15 @@ import java.util.*;
         // only method with observed full final-chain successes
         // (Discord page 200 at 22:21, Gateway API 206 in the 96068
         // journal), so it is the evidenced strong choice here; the
-        // hostfake methods #10-#14 never passed a probe on device.
+        // hostfake methods #10-#14 never passed a probe on device
+        // for discord.com - but the gateway websocket is the one
+        // endpoint zapret's Discord strategy (ALT3) targets with
+        // hostfake, and the 96069 final chain proves discord.com
+        // itself is fine under #9 (page 200 complete, Gateway API
+        // 206) while the app still cannot connect, so the gateway
+        // group alone switches to hostfake #10 (index 9).
         addGroup(out, new String[] { "youtubei.googleapis.com" }, 8);
-        addGroup(out, new String[] { "gateway.discord.gg", "discord.gg" }, 8);
+        addGroup(out, new String[] { "gateway.discord.gg", "discord.gg" }, 9);
         // The carrier blackholes UDP 443 and the YouTube/Discord apps
         // prefer QUIC. Silent drops (carrier blackhole, ByeDPI
         // --drop-quic, an Xray blackhole rule) left the apps hanging:

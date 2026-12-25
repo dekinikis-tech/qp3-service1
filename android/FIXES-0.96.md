@@ -330,6 +330,21 @@ guard for the scheme), and `securityLevel()` compares `security` and
   gateway.discord.gg (Discord websocket) now always use method #9;
   suggestqueries.google.com (seen stalling in the 96067 dump) joins
   the YouTube host list. Still not claimed fixed until apps work.
+- 96069 journal (01:40): YouTube app NOW WORKS (feed loads, videos
+  play) with a ~5s stall before each video starts - the QUIC timeout
+  signature. Discord app still dead and Telegram on mobile still
+  dead (unchanged, separate bridge path). Final-chain probes were
+  the best yet: Discord page 200/164192 complete in 198 ms and
+  Gateway API 206 complete under fallback #9, so discord.com is not
+  the Discord app's blocker; the gateway websocket/i.e. app-sized
+  ClientHellos remain the suspects. 96070: UDP/443 redirected by
+  Xray (freedom outbound) to a local Java responder answering junk
+  instantly to kill the 5s QUIC stall; gateway.discord.gg group
+  switched to hostfake method #10 (zapret ALT3 canonical for
+  Discord gateway) while discord.com stays on proven #9; diagnostic
+  log tails are now appended to the journal every monitor cycle
+  (~30s) mid-session, not only at shutdown, because copied journals
+  kept missing the shutdown dump.
 - `../test-app/`: separate-application TUN/DNS/TCP/TLS/HTTPS stage checker
   for the real third-party path. See `TESTING.md` for what it proves and
   what still needs a device on a carrier network (real apps, playback,

@@ -2030,14 +2030,19 @@ public class MainActivity extends Activity {
                 cfg = new JSONObject(data.toString("UTF-8"));
                 }
             if (prefs.getBoolean("dpi_ipv4_only", true)) cfg.getJSONObject("dns").put("queryStrategy", "UseIPv4");
-            if (prefs.getBoolean("dpi_block_quic", false)) {
-                cfg.getJSONArray("outbounds").put(new JSONObject().put("tag", "quic-block").put("protocol", "blackhole"));
-                JSONObject route = cfg.getJSONObject("routing");
-                JSONArray prior = route.getJSONArray("rules"), rules = new JSONArray();
-                rules.put(new JSONObject().put("type", "field").put("inboundTag", new JSONArray().put("tun-socks")).put("network", "udp").put("port", "443").put("outboundTag", "quic-block"));
-                for (int i = 0; i < prior.length(); i ++) rules.put(prior.get(i));
-                route.put("rules", rules);
-                }
+            // UDP/443 is redirected to a tiny local responder (tools
+            // thread in VpnTunnelService) that instantly answers with
+            // junk, so QUIC-preferring apps fail the handshake fast and
+            // fall back to TCP instead of waiting out carrier timeouts
+            // (96069 journal: YouTube app works but every video start
+            // stalls ~5s). ByeDPI's --quic-upgrade group stays as the
+            // second layer for anything the local rule misses.
+            cfg.getJSONArray("outbounds").put(new JSONObject().put("tag", "quic-decoy").put("protocol", "freedom").put("settings", new JSONObject().put("redirect", "127.0.0.1:14444")));
+            JSONObject route = cfg.getJSONObject("routing");
+            JSONArray prior = route.getJSONArray("rules"), rules = new JSONArray();
+            rules.put(new JSONObject().put("type", "field").put("inboundTag", new JSONArray().put("tun-socks")).put("network", "udp").put("port", "443").put("outboundTag", "quic-decoy"));
+            for (int i = 0; i < prior.length(); i ++) rules.put(prior.get(i));
+            route.put("rules", rules);
             try(FileOutputStream out = new FileOutputStream(f)) {
                 out.write(cfg.toString().getBytes(StandardCharsets.UTF_8));
                 out.getFD().sync();
@@ -2051,7 +2056,7 @@ public class MainActivity extends Activity {
                 vpnRequestPending = false; if (!VpnTunnelService.active && VpnTunnelService.state.equals("Подключение…") && "LOCAL_DPI".equals(VpnTunnelService.selectedKey)) {
                     VpnTunnelService.state = "Ошибка VPN"; VpnTunnelService.selectedKey = ""; VpnTunnelService.detail = "Экстренный режим не запустился"; new File(getCacheDir(), "vpn-config.json").delete(); }
                 }, 3000);
-            journal("Экстренный режим: " + (selectedEmergencyProfile < 0 ? "умный подбор" : "вариант " + (selectedEmergencyProfile + 1) + " · " + ScoutProfiles.NAMES[ selectedEmergencyProfile]) + "; UDP 443 " + (prefs.getBoolean("dpi_block_quic", false) ? "заблокирован" : "не блокируется") + ", DNS " + (prefs.getBoolean("dpi_ipv4_only", true) ? "IPv4" : "режим по умолчанию") + ", удалённого VPN-сервера нет");
+            journal("Экстренный режим: " + (selectedEmergencyProfile < 0 ? "умный подбор" : "вариант " + (selectedEmergencyProfile + 1) + " · " + ScoutProfiles.NAMES[ selectedEmergencyProfile]) + "; UDP 443: локальный decoy-ответ, DNS " + (prefs.getBoolean("dpi_ipv4_only", true) ? "IPv4" : "режим по умолчанию") + ", удалённого VPN-сервера нет");
             } catch (Exception e) {
             vpnRequestPending = false;
             VpnTunnelService.selectedKey = "";

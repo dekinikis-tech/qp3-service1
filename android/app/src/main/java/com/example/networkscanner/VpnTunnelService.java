@@ -261,6 +261,36 @@ import hev.htproxy.TProxyService;
             } catch (Exception ignored) {
             }
         }
+    private java.net.DatagramSocket quicDecoySocket;
+    // Local QUIC decoy: answers any UDP datagram redirected here by
+    // the Xray freedom outbound with junk starting with a long-header
+    // byte, so QUIC clients abort the handshake immediately and fall
+    // back to TCP (the carrier silently drops UDP/443; waiting that
+    // out cost ~5s per YouTube video start in the 96069 journal).
+    private void startQuicDecoy() {
+        try {
+            java.net.DatagramSocket socket = new java.net.DatagramSocket(14444, java.net.InetAddress.getByName("127.0.0.1"));
+            quicDecoySocket = socket;
+            Thread t = new Thread(() -> {
+                byte[] buf = new byte[2048];
+                byte[] junk = new byte[1200];
+                for (int i = 0; i < junk.length; i++) junk[i] = (byte) (i * 31 + 7);
+                junk[0] = (byte) 0xff;
+                while (!socket.isClosed()) {
+                    try {
+                        java.net.DatagramPacket packet = new java.net.DatagramPacket(buf, buf.length);
+                        socket.receive(packet);
+                        socket.send(new java.net.DatagramPacket(junk, junk.length, packet.getAddress(), packet.getPort()));
+                        } catch (java.io.IOException e) {
+                        if (socket.isClosed()) return;
+                        }
+                    }
+                }, "quic-decoy");
+            t.setDaemon(true);
+            t.start();
+            } catch (Exception ignored) {
+            }
+        }
     private void dumpLogTail(File f, String label, int maxBytes) {
         try {
             if (f == null || !f.isFile() || f.length() == 0) return;
@@ -591,6 +621,7 @@ import hev.htproxy.TProxyService;
             if (VpnService.prepare(this) != null) throw new IOException("Разрешение Android на VPN не выдано");
             if (!config().isFile()) throw new IOException("Не найдена конфигурация сервера");
             enableXrayAccessLog();
+            if (dpiMode) startQuicDecoy();
             for (int port : (dpiMode ? new int[] {
                 19991, 19992, 19993 }
             : new int[] {
@@ -1180,6 +1211,12 @@ import hev.htproxy.TProxyService;
                     }
                 if (core == null || !core.isAlive() || !TProxyService.TProxyIsRunning() || (dpiMode && (bypass == null || !bypass.isAlive()))) throw new IOException(dpiMode ? "Экстренный режим остановился" : "Туннель или Xray остановился");
                 if (dpiMode && ++monitorTick % 12 == 0 && !stopping) {
+                    // Periodic diagnostic tails (96070): the device
+                    // journals kept being copied mid-session before the
+                    // shutdown dump existed, so snapshots are appended
+                    // every monitor cycle while the tunnel runs.
+                    dumpLogTail(xaccess(), "XRAY-ACCESS", 12000);
+                    dumpLogTail(dpiLog(), "BYEDPI-DEBUG", 12000);
                     String chainNow = ChainDiagnostics.check("https://www.gstatic.com/generate_204", 204, false, 19992, 0);
                     if (chainNow.startsWith("HTTP")) {
                         if (deadChainStreak > 0) audit("мониторинг: цепочка Xray→ByeDPI снова отвечает (" + chainNow + ")");
@@ -1247,6 +1284,11 @@ import hev.htproxy.TProxyService;
                     TProxyService.TProxyStopService(); } catch (Throwable e) {
                     audit("остановка туннеля: " + e.getClass().getSimpleName()); }
                 synchronized (lock) {
+                    if (quicDecoySocket != null) {
+                        try {
+                            quicDecoySocket.close(); } catch (Exception ignored) {
+                            }
+                        quicDecoySocket = null; }
                     if (telegramBridge != null) {
                         try {
                             telegramBridge.stop(); } catch (Throwable ignored) {
