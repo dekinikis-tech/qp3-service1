@@ -163,17 +163,6 @@ final class AppUpdater {
         params.setAppPackageName(context.getPackageName());
         params.setInstallReason(PackageInstaller.INSTALL_REASON_USER);
         int sessionId = installer.createSession(params);
-        PackageInstaller.Session session = installer.openSession(sessionId);
-        try {
-            try (InputStream in = new FileInputStream(apk); OutputStream out = session.openWrite("update.apk", 0, apk.length())) {
-                byte[] buf = new byte[65536];
-                int n;
-                while ((n = in.read(buf)) >= 0) out.write(buf, 0, n);
-                session.fsync(out);
-                }
-            } finally {
-            session.close();
-            }
         // BISECT: commit half removed
         }
     }
