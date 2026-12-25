@@ -292,6 +292,16 @@ guard for the scheme), and `securityLevel()` compares `security` and
   body-read artifact of that single sticker URL, TLS itself passes).
   Still unverified on device: whether --quic-upgrade breaks the
   apps' QUIC fast enough (vs a v2 retry loop) — needs the app test.
+- Proactive diagnostics (no routing change): Xray access log enabled
+  at session start (injected into the generated config, fallback-safe
+  on any error), final ByeDPI runs with -x 1, and on normal shutdown
+  the tails of both logs are appended to the journal and the files
+  deleted. Purpose: one short app session shows QUIC UDP/443 volume,
+  IPv6 destinations and uncovered SNI hosts from the real YouTube/
+  Discord apps instead of guessing. Deliberately NOT bundled:
+  blind routing changes (IPv4-only, Xray-level QUIC kill, wider host
+  lists, heavier video-host method) stay staged behind that evidence
+  because they can break the browser path that already works.
 - `../test-app/`: separate-application TUN/DNS/TCP/TLS/HTTPS stage checker
   for the real third-party path. See `TESTING.md` for what it proves and
   what still needs a device on a carrier network (real apps, playback,

@@ -228,8 +228,53 @@ import hev.htproxy.TProxyService;
     private File xlog() {
         return new File(getCacheDir(), "vpn-core.log");
         }
+    private File xaccess() {
+        return new File(getCacheDir(), "xray-access.log");
+        }
     private File tunconfig() {
         return new File(getCacheDir(), "vpn-tun.yml");
+        }
+    // Diagnostic logging capture (additive only; tunnel routing is NOT
+    // changed). Xray writes an access log naming every inbound
+    // connection (destination IP/host, TCP/UDP, port, outbound tag);
+    // at normal shutdown the tails of that log and of the ByeDPI log
+    // are appended to the journal so one app-test session shows what
+    // YouTube/Discord actually attempted (QUIC UDP/443 volume, IPv6
+    // destinations, uncovered hosts) instead of guessing. Failure of
+    // the injection falls back to the stock config silently.
+    private void enableXrayAccessLog() {
+        try {
+            xaccess().delete();
+            org.json.JSONObject conf = new org.json.JSONObject(new String(java.nio.file.Files.readAllBytes(config().toPath()), StandardCharsets.UTF_8));
+            org.json.JSONObject log = conf.optJSONObject("log");
+            if (log == null) {
+                log = new org.json.JSONObject();
+                conf.put("log", log);
+                }
+            log.put("access", xaccess().getAbsolutePath());
+            log.put("loglevel", "info");
+            try(FileOutputStream f = new FileOutputStream(config())) {
+                f.write(conf.toString().getBytes(StandardCharsets.UTF_8));
+                f.getFD().sync();
+                }
+            audit("диагностика: журнал соединений Xray включён локально, маршруты не изменены");
+            } catch (Exception ignored) {
+            }
+        }
+    private void dumpLogTail(File f, String label, int maxBytes) {
+        try {
+            if (f == null || !f.isFile() || f.length() == 0) return;
+            StringBuilder data = new StringBuilder();
+            try(RandomAccessFile r = new RandomAccessFile(f, "r")) {
+                long start = Math.max(0, r.length() - maxBytes);
+                r.seek(start);
+                if (start > 0) r.readLine(); // drop the partial first line
+                String line;
+                while ((line = r.readLine()) != null) data.append(line).append('\n');
+                }
+            if (data.length() > 0) audit(label + " (хвост, диагностика):\n" + data);
+            } catch (Exception ignored) {
+            }
         }
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
         String action = intent == null ? "" : intent.getAction();
@@ -545,6 +590,7 @@ import hev.htproxy.TProxyService;
             checkStopped();
             if (VpnService.prepare(this) != null) throw new IOException("Разрешение Android на VPN не выдано");
             if (!config().isFile()) throw new IOException("Не найдена конфигурация сервера");
+            enableXrayAccessLog();
             for (int port : (dpiMode ? new int[] {
                 19991, 19992, 19993 }
             : new int[] {
@@ -1230,7 +1276,7 @@ import hev.htproxy.TProxyService;
                             interrupted = true; }
                         }
                     if (interrupted) Thread.currentThread().interrupt(); }
-                connectThread = null; readVoiceTrace(); config().delete(); tunconfig().delete(); xlog().delete(); dpiLog().delete(); synchronized (voiceTraceLock) {
+                connectThread = null; readVoiceTrace(); dumpLogTail(xaccess(), "XRAY-ACCESS", 40960); dumpLogTail(dpiLog(), "BYEDPI-DEBUG", 40960); config().delete(); tunconfig().delete(); xlog().delete(); dpiLog().delete(); xaccess().delete(); synchronized (voiceTraceLock) {
                     voiceTraceCounts = null; }
                 audit("сервис VPN остановлен"); synchronized (stopLock) {
                     current = null; selectedKey = ""; if (!keepStatus) {

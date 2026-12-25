@@ -80,6 +80,12 @@ import java.util.*;
         out.add("50000-50100");
         out.add("-a");
         out.add("6");
+        // Debug level 1: per-connection lines (SNI/host, group, QUIC
+        // reject/drop events) into the captured engine log. Level 2 is
+        // per-packet and deliberately not used. Voice counters match
+        // exact SCOUT_VOICE_TRACE lines and ignore this output.
+        out.add("-x");
+        out.add("1");
         return out;
         }
     }
