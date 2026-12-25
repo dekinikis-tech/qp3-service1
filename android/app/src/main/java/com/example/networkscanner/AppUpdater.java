@@ -96,11 +96,65 @@ final class AppUpdater {
         }
 
     private static String fetchText(String url) throws IOException {
-        return "";
+        HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+        c.setConnectTimeout(15000);
+        c.setReadTimeout(20000);
+        c.setRequestProperty("User-Agent", "VPNScout-Updater");
+        c.setRequestProperty("Accept", "application/vnd.github+json");
+        try {
+            int code = c.getResponseCode();
+            if (code != 200) throw new IOException("HTTP " + code + " при запросе GitHub");
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            try (InputStream in = c.getInputStream()) {
+                byte[] buf = new byte[16384];
+                int total = 0;
+                int n;
+                while ((n = in.read(buf)) >= 0) {
+                    if (total + n > 512 * 1024) throw new IOException("ответ GitHub слишком большой");
+                    total += n;
+                    out.write(buf, 0, n);
+                    }
+                }
+            return new String(out.toByteArray(), StandardCharsets.UTF_8);
+            } finally {
+            c.disconnect();
+            }
         }
 
     private static File download(Context context, String url, Handler ui, Callback callback) throws IOException {
-        return new File(context.getCacheDir(), "update.apk");
+        HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+        c.setConnectTimeout(15000);
+        c.setReadTimeout(30000);
+        c.setRequestProperty("User-Agent", "VPNScout-Updater");
+        try {
+            int code = c.getResponseCode();
+            if (code != 200) throw new IOException("HTTP " + code + " при скачивании APK");
+            long total = c.getContentLengthLong();
+            File apk = new File(context.getCacheDir(), "update.apk");
+            if (apk.exists()) apk.delete();
+            long done = 0;
+            long lastPosted = -1;
+            try (InputStream in = c.getInputStream(); FileOutputStream out = new FileOutputStream(apk)) {
+                byte[] buf = new byte[65536];
+                int n;
+                while ((n = in.read(buf)) >= 0) {
+                    out.write(buf, 0, n);
+                    done += n;
+                    long pct = total > 0 ? done * 100 / total : -1;
+                    if (pct != lastPosted) {
+                        lastPosted = pct;
+                        String text = pct >= 0
+                                ? "Скачивание… " + pct + "% (" + (done >> 20) + " из " + (total >> 20) + " МБ)"
+                                : "Скачивание… " + (done >> 20) + " МБ";
+                        post(ui, callback, text);
+                        }
+                    }
+                out.getFD().sync();
+                }
+            return apk;
+            } finally {
+            c.disconnect();
+            }
         }
 
     private static void install(Context context, File apk) throws IOException {
