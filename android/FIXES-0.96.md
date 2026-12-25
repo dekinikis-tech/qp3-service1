@@ -156,6 +156,14 @@ guard for the scheme), and `securityLevel()` compares `security` and
   and skips method probing when the network itself is unreachable, and
   the startup outcome distinguishes 'network unavailable' from 'upstream
   not answering' from 'method unconfirmed' in status and journal.
+- Runtime robustness pass: the monitor loop only checked process liveness,
+  so a wedged-but-alive upstream left every app routed into a void. In
+  emergency mode it now probes the final chain every ~30s (plus a direct
+  control on failure): the status line distinguishes network-down from
+  upstream-down, and two consecutive dead-chain results with a live direct
+  network stop the tunnel (fail-open, audit explains why) instead of
+  blackholing the browser. Network snapshot now also records the Android
+  Private DNS mode (enum only, never the configured hostname).
 - `../test-app/`: separate-application TUN/DNS/TCP/TLS/HTTPS stage checker
   for the real third-party path. See `TESTING.md` for what it proves and
   what still needs a device on a carrier network (real apps, playback,

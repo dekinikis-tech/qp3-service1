@@ -1076,7 +1076,12 @@ import hev.htproxy.TProxyService;
                         android.net.IpPrefix x = dl.getNat64Prefix();
                         np = x == null ? "не сообщён" : "/" + x.getPrefixLength();
                         }
-                    audit("Диагностика сеть: активная=" + dt + ", IPv4=" + v4 + ", IPv6 не link-local=" + v6 + ", NAT64=" + np + "; адреса устройства не записываются; это снимок, не доказательство маршрута ByeDPI");
+                    String pdns = "не сообщён";
+                    try {
+                        String pm = android.provider.Settings.Global.getString(getContentResolver(), "private_dns_mode");
+                        if ("off".equals(pm)) pdns = "off"; else if ("auto".equals(pm)) pdns = "auto"; else if ("hostname".equals(pm)) pdns = "hostname (DoT)";
+                        } catch (Exception ignored) { }
+                    audit("Диагностика сеть: активная=" + dt + ", IPv4=" + v4 + ", IPv6 не link-local=" + v6 + ", NAT64=" + np + ", Private DNS=" + pdns + "; адреса устройства не записываются; это снимок, не доказательство маршрута ByeDPI");
                     } catch (Exception e) {
                     audit("Диагностика сеть: не удалось получить снимок (" + e.getClass().getSimpleName() + ")");
                     }
@@ -1091,6 +1096,8 @@ import hev.htproxy.TProxyService;
                     });
                 }
             audit("Запуск: сборка " + BuildConfig.VERSION_NAME + " (" + BuildConfig.VERSION_CODE + "), " + (SystemClock.elapsedRealtime() - startupAt) + " мс до готовности VPN; проверки Telegram при запуске " + (skipTgStartup ? "пропущены" : "включены") + ", Instagram " + (checkInstagram ? "включены" : "пропущены") + "; приложения не проверены");
+            int monitorTick = 0;
+            int deadChainStreak = 0;
             while (!stopping) {
                 Thread.sleep(2500);
                 if (nat64Network != null) {
@@ -1102,6 +1109,25 @@ import hev.htproxy.TProxyService;
                     if (cm == null || !directNetwork.equals(cm.getActiveNetwork())) throw new IOException("Сеть изменилась: перезапустите экстренный режим");
                     }
                 if (core == null || !core.isAlive() || !TProxyService.TProxyIsRunning() || (dpiMode && (bypass == null || !bypass.isAlive()))) throw new IOException(dpiMode ? "Экстренный режим остановился" : "Туннель или Xray остановился");
+                if (dpiMode && ++monitorTick % 12 == 0 && !stopping) {
+                    String chainNow = ChainDiagnostics.check("https://www.gstatic.com/generate_204", 204, false, 19992, 0);
+                    if (chainNow.startsWith("HTTP")) {
+                        if (deadChainStreak > 0) audit("мониторинг: цепочка Xray→ByeDPI снова отвечает (" + chainNow + ")");
+                        deadChainStreak = 0;
+                        } else {
+                        deadChainStreak++;
+                        String directNow = ChainDiagnostics.directControl();
+                        boolean directOk = directNow.startsWith("HTTP");
+                        audit("мониторинг: цепочка не отвечает (попытка " + deadChainStreak + "): " + chainNow + "; прямая сеть: " + directNow);
+                        detail = directOk ? "Обход включён · upstream не отвечает" : "Сеть недоступна · проверьте связь";
+                        updateNotification();
+                        if (directOk && deadChainStreak >= 2) {
+                            audit("мониторинг: прямая сеть работает, а цепочка мертва дважды подряд; останавливаю туннель, чтобы приложения не ходили в мёртвый upstream; подключитесь снова после проверки сети");
+                            requestShutdown(false);
+                            break;
+                            }
+                        }
+                    }
                 }
             } catch (Throwable e) {
             if (!stopping) {
