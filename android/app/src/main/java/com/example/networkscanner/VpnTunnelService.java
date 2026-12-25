@@ -449,6 +449,9 @@ import hev.htproxy.TProxyService;
         final String engine = new File(getApplicationInfo().nativeLibraryDir, "libscoutfast.so").getAbsolutePath();
         final int[] activePair = {
             preliminary.youtube, preliminary.discord };
+        final VideoFragmentProbe.Outcome[] videoCache = { null };
+        final int[] videoPair = { -2, -2 };
+        final String[] videoStatus = { "не проверялось" };
         detail = "Проверяю выбранные способы через Xray";
         updateNotification();
         FinalChainSelector.Ops ops = new FinalChainSelector.Ops() {
@@ -474,7 +477,22 @@ import hev.htproxy.TProxyService;
                 try(FastProbe.Group group = new FastProbe.Group()) {
                     boolean ok = QuickStrategy.check(19991, host, group, 3500);
                     checkStopped();
-                    return ok;
+                    if (!ok || service != ServiceSelector.Service.YOUTUBE) return ok;
+                    // Hard gate: the page responding is not proof that video
+                    // flows. Require a real ranged fragment through the final
+                    // chain; if the playback URL cannot be obtained at all,
+                    // the page result stands but the journal says the video
+                    // was not checked.
+                    if (videoCache[0] == null || videoPair[0] != activePair[0] || videoPair[1] != activePair[1]) {
+                        videoCache[0] = VideoFragmentProbe.probe(19992);
+                        videoPair[0] = activePair[0];
+                        videoPair[1] = activePair[1];
+                        videoStatus[0] = videoCache[0].describe();
+                        audit("Проверка видео YouTube по финальной цепочке: " + videoStatus[0] + "; без аккаунта, ссылка на видео не записывается");
+                        }
+                    checkStopped();
+                    if (!videoCache[0].checked) return true;
+                    return videoCache[0].ok;
                     } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
                     throw e;
@@ -495,8 +513,9 @@ import hev.htproxy.TProxyService;
         checkStopped();
         boolean d = r.discord >= 0 && ops.check(ServiceSelector.Service.DISCORD);
         checkStopped();
-        audit("Проверка итоговой пары через SOCKS Xray: YouTube " + (r.youtube < 0 ? "не выбран" : "#" + (r.youtube + 1) + " " + (y ? "страница отвечает" : "не подтверждён")) + ", Discord " + (r.discord < 0 ? "не выбран" : "#" + (r.discord + 1) + " " + (d ? "страница отвечает" : "не подтверждён")) + "; испытано пар: " + r.installs + ", максимум 6; видео, голос и VPN приложений не проверены");
-        String control = ChainDiagnostics.check("https://www.gstatic.com/generate_204", 204, false, 19992);
+        audit("Проверка итоговой пары через SOCKS Xray: YouTube " + (r.youtube < 0 ? "не выбран" : "#" + (r.youtube + 1) + " " + (y ? "страница отвечает" : "не подтверждён")) + ", Discord " + (r.discord < 0 ? "не выбран" : "#" + (r.discord + 1) + " " + (d ? "страница отвечает" : "не подтверждён")) + "; испытано пар: " + r.installs + ", максимум 6; видео YouTube: " + videoStatus[0] + "; голос и VPN приложений не проверены");
+        if (r.youtube >= 0 && videoCache[0] != null && !videoCache[0].checked) audit("YouTube: страница по финальной цепочке отвечает, но видео не проверено (" + videoCache[0].stage + "); приложение YouTube не подтверждено");
+        String control = ChainDiagnostics.check("https://www.gstatic.com/generate_204", 204, false, 19992, 0);
         checkStopped();
         audit("Контроль HTTP-прокси Xray до запуска VPN: " + control + "; не проверка приложений");
         return new boolean[] { y, d };
@@ -969,11 +988,11 @@ import hev.htproxy.TProxyService;
             config().delete();
             detail = "Создаю VPN-интерфейс";
             boolean xrayDns = xrayDnsMode;
-            String conf = "tunnel:\n  mtu: 1500\n  ipv4: 198.18.0.1\n  ipv6: 'fc00:198:18::1'\n  icmp: 'reply'\nsocks5:\n  port: 19991\n  address: '127.0.0.1'\n  udp: 'udp'\n" + (xrayDns ? "" : "mapdns:\n  address: 198.18.0.2\n  port: 53\n  network: 240.0.0.0\n  netmask: 240.0.0.0\n  cache-size: 10000\n") + "misc:\n  log-file: null\n  log-level: error\n";
+            String conf = "tunnel:\n  mtu: 1280\n  ipv4: 198.18.0.1\n  ipv6: 'fc00:198:18::1'\n  icmp: 'reply'\nsocks5:\n  port: 19991\n  address: '127.0.0.1'\n  udp: 'udp'\n" + (xrayDns ? "" : "mapdns:\n  address: 198.18.0.2\n  port: 53\n  network: 240.0.0.0\n  netmask: 240.0.0.0\n  cache-size: 10000\n") + "misc:\n  log-file: null\n  log-level: error\n";
             try(FileOutputStream f = new FileOutputStream(tunconfig())) {
                 f.write(conf.getBytes(StandardCharsets.UTF_8));
                 }
-            Builder b = new Builder().setSession("VPN Scout").setMtu(1500).setBlocking(false).addAddress("198.18.0.1", 30).addRoute("0.0.0.0", 0).addAddress("fc00:198:18::1", 126).addRoute("::", 0).addDnsServer(xrayDns ? "1.1.1.1" : "198.18.0.2");
+            Builder b = new Builder().setSession("VPN Scout").setMtu(1280).setBlocking(false).addAddress("198.18.0.1", 30).addRoute("0.0.0.0", 0).addAddress("fc00:198:18::1", 126).addRoute("::", 0).addDnsServer(xrayDns ? "1.1.1.1" : "198.18.0.2");
             b.addDisallowedApplication(getPackageName());
             synchronized (lock) {
                 checkStopped();

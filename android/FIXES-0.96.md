@@ -133,6 +133,16 @@ guard for the scheme), and `securityLevel()` compares `security` and
   TLS-stage timeout gets one bounded retry at a longer timeout (success
   still requires two fresh full probe passes). Discord remains
   unconfirmed until a method actually passes on device.
+- Device report: YouTube app did not play even though page/thumbnail probes
+  passed. Final-pair verification therefore now has a hard gate
+  (`VideoFragmentProbe`): through the installed final chain it fetches a
+  public watch page, extracts a googlevideo playback URL (never logged),
+  and requires a ranged download of at least 1 MiB (206) before a
+  YouTube method counts as confirmed; if the URL cannot be obtained the
+  journal says the video was not checked instead of implying success.
+  Post-tunnel diagnostics got the same video line, image/body caps rose
+  from 4 KiB to 256 KiB with a minimum-body qualifier, and TUN MTU went
+  1500 -> 1280 for lossy mobile paths.
 - `../test-app/`: separate-application TUN/DNS/TCP/TLS/HTTPS stage checker
   for the real third-party path. See `TESTING.md` for what it proves and
   what still needs a device on a carrier network (real apps, playback,

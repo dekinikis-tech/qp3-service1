@@ -10,7 +10,7 @@ import javax.net.ssl.SSLException;
     static void start(Reporter r) {
         Thread worker = new Thread(() -> {
             if (!r.active()) return; // One request at a time to avoid six tests competing for slow cellular DNS.
-            String direct = directControl(); if (r.active()) r.log("После VPN · прямая проверка приложения вне туннеля: " + direct + "; приложения через VPN не проверены"); String local = probeSocks(19993); if (r.active()) r.log("После VPN · страница YouTube через ByeDPI напрямую: " + local + "; не проверка приложения YouTube"); String chain = probeSocks(19991); if (r.active()) r.log("После VPN · страница YouTube через SOCKS Xray: " + chain + "; не проверка приложения YouTube"); test(r, "Проверочный интернет", "https://www.gstatic.com/generate_204", 204, false); test(r, "YouTube страница", "https://www.youtube.com/", 200, true); test(r, "YouTube изображение", "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg", 200, true); test(r, "Discord страница", "https://discord.com/", 200, true); test(r, "Discord Gateway API", "https://discord.com/api/v10/gateway", 200, true); test(r, "Discord изображение", "https://media.discordapp.net/stickers/1216467563744198836.gif", 200, true); for (String host : new String[] {
+            String direct = directControl(); if (r.active()) r.log("После VPN · прямая проверка приложения вне туннеля: " + direct + "; приложения через VPN не проверены"); String local = probeSocks(19993); if (r.active()) r.log("После VPN · страница YouTube через ByeDPI напрямую: " + local + "; не проверка приложения YouTube"); String chain = probeSocks(19991); if (r.active()) r.log("После VPN · страница YouTube через SOCKS Xray: " + chain + "; не проверка приложения YouTube"); test(r, "Проверочный интернет", "https://www.gstatic.com/generate_204", 204, false, 0); test(r, "YouTube страница", "https://www.youtube.com/", 200, true, 128); test(r, "YouTube изображение", "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg", 200, true, 65536); videoTest(r); test(r, "Discord страница", "https://discord.com/", 200, true, 128); test(r, "Discord Gateway API", "https://discord.com/api/v10/gateway", 200, true, 128); test(r, "Discord изображение", "https://media.discordapp.net/stickers/1216467563744198836.gif", 200, true, 65536); for (String host : new String[] {
                 "www.youtube.com", "discord.com" }) {
                 if (!r.active()) return; String result; try {
                     java.util.List < InetAddress > list = PreviewAuto.dns(host); result = list.isEmpty() ? "нет IPv4-ответа" : "получено записей: " + list.size(); } catch (java.net.SocketTimeoutException e) {
@@ -21,10 +21,15 @@ import javax.net.ssl.SSLException;
         worker.setDaemon(true);
         worker.start();
         }
-    static void test(Reporter r, String label, String url, int expected, boolean body) {
+    static void test(Reporter r, String label, String url, int expected, boolean body, int minBody) {
         if (!r.active()) return;
-        String result = check(url, expected, body, 19992);
+        String result = check(url, expected, body, 19992, minBody);
         if (r.active()) r.log("Итог Xray→ByeDPI · " + label + ": " + result + "; не проверка приложения или голоса");
+        }
+    static void videoTest(Reporter r) {
+        if (!r.active()) return;
+        VideoFragmentProbe.Outcome v = VideoFragmentProbe.probe(19992);
+        if (r.active()) r.log("Итог Xray→ByeDPI · YouTube видео: " + v.describe() + "; не проверка приложения YouTube");
         }
     static String probeSocks(int port) {
         try(FastProbe.Group group = new FastProbe.Group()) {
@@ -66,7 +71,7 @@ import javax.net.ssl.SSLException;
             return "некорректный адрес";
             }
         }
-    static String check(String url, int expected, boolean needBody, int proxyPort) {
+    static String check(String url, int expected, boolean needBody, int proxyPort, int minBody) {
         HttpURLConnection c = null;
         long started = System.nanoTime();
         String phase = "соединение/HTTPS";
@@ -76,7 +81,7 @@ import javax.net.ssl.SSLException;
             c.setReadTimeout(5000);
             c.setInstanceFollowRedirects(false);
             c.setRequestProperty("Cache-Control", "no-cache");
-            if (needBody) c.setRequestProperty("Range", "bytes=0-4095");
+            if (needBody) c.setRequestProperty("Range", "bytes=0-262143");
             int code = c.getResponseCode();
             if (code >= 300 && code < 400) return "HTTP " + code + ", перенаправление: " + redirectKind(url, c.getHeaderField("Location")) + "; адрес не записан, конечная страница не проверена";
             if (code != expected && !(expected == 200 && code == 206)) return "HTTP " + code + ", ожидался " + expected + " или частичный ответ";
@@ -85,14 +90,15 @@ import javax.net.ssl.SSLException;
                 phase = "чтение тела";
                 try(InputStream in = c.getInputStream()) {
                     byte[] buf = new byte[ 1024];
-                    while (count < 4096) {
-                        int n = in.read(buf, 0, Math.min(buf.length, 4096 - count));
+                    while (count < 262144) {
+                        int n = in.read(buf, 0, Math.min(buf.length, 262144 - count));
                         if (n < 0) break;
                         if (n == 0) continue;
                         count += n;
                         }
                     }
                 if (count == 0) return "HTTP " + code + ", пустое тело";
+                if (count < minBody) return "HTTP " + code + ", получено только " + count + " байт; для подтверждения недостаточно данных";
                 }
             long ms = (System.nanoTime() - started) / 1000000;
             return "HTTP " + code + (needBody ? ", получено " + count + " байт" : "") + ", " + ms + " мс";
