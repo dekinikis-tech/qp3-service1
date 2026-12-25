@@ -82,15 +82,14 @@ jobs:
         if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          SCOUT_SIGNING_P12_B64: ${{ secrets.SCOUT_SIGNING_P12_B64 }}
-          SCOUT_SIGNING_PASS: ${{ secrets.SCOUT_SIGNING_PASS }}
+          SCOUT_SIGNING_PEM: ${{ secrets.SCOUT_SIGNING_PEM }}
         run: |
           set +e
-          if [ -z "$SCOUT_SIGNING_P12_B64" ] || [ -z "$SCOUT_SIGNING_PASS" ]; then
-            echo "::warning::SCOUT_SIGNING_* secrets not configured; in-app updater release skipped (activates once the secrets are added)"
+          if [ -z "$SCOUT_SIGNING_PEM" ]; then
+            echo "::warning::SCOUT_SIGNING_PEM secret not configured; in-app updater release skipped (activates once the secret is added)"
             exit 0
           fi
-          printf '%s' "$SCOUT_SIGNING_P12_B64" | base64 -d > "$RUNNER_TEMP/scout.p12"
+          printf '%s' "$SCOUT_SIGNING_PEM" > "$RUNNER_TEMP/scout.pem"
           APKSIGNER=""
           for d in "${ANDROID_HOME:-}" "${ANDROID_SDK_ROOT:-}" "$HOME/Android/Sdk" "/usr/local/lib/android/sdk"; do
             if [ -n "$d" ] && [ -d "$d/build-tools" ]; then
@@ -100,10 +99,14 @@ jobs:
           done
           if [ -z "$APKSIGNER" ]; then echo "::error::apksigner not found"; exit 1; fi
           OUT="$RUNNER_TEMP/vpn-scout-$SCOUT_VERSION_CODE.apk"
-          "$APKSIGNER" sign --ks "$RUNNER_TEMP/scout.p12" --ks-type PKCS12 --ks-pass env:SCOUT_SIGNING_PASS --ks-key-alias AndroidDebugKey --key-pass env:SCOUT_SIGNING_PASS --out "$OUT" app/build/outputs/apk/debug/app-debug.apk 2>&1 | tee "$RUNNER_TEMP/stable-sign.log"
+          "$APKSIGNER" sign --key "$RUNNER_TEMP/scout.pem" --cert "$RUNNER_TEMP/scout.pem" --out "$OUT" app/build/outputs/apk/debug/app-debug.apk 2>&1 | tee "$RUNNER_TEMP/stable-sign.log"
           code=${PIPESTATUS[0]}
-          rm -f "$RUNNER_TEMP/scout.p12"
-          if [ "$code" -ne 0 ]; then echo "::error::stable resign failed"; exit 1; fi
+          if [ "$code" -ne 0 ]; then
+            grep -iE "error|exception|failed|invalid" "$RUNNER_TEMP/stable-sign.log" | cut -c1-220 | head -10 | while IFS= read -r l; do echo "::error::sign: $l"; done
+            echo "::error::stable resign failed"
+            exit 1
+          fi
+          rm -f "$RUNNER_TEMP/scout.pem"
           "$APKSIGNER" verify --print-certs "$OUT" 2>&1 | grep -i "SHA-256" | head -2
           if ! gh release view debug-latest >/dev/null 2>&1; then
             gh release create debug-latest --prerelease --title "VPN Scout debug build (rolling)" --notes "Rolling stable-signed build for the in-app updater; the single APK asset is replaced on every push. versionCode $SCOUT_VERSION_CODE (run $GITHUB_RUN_NUMBER, commit $GITHUB_SHA)."
