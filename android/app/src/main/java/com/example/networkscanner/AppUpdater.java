@@ -199,7 +199,6 @@ final class AppUpdater {
             Intent intent = new Intent(context, AppUpdateReceiver.class);
             android.app.PendingIntent pending = android.app.PendingIntent.getBroadcast(context, 0, intent,
                     android.app.PendingIntent.FLAG_UPDATE_CURRENT | android.app.PendingIntent.FLAG_IMMUTABLE);
-            installer.commitSession(sessionId, pending.getIntentSender());
             } finally {
             session.close();
             }
