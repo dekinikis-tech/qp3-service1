@@ -52,8 +52,16 @@ import java.util.*;
     public static ArrayList < String > build(String engine, int port, int youtube, int discord) {
         if (engine == null || engine.isEmpty() || port < 1 || port > 65535 || youtube < - 1 || youtube >= METHODS.length || discord < - 1 || discord >= METHODS.length) throw new IllegalArgumentException();
         ArrayList < String > out = new ArrayList < > (Arrays.asList(engine, "--ip", "127.0.0.1", "--port", Integer.toString(port)));
-        addGroup(out, YOUTUBE, youtube);
-        addGroup(out, DISCORD, discord);
+        // Evidence 2026-12-26 00:29 (96067 journal): when Discord stayed
+        // unconfirmed, its hosts fell through to ByeDPI's catch-all group
+        // with no desync at all; the carrier let TCP and the first server
+        // flight through (recv=517) then stalled every discord.com and
+        // gateway.discord.gg TLS flow for ~12s. An unconfirmed service
+        // therefore gets its best-known method as an unverified fallback
+        // (YouTube #2, Discord #9) instead of no group. Pair verification
+        // through Xray then also exercises the fallback.
+        addGroup(out, YOUTUBE, youtube < 0 ? 1 : youtube);
+        addGroup(out, DISCORD, discord < 0 ? 8 : discord);
         // The carrier blackholes UDP 443 and the YouTube/Discord apps
         // prefer QUIC. Silent drops (carrier blackhole, ByeDPI
         // --drop-quic, an Xray blackhole rule) left the apps hanging:

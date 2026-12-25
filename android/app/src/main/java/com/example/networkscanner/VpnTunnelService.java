@@ -627,7 +627,7 @@ import hev.htproxy.TProxyService;
                     String y = v.youtube < 0 ? "не подтверждён" : "способ " + (v.youtube + 1);
                     String d = v.discord < 0 ? "не подтверждён" : "способ " + (v.discord + 1);
                     audit("Раздельный подбор: YouTube " + y + ", Discord " + d + ", завершено проб " + v.completed + (v.timedOut ? ", лимит времени: проверены не все варианты" : "") + "; выбраны самые быстрые из успешно проверенных; предварительная проверка через ByeDPI, не через итоговый Xray; видео и голос не проверены");
-                    if (v.youtube < 0 || v.discord < 0) audit("Неподтверждённые сервисы: специальное правило не добавлено, доступ не гарантирован; для них нет подтверждённого способа");
+                    if (v.youtube < 0 || v.discord < 0) audit("Неподтверждённые сервисы: применён запасной способ без подтверждения пробами (YouTube вариант 2, Discord вариант 9), доступ не гарантирован");
                     cmd = ServicePlanner.build(dpi.getAbsolutePath(), 19993, v.youtube, v.discord);
                     detail = "Раздельный обход · проверяются страницы";
                     }
@@ -1065,11 +1065,11 @@ import hev.htproxy.TProxyService;
             config().delete();
             detail = "Создаю VPN-интерфейс";
             boolean xrayDns = xrayDnsMode;
-            String conf = "tunnel:\n  mtu: 1280\n  ipv4: 198.18.0.1\n  ipv6: 'fc00:198:18::1'\n  icmp: 'reply'\nsocks5:\n  port: 19991\n  address: '127.0.0.1'\n  udp: 'udp'\n" + (xrayDns ? "" : "mapdns:\n  address: 198.18.0.2\n  port: 53\n  network: 240.0.0.0\n  netmask: 240.0.0.0\n  cache-size: 10000\n") + "misc:\n  log-file: null\n  log-level: error\n";
+            String conf = "tunnel:\n  mtu: 1280\n  ipv4: 198.18.0.1\n  icmp: 'reply'\nsocks5:\n  port: 19991\n  address: '127.0.0.1'\n  udp: 'udp'\n" + (xrayDns ? "" : "mapdns:\n  address: 198.18.0.2\n  port: 53\n  network: 240.0.0.0\n  netmask: 240.0.0.0\n  cache-size: 10000\n") + "misc:\n  log-file: null\n  log-level: error\n";
             try(FileOutputStream f = new FileOutputStream(tunconfig())) {
                 f.write(conf.getBytes(StandardCharsets.UTF_8));
                 }
-            Builder b = new Builder().setSession("VPN Scout").setMtu(1280).setBlocking(false).addAddress("198.18.0.1", 30).addRoute("0.0.0.0", 0).addAddress("fc00:198:18::1", 126).addRoute("::", 0).addDnsServer(xrayDns ? "1.1.1.1" : "198.18.0.2");
+            Builder b = new Builder().setSession("VPN Scout").setMtu(1280).setBlocking(false).addAddress("198.18.0.1", 30).addRoute("0.0.0.0", 0).addDnsServer(xrayDns ? "1.1.1.1" : "198.18.0.2");
             b.addDisallowedApplication(getPackageName());
             synchronized (lock) {
                 checkStopped();

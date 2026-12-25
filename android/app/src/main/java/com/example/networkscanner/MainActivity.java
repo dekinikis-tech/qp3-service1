@@ -2003,7 +2003,7 @@ public class MainActivity extends Activity {
             Toast.makeText(this, "Сначала отключите текущее VPN", Toast.LENGTH_LONG).show();
             return;
             }
-        prefs.edit().putInt("dpi_strategy", 1).putBoolean("dpi_block_quic", true).putBoolean("dpi_ipv4_only", true).apply();
+        prefs.edit().putInt("dpi_strategy", 1).putBoolean("dpi_block_quic", false).putBoolean("dpi_ipv4_only", true).apply();
         try {
             Intent permission = android.net.VpnService.prepare(this);
             if (permission != null) {

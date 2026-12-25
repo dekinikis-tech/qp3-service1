@@ -302,6 +302,24 @@ guard for the scheme), and `securityLevel()` compares `security` and
   blind routing changes (IPv4-only, Xray-level QUIC kill, wider host
   lists, heavier video-host method) stay staged behind that evidence
   because they can break the browser path that already works.
+- Device log 2026-12-26 00:29 (96067, mobile) root-cause evidence:
+  Xray access log + ByeDPI -x1 show (a) hundreds of IPv6 connects from
+  apps failing "Network is unreachable" in ByeDPI (the mobile network
+  has no global IPv6; snapshot IPv6=false) while AAAA answers from DoH
+  keep sending apps there; (b) discord.com/gateway TLS flows stalling
+  after a 517-byte first server flight (wait ~12s, repeated) because
+  Discord was unconfirmed that run and its hosts fell into ByeDPI's
+  plain catch-all group with no desync; (c) UDP/443 hitting the Xray
+  quic-block blackhole, i.e. the emergency-start preference
+  dpi_block_quic=true (forced on every emergency start) intercepted
+  QUIC before ByeDPI's --quic-upgrade group ever saw it.
+  Fixes: IPv4-only end to end (no IPv6 address/route in the TUN
+  builder or hev config; Xray DNS servers disableIPv6), dpi_block_quic
+  forced false at emergency start so QUIC reaches ByeDPI, and
+  ServicePlanner applies best-known fallback methods (YouTube #2,
+  Discord #9) for unconfirmed services instead of no group.
+  Diagnostics (-x1/access log) kept for one verification run; apps
+  still not claimed fixed until the device retest.
 - `../test-app/`: separate-application TUN/DNS/TCP/TLS/HTTPS stage checker
   for the real third-party path. See `TESTING.md` for what it proves and
   what still needs a device on a carrier network (real apps, playback,
