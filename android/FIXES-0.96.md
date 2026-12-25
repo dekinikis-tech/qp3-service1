@@ -164,6 +164,14 @@ guard for the scheme), and `securityLevel()` compares `security` and
   network stop the tunnel (fail-open, audit explains why) instead of
   blackholing the browser. Network snapshot now also records the Android
   Private DNS mode (enum only, never the configured hostname).
+- Device journal: the mobile link flapped (direct timeout -> HTTP 204 ->
+  UnknownHost -> chain 204 within three minutes) while the tunnel itself
+  forwarded fine (gstatic 204 in 78ms through the chain; VK streamed).
+  The single-attempt pre-check had cancelled selection on a transient
+  hang, leaving no desync groups installed, so DPI then killed
+  YouTube/Discord TLS in the final chain. Pre-check now retries up to
+  3 times before declaring the network dead, and the Xray DNS config
+  gained plain UDP fallbacks behind the DoH servers.
 - `../test-app/`: separate-application TUN/DNS/TCP/TLS/HTTPS stage checker
   for the real third-party path. See `TESTING.md` for what it proves and
   what still needs a device on a carrier network (real apps, playback,

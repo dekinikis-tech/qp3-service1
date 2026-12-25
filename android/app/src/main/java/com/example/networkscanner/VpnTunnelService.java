@@ -543,8 +543,15 @@ import hev.htproxy.TProxyService;
                     detail = "Раздельный подбор YouTube и Discord · до 60 секунд";
                     updateNotification();
                     final int checkGeneration = sessionStartId;
-                    String directPre = ChainDiagnostics.directControl();
-                    if (!stopping && checkGeneration == sessionStartId) audit("Прямая сеть до подбора (без VPN): " + directPre + "; при тайм-ауте/ошибке сеть недоступна уже вне туннеля, и методы честно не проверяются");
+                    String directPre = "";
+                    int directAttempts = 0;
+                    for (int attempt = 0; attempt < 3; attempt++) {
+                        directAttempts++;
+                        directPre = ChainDiagnostics.directControl();
+                        if (directPre.startsWith("HTTP")) break;
+                        if (attempt < 2) Thread.sleep(3000);
+                        }
+                    if (!stopping && checkGeneration == sessionStartId) audit("Прямая сеть до подбора (без VPN): " + directPre + " (попыток: " + directAttempts + "); при тайм-ауте/ошибке на всех попытках сеть недоступна уже вне туннеля, и методы честно не проверяются");
                     ServiceSelector.Selection v;
                     if (directPre.startsWith("HTTP")) {
                         v = AdaptiveProbe.select(dpi.getAbsolutePath(), message -> {
