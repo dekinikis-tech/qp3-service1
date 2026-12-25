@@ -11,7 +11,12 @@ android {
         applicationId "com.example.networkscanner"
         minSdk 29
         targetSdk 35
-        versionCode 96
+        // CI sets SCOUT_VERSION_CODE=96000+run_number so every build is a
+        // strictly newer versionCode than this 96 base: the in-app updater
+        // compares it against the rolling release asset name
+        // (vpn-scout-<versionCode>.apk) and PackageInstaller accepts the
+        // upgrade. Local builds without the env keep 96.
+        versionCode System.getenv("SCOUT_VERSION_CODE") ? System.getenv("SCOUT_VERSION_CODE").toInteger() : 96
         versionName "0.96"
         // Only arm64-v8a native libraries are shipped in this snapshot.
         ndk {

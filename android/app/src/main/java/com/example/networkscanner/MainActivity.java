@@ -519,6 +519,31 @@ public class MainActivity extends Activity {
         gistBox.addView(remove, space(12));
         remove.setOnClickListener(v -> new AlertDialog.Builder(this).setMessage("Удалить сохранённый токен GitHub?").setNegativeButton("Отмена", null).setPositiveButton("Удалить", (d, w) -> {
             prefs.edit().remove("token").apply(); Toast.makeText(this, "Токен удалён", Toast.LENGTH_SHORT).show(); }).show());
+        LinearLayout updateBox = panel(0xff171e2e, 16);
+        body.addView(updateBox, space(14));
+        label(updateBox, "ОБНОВЛЕНИЕ ПРИЛОЖЕНИЯ", 12, 0xffa5baff, true);
+        TextView updateStatus = label(updateBox, "Текущая сборка: " + BuildConfig.VERSION_CODE + ".", 12, 0xffaebbd1, false);
+        LinearLayout.LayoutParams usp = (LinearLayout.LayoutParams) updateStatus.getLayoutParams();
+        usp.topMargin = dp(8);
+        updateStatus.setLayoutParams(usp);
+        Button update = action("Обновить приложение", 0xff303c59, 0xffecf2ff);
+        updateBox.addView(update, space(10));
+        update.setOnClickListener(v -> {
+            if (!AppUpdater.canInstall(this)) {
+                AppUpdater.requestInstallPermission(this);
+                updateStatus.setText("Разрешите установку из этого приложения в системных настройках, вернитесь сюда и нажмите кнопку ещё раз.");
+                return;
+                }
+            update.setEnabled(false);
+            AppUpdater.checkAndUpdate(this, true, new AppUpdater.Callback() {
+                public void onStatus(String text) { updateStatus.setText(text); }
+                public void onFinished() { update.setEnabled(true); }
+                });
+            });
+        AppUpdater.checkAndUpdate(this, false, new AppUpdater.Callback() {
+            public void onStatus(String text) { updateStatus.setText(text); }
+            public void onFinished() { }
+            });
         TextView geo = label(body, "Страна определяется через ipwho.is. Названия и IP могут не совпадать со страной выхода.", 12, 0xff96a7c5, false);
         LinearLayout.LayoutParams gp = (LinearLayout.LayoutParams) geo.getLayoutParams();
         gp.setMargins(dp(4), dp(16), dp(4), dp(16));

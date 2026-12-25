@@ -202,6 +202,20 @@ guard for the scheme), and `securityLevel()` compares `security` and
   URLs, so the probe now also tries the mobile page with an
   Android-app UA and a second stable video (budgeted to two extra
   attempts per process; the >=1 MiB fragment requirement is unchanged).
+- In-app updater: CI stamps SCOUT_VERSION_CODE=96000+run_number into
+  every build (local builds stay 96) and, when the SCOUT_SIGNING_*
+  repository secrets are configured, re-signs the debug APK with one
+  stable key and publishes it to the rolling `debug-latest` prerelease
+  as vpn-scout-<versionCode>.apk. Settings gained an "Обновить
+  приложение" panel: it checks that release (public API, no token),
+  compares versionCodes, downloads the APK and installs it through
+  PackageInstaller (first use needs Android's "install from this app"
+  toggle). Until the secrets are set the CI publish step skips with a
+  warning and the panel honestly reports that no release asset exists;
+  switching to the stable key is a one-time uninstall/reinstall
+  because every previous CI build carried a different ephemeral
+  debug signature. The signing key/cert lives only in repository
+  secrets — never committed (this repo is public).
 - `../test-app/`: separate-application TUN/DNS/TCP/TLS/HTTPS stage checker
   for the real third-party path. See `TESTING.md` for what it proves and
   what still needs a device on a carrier network (real apps, playback,
