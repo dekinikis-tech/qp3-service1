@@ -120,8 +120,6 @@ final class AppUpdater {
             session.close();
             }
         Intent intent = new Intent(context, AppUpdateReceiver.class);
-        android.app.PendingIntent pending = android.app.PendingIntent.getBroadcast(context, 0, intent,
-                android.app.PendingIntent.FLAG_UPDATE_CURRENT | android.app.PendingIntent.FLAG_IMMUTABLE);
-        if (pending == null) throw new IOException("no pending intent");
+        if (intent == null) throw new IOException("no intent");
         }
     }
