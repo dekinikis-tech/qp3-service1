@@ -182,8 +182,25 @@ jobs:
         run: |
           set +e
           echo "::warning::SMOKE creating AVD and booting emulator (API 35)"
-          avdmanager create avd -n smoke -k "system-images;android-35;google_apis;x86_64" --device "pixel_6" --force
           SDK_DIR="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          export ANDROID_AVD_HOME="$HOME/.android/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo "::warning::SMOKE SDK_DIR=$SDK_DIR ANDROID_AVD_HOME=$ANDROID_AVD_HOME"
+          ls "$SDK_DIR/system-images/android-35/google_apis/x86_64/" 2>&1 | head -5
+          avdmanager create avd -n smoke -k "system-images;android-35;google_apis;x86_64" --device "pixel_6" --force > "$RUNNER_TEMP/avd-create.log" 2>&1
+          avd_code=$?
+          cat "$RUNNER_TEMP/avd-create.log"
+          if [ "$avd_code" -ne 0 ]; then
+            grep -iE "error|exception|not found|failed|invalid" "$RUNNER_TEMP/avd-create.log" | while IFS= read -r l; do echo "::error::avdmanager: $l"; done
+            echo "::error::avdmanager create failed (exit $avd_code)"
+            exit 1
+          fi
+          if ! avdmanager list avd 2>/dev/null | grep -q "Name: smoke"; then
+            echo "::error::AVD 'smoke' not listed after create"
+            avdmanager list avd
+            ls -la "$ANDROID_AVD_HOME"
+            exit 1
+          fi
           EMU_BIN="$SDK_DIR/emulator/emulator"
           [ -x "$EMU_BIN" ] || EMU_BIN=$(command -v emulator || echo emulator)
           echo "::warning::SMOKE emulator binary: $EMU_BIN"
