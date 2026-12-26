@@ -513,6 +513,20 @@ guard for the scheme), and `securityLevel()` compares `security` and
   against two relay bases, remembering the winner per network
   type in adaptive_choice prefs. (4) Startup was 74.5s: cache
   no longer self-clears on youtubei slowness.
+- 96087 (from the 96086 device journal, degraded-network
+  session): (1) Telegram relay variant 2 (METHODS[8]) answered
+  bare TLS in the final chain - first relay success; gateway
+  variant 2 (same shape) answered WS 101 again. (2) Startup
+  reached 215s: a ~94s stall inside directControl's DNS
+  resolution (HttpURLConnection has no DNS timeout) before
+  selection began. directControl now tries a bounded raw-TLS
+  check to 1.1.1.1 (SNI cp.cloudflare.com, /generate_204) first
+  and only falls back to the URL version on error. (3) When no
+  www method confirms (bad-network moment), the youtubei
+  ephemeral selection is skipped entirely - it would only burn
+  its 25s budget; the 12s final-chain probe still verifies.
+  (4) Discord verdict = gateway result (page probe printed
+  separately in the audit line).
 - `../test-app/`: separate-application TUN/DNS/TCP/TLS/HTTPS stage checker
   for the real third-party path. See `TESTING.md` for what it proves and
   what still needs a device on a carrier network (real apps, playback,

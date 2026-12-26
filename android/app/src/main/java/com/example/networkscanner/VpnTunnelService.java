@@ -882,7 +882,11 @@ import hev.htproxy.TProxyService;
         boolean dPage = ops.check(ServiceSelector.Service.DISCORD);
         checkStopped();
         boolean y = r.youtube >= 0 && yPage && yiOk;
-        boolean d = dPage && gwOk;
+        // Gateway 101 through the final chain is the app-critical
+        // evidence (96087): the www.discord.com page probe kept
+        // timing out on degraded paths while Gateway API and WS
+        // answered. The audit line still prints both separately.
+        boolean d = gwOk;
         if (!yPage) getSharedPreferences("adaptive_choice", MODE_PRIVATE).edit().clear().apply();
         audit("Проверка итоговой пары через SOCKS Xray: YouTube " + (r.youtube < 0 ? "не выбран" : "#" + (r.youtube + 1) + " " + (yPage ? "страница отвечает" : "не подтверждён")) + " (youtubei " + (yiOk ? "отвечает" : "не подтверждён") + "), Discord " + (dPage ? "страница отвечает" : "не подтверждён") + " (Gateway WS " + (gwOk ? "101, вариант " + (ServicePlanner.gatewayVariant + 1) : "не подтверждён") + "); испытано пар: " + r.installs + ", максимум 6; видео YouTube: " + videoStatus[0] + "; голос не проверен");
         if (r.youtube >= 0 && videoCache[0] != null && !videoCache[0].checked) audit("YouTube: страница по финальной цепочке отвечает, но видео не проверено (" + videoCache[0].stage + "); приложение YouTube не подтверждено");
@@ -957,8 +961,9 @@ import hev.htproxy.TProxyService;
                     String d = v.discord < 0 ? "не подтверждён" : "способ " + (v.discord + 1);
                     audit("Раздельный подбор: YouTube " + y + ", Discord " + d + ", завершено проб " + v.completed + (v.timedOut ? ", лимит времени: проверены не все варианты" : "") + "; выбраны самые быстрые из успешно проверенных; предварительная проверка через ByeDPI, не через итоговый Xray; видео и голос не проверены");
                     if (v.youtube < 0 || v.discord < 0) audit("Неподтверждённые сервисы: применён запасной способ без подтверждения пробами (YouTube вариант 2, Discord вариант 9), доступ не гарантирован");
-                    if (directPre.startsWith("HTTP") && !fromCache) AdaptiveProbe.selectYoutubei(dpi.getAbsolutePath(), message -> {
+                    if (directPre.startsWith("HTTP") && !fromCache && v.youtube >= 0) AdaptiveProbe.selectYoutubei(dpi.getAbsolutePath(), message -> {
                             if (!stopping && checkGeneration == sessionStartId) audit(message); }, () -> stopping || checkGeneration != sessionStartId);
+                    if (directPre.startsWith("HTTP") && !fromCache && v.youtube < 0 && !stopping && checkGeneration == sessionStartId) audit("Подбор youtubei: пропущен - ни один способ для www.youtube.com не подтвердился (сеть в плохом состоянии); проверка youtubei по финальной цепочке выполнится ниже");
                     if (directPre.startsWith("HTTP") && !fromCache && v.youtube >= 0) {
                         adaptiveChoice.edit().putInt("youtube", v.youtube).putInt("youtubei", ServicePlanner.youtubeiMethod).putLong("at", System.currentTimeMillis()).putString("net", currentTransport()).apply();
                         audit("Подбор: выбор сохранён для этой сети на 12 часов; следующее подключение пропустит предварительные пробы");

@@ -40,7 +40,42 @@ import javax.net.ssl.SSLException;
             return "ошибка " + e.getClass().getSimpleName();
             }
         }
+    // IP-first direct check (96087): HttpURLConnection resolves
+    // DNS without any timeout, and one hung resolver ate ~90s of
+    // the 96086 startup before preliminary selection even began.
+    // 1.1.1.1 is a stable anycast address; cp.cloudflare.com is
+    // the SNI/cert it serves for generate_204. Falls through to
+    // the URL version when the IP path is blocked or errors.
+    private static String directByIp() throws Exception {
+        try(Socket sock = new Socket()) {
+            sock.connect(new InetSocketAddress("1.1.1.1", 443), 5000);
+            sock.setSoTimeout(5000);
+            javax.net.ssl.SSLSocket ssl = (javax.net.ssl.SSLSocket) ((javax.net.ssl.SSLSocketFactory) javax.net.ssl.SSLSocketFactory.getDefault()).createSocket(sock, "cp.cloudflare.com", 443, false);
+            try {
+                ssl.setSoTimeout(5000);
+                javax.net.ssl.SSLParameters params = ssl.getSSLParameters();
+                params.setEndpointIdentificationAlgorithm("HTTPS");
+                ssl.setSSLParameters(params);
+                ssl.startHandshake();
+                ssl.getOutputStream().write("GET /generate_204 HTTP/1.1\r\nHost: cp.cloudflare.com\r\nConnection: close\r\n\r\n".getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+                ssl.getOutputStream().flush();
+                java.io.ByteArrayOutputStream line = new java.io.ByteArrayOutputStream();
+                java.io.InputStream in = ssl.getInputStream();
+                int c, guard = 0;
+                while ((c = in.read()) >= 0 && c != '\n' && ++guard < 512) line.write(c);
+                String status = line.toString("ISO-8859-1").trim();
+                return status.startsWith("HTTP") ? status : "ответ: " + status;
+                } finally {
+                try { ssl.close(); } catch (Exception ignored) { }
+                }
+            }
+        }
     static String directControl() {
+        try {
+            String byIp = directByIp();
+            if (byIp.startsWith("HTTP")) return byIp;
+            } catch (Exception ignored) {
+            }
         HttpURLConnection c = null;
         try {
             c = (HttpURLConnection) new URL("https://www.gstatic.com/generate_204").openConnection(Proxy.NO_PROXY);
