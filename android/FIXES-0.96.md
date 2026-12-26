@@ -688,3 +688,26 @@ Findings and fixes:
 Verified locally by simulation (routing for youtubei/googlevideo/www/
 gateway/discord/relay/DC-IPs, UDP voice/QUIC, segment plans for
 hostfake/#9/cascade). Device verdict pending.
+
+## 96097 — 96096 journal: handshake passes, identified flows die mid-transfer
+
+96096 device journal (mobile): startup 60120 ms (was 170 s); Discord
+gateway 101+sustained WS and discord.com page 64 KB OK (phone shows
+"online"); but googlevideo stalls at recv=1567 with the video probe at
+HTTP 200 / 0 body bytes, discord CDN image body times out, TG relay
+dies at recv=517 (bridge TLS 197 / WS 230, CF connections 0), voice
+channel attempts fail. YouTube feed flows complete (208 KB) but slow.
+
+Working theory from the byte counts: the carrier gets its kill decision
+only after reassembling the ClientHello (the disoob hole fills via
+retransmit ~200ms-1s in; hostfake decoys at delta 2 with fallback TTL 3
+expire before deeper taps). Fast small responses finish before the RST
+lands; streaming/identified flows (video, media, relay handshake) die
+right after the first flight. Fix: maximum DPI visibility for the
+decoy where retries are cheap — googlevideo, TG relay and the youtubei
+hostfake trial now use `--autottl 1:3-12` (fake TTL = hops-1); gateway/
+discord keep delta 2 (proven working in 96096). Youtubei hostfake trial
+no longer skipped on fast probe failure (the 96096 final probe RST-ed
+in <2 s on a live chain and the trial never ran). Voice UDP range
+widened to 50000-60000. Autottl engine lines surfaced in the BYEDPI
+digest. Ephemeral youtubei probes capped at 4 s / 15 s budget.

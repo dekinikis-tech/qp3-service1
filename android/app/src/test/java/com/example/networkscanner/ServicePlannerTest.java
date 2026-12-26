@@ -63,7 +63,7 @@ public class ServicePlannerTest {
         assertTrue(qu >= 0 && qu < yi);
         // Both voice ranges present before the youtubei group.
         assertTrue(tokens.contains("19294-19344"));
-        assertTrue(tokens.contains("50000-50100"));
+        assertTrue(tokens.contains("50000-60000"));
     }
 
     @Test public void hostfakeGroupsUseAutottl() {
@@ -75,7 +75,7 @@ public class ServicePlannerTest {
         assertTrue(seg.contains("--autottl 2:3-12"));
         ServicePlanner.youtubeiMethod = 9;
         String yi = segment(build(), "youtubei.googleapis.com");
-        assertTrue(yi.contains("--autottl 2:3-12"));
+        assertTrue(yi.contains("--autottl 1:3-12"));
     }
 
     @Test public void cascadeFirstGroupCarriesTheLadder() {
@@ -115,8 +115,12 @@ public class ServicePlannerTest {
         assertTrue(segment(build(), "discord.com").contains("-At,r,s"));
     }
 
-    @Test public void googlevideoGroupUsesStrongShape() {
-        assertTrue(segment(build(), "googlevideo.com").contains("-q1+s"));
+    @Test public void googlevideoGroupUsesHostfake() {
+        // 96097: disoob let the carrier reassemble the hello and
+        // kill video flows at ~1.5 KB; hostfake delta 1 instead.
+        String seg = segment(build(), "googlevideo.com");
+        assertTrue(seg.contains("--fake-sni"));
+        assertTrue(seg.contains("--autottl 1:3-12"));
     }
 
     @Test public void gatewayVariantsProduceDistinctGroups() {

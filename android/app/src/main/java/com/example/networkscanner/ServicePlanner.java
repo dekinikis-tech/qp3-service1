@@ -78,7 +78,17 @@ import java.util.*;
     // dies just before the server on any route length. When the
     // measurement is unavailable the engine falls back to TTL 3.
     static void addHostfakeGroup(ArrayList < String > out, String[] hosts) {
-        addGroupRaw(out, hosts, "--split", "0+h", "--fake", "0+he", "--fake-offset", "0+h", "--ttl", "3", "--fake-sni", "www.google.com", "--fake-tls-mod", "orig", "--autottl", "2:3-12");
+        addHostfakeGroup(out, hosts, "2:3-12");
+        }
+    // Delta 1 (googlevideo/relay/youtubei): fake TTL = hops-1 puts
+    // the decoy in front of the deepest DPI taps that still spare
+    // the server. The rare ECMP route one hop shorter lets the
+    // fake arrive and kills that one connection; apps retry with
+    // the next host/range, which video/relay stacks do anyway.
+    // Delta 2 (gateway/discord, 96096 journal: 101+sustained+64KB
+    // page OK) keeps a wider safety margin for long-lived WS.
+    static void addHostfakeGroup(ArrayList < String > out, String[] hosts, String autottl) {
+        addGroupRaw(out, hosts, "--split", "0+h", "--fake", "0+he", "--fake-offset", "0+h", "--ttl", "3", "--fake-sni", "www.google.com", "--fake-tls-mod", "orig", "--autottl", autottl);
         }
     // One desync shape per gateway variant (96090): applied to the
     // gateway hosts AND the whole DISCORD array. The 96089 journal
@@ -111,7 +121,7 @@ import java.util.*;
         // groups are UDP-only (IS_UDP bit), so TCP routing below
         // is unaffected.
         out.add("-Ku"); out.add("-V"); out.add("19294-19344"); out.add("-a"); out.add("6"); out.add("--auto"); out.add("none");
-        out.add("-Ku"); out.add("-V"); out.add("50000-50100"); out.add("-a"); out.add("6"); out.add("--auto"); out.add("none");
+        out.add("-Ku"); out.add("-V"); out.add("50000-60000"); out.add("-a"); out.add("6"); out.add("--auto"); out.add("none");
         out.add("-Kq"); out.add("--quic-upgrade"); out.add("--auto"); out.add("none");
         // Evidence 2026-12-26 00:29 (96067 journal): when Discord stayed
         // unconfirmed, its hosts fell through to ByeDPI's catch-all group
@@ -160,18 +170,20 @@ import java.util.*;
             // A DPI that reassembles the stream flags the decoy, so
             // later player/feed flights on this connection are not
             // throttled (96083: slow-reply rounds grew to 48s).
-            addHostfakeGroup(out, new String[] { "youtubei.googleapis.com" });
+            addHostfakeGroup(out, new String[] { "youtubei.googleapis.com" }, "1:3-12");
             }
         else addGroup(out, new String[] { "youtubei.googleapis.com" }, youtubeiMethod);
         addVariantGroup(out, new String[] { "gateway.discord.gg", "discord.gg" }, gatewayVariant);
-        // Video CDN hosts get the proven-strong disoob shape
-        // regardless of the www-selected method (96095): in the
-        // 96094 journal googlevideo flows died at ~1.5 KB under
-        // the page-selected light method while youtubei flows
-        // completed under #9 - same precedent as the dedicated
-        // youtubei group above. Placed before the YOUTUBE group
-        // so the specific hosts win first match.
-        addGroup(out, new String[] { "googlevideo.com" }, 8);
+        // Video CDN hosts get hostfake+autottl (96097): the 96096
+        // journal shows the video probe reaching googlevideo
+        // (HTTP 200) then stalling at 0 body bytes, every app
+        // flow closing at recv=1567 after long waits - the
+        // carrier reassembles the ClientHello once the disoob
+        // hole is retransmitted and kills the identified flow.
+        // A decoy the DPI actually sees (delta 1) makes the whole
+        // transfer anonymous. Placed before the YOUTUBE group so
+        // the specific hosts win first match.
+        addHostfakeGroup(out, new String[] { "googlevideo.com" }, "1:3-12");
         addGroup(out, YOUTUBE, youtube < 0 ? 1 : youtube);
         addVariantGroup(out, DISCORD, gatewayVariant);
         // Telegram relay hosts (bridge pool SNI *.web.telegram.org
@@ -186,7 +198,7 @@ import java.util.*;
             "-d1", "-s0+s", "-d3+s", "-s6+s", "-d9+s", "-s12+s", "-d15+s", "-s20+s", "-d25+s", "-s30+s", "-d35+s", "-At,r,s", "-s1", "-q1", "-At,r,s", "-s5", "-o25000+s");
         else if (tgVariant == 3) addGroupRaw(out, TG_RELAY_HOSTS,
             "--split", "1", "--fake", "-1", "--fake-offset", "1", "--ttl", "8", "--fake-sni", "www.google.com", "--fake-tls-mod", "orig");
-        else addHostfakeGroup(out, TG_RELAY_HOSTS);
+        else addHostfakeGroup(out, TG_RELAY_HOSTS, "1:3-12");
         // Telegram CF-relay domains (kws<dc>.<domain>) are NOT
         // pinned to a strong group here: the #9 disoob trial
         // (96083) still died mid-handshake with retransmit delays,

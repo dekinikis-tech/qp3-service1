@@ -68,16 +68,16 @@ import java.nio.charset.StandardCharsets;
         // read could burn ~70s before the tunnel even starts when
         // the DPI blackholes every probe. The fallback (#9) is
         // unaffected - it is where an exhausted budget lands anyway.
-        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(25000);
+        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(15000);
         int failures = 0;
         for (int method : candidates) {
             if (cancelled.getAsBoolean()) break;
             long remaining = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime());
             if (remaining < 1200) {
-                if (!cancelled.getAsBoolean()) reporter.log("Подбор youtubei (большой ClientHello): бюджет 25 секунд исчерпан, остаётся способ 9");
+                if (!cancelled.getAsBoolean()) reporter.log("Подбор youtubei (большой ClientHello): бюджет 15 секунд исчерпан, остаётся способ 9");
                 break;
                 }
-            int probeTimeout = (int) Math.min(8000, Math.max(1200, remaining));
+            int probeTimeout = (int) Math.min(4000, Math.max(1200, remaining));
             long started = System.nanoTime();
             boolean ok = false;
             try {

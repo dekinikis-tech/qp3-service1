@@ -336,6 +336,7 @@ import hev.htproxy.TProxyService;
                 java.util.LinkedHashMap<String, Integer> slowByHost = new java.util.LinkedHashMap<>();
                 java.util.LinkedHashMap<String, Integer> timeoutByIp = new java.util.LinkedHashMap<>();
                 java.util.ArrayList<String> kept = new java.util.ArrayList<>();
+                java.util.ArrayList<String> autoLines = new java.util.ArrayList<>();
                 for (String line : lines) {
                     if (line.contains("close while waiting reply")) {
                         incr(waitByHost, between(line, "host=", ","));
@@ -347,11 +348,18 @@ import hev.htproxy.TProxyService;
                         incr(timeoutByIp, between(line, "addr=", ")"));
                         } else if (line.contains("gateway.discord.gg") || line.contains("youtubei.googleapis.com")) {
                         kept.add(line);
+                        } else if (line.contains("autottl") && autoLines.size() < 8) {
+                        autoLines.add(line);
                         }
                     }
                 appendCounts(data, "зависших ответов по хостам", waitByHost, 6);
                 appendCounts(data, "медленных раундов по хостам", slowByHost, 6);
                 appendCounts(data, "тайм-аутов connect по IP", timeoutByIp, 6);
+                if (!autoLines.isEmpty()) {
+                    data.append("autottl: ");
+                    for (int i = 0; i < autoLines.size(); i++) { if (i > 0) data.append(" | "); data.append(autoLines.get(i)); }
+                    data.append('\n');
+                    }
                 int from = Math.max(0, kept.size() - 12);
                 for (int i = from; i < kept.size(); i++) data.append(kept.get(i)).append('\n');
                 }
@@ -886,7 +894,7 @@ import hev.htproxy.TProxyService;
         // keep whichever answers faster; #9 stays the fallback.
         if ((!yiOk || yiMs > 3000) && !stopping) {
             boolean hfKept = false;
-            if (ServicePlanner.youtubeiMethod != 9 && youtubeiLastMs > 2000 && TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - verifyStart) < 60000) {
+            if (ServicePlanner.youtubeiMethod != 9 && TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - verifyStart) < 60000) {
                 ServicePlanner.youtubeiMethod = 9;
                 yiVariant[0] = 9;
                 ops.install(r.youtube, r.discord);
