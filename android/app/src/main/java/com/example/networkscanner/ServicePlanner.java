@@ -86,12 +86,11 @@ import java.util.*;
         // Discord selection still runs
         // and is journaled, but the final engine no longer trusts a
         // light Discord confirmation.
-        // Gateway: heavy cascade #8 (96083 trial). #9 disoob passed
-        // the first flight (2.4-2.5 KB, 96071/96080 dumps) but flows
-        // still died waiting-reply after 6-19s; clean hostfake
-        // (96072-96079) stalled at recv=519. #8 is the remaining
-        // strong method without embedded -Ku segments (those detach
-        // the --hosts binding, 96070 dead end).
+        // Gateway: clean heavy cascade (96084 trial). #9 disoob
+        // passed the first flight (2.4-2.5 KB) then died; clean
+        // hostfake stalled at 519; heavy cascade #8 (96083) also
+        // stalled at recv=517-519. This is METHODS[15] without its
+        // embedded -Ku segments (those detach --hosts binding).
         // youtubei.googleapis.com (app feed/player API) back on #9:
         // 96072 moved it to light #2 for speed and every app flow
         // died - large ClientHellos (1551-2046 B) reached the server
@@ -101,19 +100,28 @@ import java.util.*;
         // disorder) but is the only method with observed complete
         // youtubei flows on device (96069-96071). Working slowly
         // beats not working at all.
-        addGroup(out, new String[] { "youtubei.googleapis.com" }, youtubeiMethod);
-        addGroup(out, new String[] { "gateway.discord.gg", "discord.gg" }, 7);
+        if (youtubeiMethod == 9) {
+            // Clean hostfake (no embedded -Ku segments, which detach
+            // the --hosts binding): a fake ClientHello with decoy SNI
+            // spans the real SNI and its TTL 8 dies before the server.
+            // A DPI that reassembles the stream flags the decoy, so
+            // later player/feed flights on this connection are not
+            // throttled (96083: slow-reply rounds grew to 48s).
+            addGroupRaw(out, new String[] { "youtubei.googleapis.com" },
+                "--split", "0+h", "--fake", "0+he", "--fake-offset", "0+h",
+                "--ttl", "8", "--fake-sni", "www.google.com", "--fake-tls-mod", "orig");
+            }
+        else addGroup(out, new String[] { "youtubei.googleapis.com" }, youtubeiMethod);
+        addGroupRaw(out, new String[] { "gateway.discord.gg", "discord.gg" },
+            "-An", "-d1", "-s0+s", "-d3+s", "-s6+s", "-d9+s", "-s12+s", "-d15+s", "-s20+s", "-d25+s", "-s30+s", "-d35+s", "-At,r,s", "-s1", "-q1", "-At,r,s", "-s5", "-o25000+s", "-At,r,s", "-o1", "-d1", "-r1+s", "-t10", "-b1500", "-s0+s", "-d3+s", "-At,r,s", "-f-1", "-r1+s", "-At,r,s", "-s1", "-o1+s", "-s-1");
         addGroup(out, YOUTUBE, youtube < 0 ? 1 : youtube);
         addGroup(out, DISCORD, 8);
-        // Telegram Cloudflare-proxy relay domains (tgwsproxy
-        // built-in list, decoded): the bridge reaches DCs through
-        // kws<dc>.<domain> because direct DC IPs are SYN-blackholed.
-        // These connections traverse this engine via SOCKS; plain
-        // passthrough let DPI see the kws SNI and kill the flow
-        // mid-handshake (96082 dump: recv=260, 10s waits x27), so
-        // they get the strong #9 group. Refreshed balancer domains
-        // not in this list are covered by the catch-all below.
-        addGroup(out, new String[] { "web.telegram.org", "pclead.co.uk", "offshor.co.uk", "cakeisalie.co.uk", "noskomnadzor.co.uk", "lovetrue.co.uk", "sorokdva.co.uk", "pyatdesyatdva.co.uk", "kartoshka.co.uk", "sorokodin.co.uk", "pyatdesyatodin.co.uk", "notelega.co.uk", "ebally.co.uk", "nebally.co.uk", "havegreatday.co.uk", "pomogite.co.uk", "fixtelega.co.uk", "sadnews.co.uk", "onedaychamp.co.uk", "stopblocking.co.uk", "nothingthere.co.uk" }, 8);
+        // Telegram CF-relay domains (kws<dc>.<domain>) are NOT
+        // pinned to a strong group here: the #9 disoob trial
+        // (96083) still died mid-handshake with retransmit delays,
+        // and the plain catch-all (96082) died at recv=260. They
+        // fall into the light tlsrec catch-all below; overriding
+        // the bridge order (direct TCP before CF) matters more.
         // Telegram DCs are reached by IP literal (bridge dcRedirects
         // and the official app's hardcoded DCs), so --hosts groups
         // never match them and they fall into the plain catch-all

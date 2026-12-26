@@ -3,7 +3,7 @@ package org.flowseal.tgwsproxy.proxy
 /** Scout's integration: loopback listener; upstream via direct WS / plain 80 and the Cloudflare-proxy fallback (the built-in kws<dc> domains), because direct TCP to the DC IPs is SYN-blackholed by the carrier. */
 class ScoutBridge(secret: String, protector: java.util.function.Predicate<java.net.Socket>) {
     private val settings = ProxySettings(host="127.0.0.1", port=1443, secretHex=secret,
-        allowScoutPlain203=true, poolSize=0, dcRedirects=mapOf(1 to "149.154.174.100", 2 to "149.154.167.220", 3 to "149.154.174.100", 4 to "149.154.167.220", 5 to "149.154.170.100"), fallbackCfproxy=true, cfproxyUserDomains=emptyList(),
+        allowScoutPlain203=true, poolSize=1, dcRedirects=mapOf(1 to "149.154.174.100", 2 to "149.154.167.220", 3 to "149.154.174.100", 4 to "149.154.167.220", 5 to "149.154.170.100"), fallbackCfproxy=true, cfproxyUserDomains=emptyList(),
         cfproxyWorkerDomains=emptyList(), cfproxyH2Media=false, disableSecure=false,
         fakeTlsDomain="")
     private val server = ProxyServer(settings)

@@ -59,7 +59,7 @@ import java.nio.charset.StandardCharsets;
      */
     static int selectYoutubei(String binary, Reporter reporter, BooleanSupplier cancelled) {
         ServicePlanner.youtubeiMethod = 8;
-        int[] candidates = { 1, 3, 2, 0, 8 };
+        int[] candidates = { 1, 3, 2, 0, 9, 7, 8 }; // 9=hostfake(#10), 7=heavy cascade(#8)
         for (int method : candidates) {
             if (cancelled.getAsBoolean()) break;
             long started = System.nanoTime();
@@ -72,7 +72,7 @@ import java.nio.charset.StandardCharsets;
                 ok = false;
                 }
             long ms = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started);
-            if (!cancelled.getAsBoolean()) reporter.log("Подбор youtubei (большой ClientHello) #" + (method + 1) + ": " + (ok ? "сервер ответил дважды на hello ~1700 байт" : "не подтверждён") + "; проба " + ms + " мс");
+            if (!cancelled.getAsBoolean()) reporter.log("Подбор youtubei (большой ClientHello) #" + (method + 1) + ": " + (ok ? "сервер ответил дважды на hello ~1550 байт" : "не подтверждён") + "; проба " + ms + " мс");
             if (ok) {
                 ServicePlanner.youtubeiMethod = method;
                 return method;
@@ -89,7 +89,7 @@ import java.nio.charset.StandardCharsets;
         Process child = new ProcessBuilder(cmd).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.to(new File("/dev/null"))).start();
         try {
             if (!LocalEngine.await(child, port, 800, cancelled)) return false;
-            byte[] hello = largeClientHello("youtubei.googleapis.com", 1700);
+            byte[] hello = largeClientHello("youtubei.googleapis.com", 1550);
             try (Socket raw = new Socket()) {
                 raw.connect(new InetSocketAddress("127.0.0.1", port), 600);
                 raw.setSoTimeout(5000); // #9 answers retransmit-delayed; 2.2s falsely failed even the working fallback (96082 journal)

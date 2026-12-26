@@ -453,6 +453,26 @@ guard for the scheme), and `securityLevel()` compares `security` and
   timeout raised to 5s so selection can pick a lighter youtubei
   method when one truly works. QUIC Version-Negotiation decoy
   kept (no measurable change alone). Startup this run 47.8s.
+- 96084: (1) Telegram Wi-Fi regression fix - 96081 set
+  poolSize=0 and CF-first fallback order, so on Wi-Fi every
+  connection waited behind CF domain attempts; poolSize back to
+  1 and Bridge fallback order now tcp-before-cf (mobile pays one
+  10s TCP attempt per DC, then backoff routes to CF). Explicit
+  kws #9 group removed (still died mid-handshake, recv=517, plus
+  16s retransmit delays); catch-all tlsrec covers kws*. (2) That
+  Wi-Fi network itself SYN-blackholes Google/Cloudflare ranges
+  (connect timeouts x37-65 to 172.217/188.114 even for probes);
+  mobile paths unaffected. (3) youtubei: slow-reply rounds grow
+  with connection age (to 48s) - DPI flags the flow from the
+  first flight and throttles later player requests, which is
+  the slow-start symptom (seek on unflagged googlevideo is
+  instant). selectYoutubei candidates extended with hostfake
+  #10 and heavy #8 (probe = server reply twice on ~1550B hello);
+  if hostfake wins, ServicePlanner uses the clean hostfake
+  group for youtubei. Synthetic hello target 1700->1550 (app
+  hello is ~1506-1551B per digest). (4) Discord gateway pin ->
+  clean heavy cascade (METHODS[15] minus -Ku): #9, hostfake and
+  #8 all stalled at recv~517 in final chain.
 - `../test-app/`: separate-application TUN/DNS/TCP/TLS/HTTPS stage checker
   for the real third-party path. See `TESTING.md` for what it proves and
   what still needs a device on a carrier network (real apps, playback,

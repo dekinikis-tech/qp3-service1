@@ -123,8 +123,12 @@ class Bridge(
         }
         val methods = ArrayList<String>()
         if (workerDomains.isNotEmpty() && fallbackDst != null) methods.add("cf_worker")
-        if (useCf) methods.add("cf")
+        // Direct TCP before CF (96084): on unblocked networks (Wi-Fi)
+        // the direct path works and must not wait behind ~20 CF
+        // domain attempts at 10s each; on blackholed mobile the TCP
+        // attempt fails once and its backoff then routes to CF fast.
         if (fallbackDst != null) methods.add("tcp")
+        if (useCf) methods.add("cf")
 
         for (method in methods) {
             when (method) {
