@@ -123,12 +123,13 @@ class Bridge(
         }
         val methods = ArrayList<String>()
         if (workerDomains.isNotEmpty() && fallbackDst != null) methods.add("cf_worker")
-        // Direct TCP before CF (96084): on unblocked networks (Wi-Fi)
-        // the direct path works and must not wait behind ~20 CF
-        // domain attempts at 10s each; on blackholed mobile the TCP
-        // attempt fails once and its backoff then routes to CF fast.
-        if (fallbackDst != null) methods.add("tcp")
+        // CF before direct TCP (96090): on mobile the DC IPs are
+        // SYN-blackholed, so the 6s TCP attempt and its long
+        // backoff windows only gated the CF path that works there.
+        // Wi-Fi reaches plain80/pool first anyway, and CF works
+        // without DPI too; direct TCP stays as the last resort.
         if (useCf) methods.add("cf")
+        if (fallbackDst != null) methods.add("tcp")
 
         for (method in methods) {
             when (method) {
@@ -197,7 +198,12 @@ class Bridge(
         // a stalling DPI otherwise hangs the first Telegram
         // connection for minutes. The balancer keeps the domain
         // that last worked first, so healthy paths are unaffected.
-        for (base in ctx.balancer.domainsForDc(dc).take(6)) {
+        // Proven bases first (96090): the startup relay probe
+        // only ever passes on pclead/cakeisalie, while shuffled
+        // bridge attempts on other bases died at the TLS first
+        // flight in every mobile journal.
+        val ordered = (listOf("pclead.co.uk", "cakeisalie.co.uk") + ctx.balancer.domainsForDc(dc)).distinct()
+        for (base in ordered.take(6)) {
             val domain = "kws$dc.$base"
             try {
                 ws = RawWebSocket.connect(domain, domain, timeoutMs = 8_000, secure = !ctx.settings.disableSecure)

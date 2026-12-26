@@ -61,6 +61,15 @@ public class ServicePlannerTest {
         assertTrue(seg.contains("www.google.com"));
     }
 
+    @Test public void discordMainGroupFollowsGatewayVariant() {
+        ServicePlanner.gatewayVariant = 2;
+        assertTrue(segment(build(), "discord.com").contains("--fake-sni"));
+        ServicePlanner.gatewayVariant = 1;
+        assertTrue(segment(build(), "discord.com").contains("-q1+s"));
+        ServicePlanner.gatewayVariant = 0;
+        assertTrue(segment(build(), "discord.com").contains("-At,r,s"));
+    }
+
     @Test public void gatewayVariantsProduceDistinctGroups() {
         ServicePlanner.gatewayVariant = 0;
         assertTrue(segment(build(), "gateway.discord.gg").contains("-At,r,s"));

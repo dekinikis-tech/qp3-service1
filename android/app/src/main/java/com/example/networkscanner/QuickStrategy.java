@@ -275,4 +275,151 @@ import javax.net.ssl.*;
             try { raw.close(); } catch (Exception ignored) { }
             }
         }
+    /** Sustained body transfer (96090): true once at least minBytes of body arrived. */
+    static boolean checkSustained(int port, String host, String path, FastProbe.Group group, int minBytes, int timeout) throws Exception {
+        Socket raw = socksTo(port, host, group, timeout);
+        SSLSocket ssl = null;
+        try {
+            ssl = (SSLSocket) ((SSLSocketFactory) SSLSocketFactory.getDefault()).createSocket(raw, host, 443, false);
+            group.add(ssl);
+            ssl.setSoTimeout(timeout);
+            SSLParameters params = ssl.getSSLParameters();
+            params.setEndpointIdentificationAlgorithm("HTTPS");
+            ssl.setSSLParameters(params);
+            ssl.startHandshake();
+            OutputStream out = ssl.getOutputStream();
+            out.write(("GET " + path + " HTTP/1.1\r\nHost: " + host + "\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n").getBytes(StandardCharsets.US_ASCII));
+            out.flush();
+            InputStream in = ssl.getInputStream();
+            ByteArrayOutputStream headers = new ByteArrayOutputStream();
+            int state = 0;
+            boolean complete = false;
+            while (headers.size() < 32768) {
+                int c = in.read();
+                if (c < 0) return false;
+                headers.write(c);
+                if (state == 0) state = c == '\r' ? 1 : 0;
+                else if (state == 1) state = c == '\n' ? 2 : (c == '\r' ? 1 : 0);
+                else if (state == 2) state = c == '\r' ? 3 : 0;
+                else if (c == '\n') {
+                    complete = true;
+                    break;
+                    } else state = c == '\r' ? 1 : 0;
+                }
+            if (!complete) return false;
+            String head = headers.toString("ISO-8859-1");
+            if (!(head.startsWith("HTTP/1.1 200 ") || head.startsWith("HTTP/1.0 200 ") || head.startsWith("HTTP/1.1 206 ") || head.startsWith("HTTP/1.0 206 "))) return false;
+            byte[] buf = new byte[ 8192 ];
+            int got = 0;
+            while (got < minBytes) {
+                int n = in.read(buf, 0, Math.min(buf.length, minBytes - got));
+                if (n < 0) return false;
+                if (n == 0) continue;
+                got += n;
+                }
+            return true;
+            } finally {
+            if (ssl != null) {
+                group.remove(ssl);
+                try { ssl.close(); } catch (Exception ignored) { }
+                }
+            group.remove(raw);
+            try { raw.close(); } catch (Exception ignored) { }
+            }
+        }
+    /** One WS frame header/payload drain; returns {opcode, payloadLen} or null. */
+    private static int[] readWsFrame(InputStream in) throws Exception {
+        int b0 = in.read();
+        if (b0 < 0) return null;
+        int b1 = in.read();
+        if (b1 < 0) return null;
+        long len = b1 & 0x7F;
+        if (len == 126) {
+            int hi = in.read(), lo = in.read();
+            if (hi < 0 || lo < 0) return null;
+            len = (hi << 8) | lo;
+            } else if (len == 127) {
+            len = 0;
+            for (int i = 0; i < 8; i++) {
+                int c = in.read();
+                if (c < 0) return null;
+                len = (len << 8) | c;
+                }
+            }
+        if (len < 0 || len > 16 * 1024 * 1024) return null;
+        if ((b1 & 0x80) != 0) exact(in, 4);
+        byte[] sink = new byte[ 8192 ];
+        long remaining = len;
+        while (remaining > 0) {
+            int n = in.read(sink, 0, (int) Math.min(sink.length, remaining));
+            if (n < 0) return null;
+            remaining -= n;
+            }
+        return new int[] { b0 & 0x0F, (int) len };
+        }
+    /** WS upgrade + one server frame + ping/pong round (96090 sustained proof). */
+    static boolean checkWsSustained(int port, String host, FastProbe.Group group, int timeout) throws Exception {
+        Socket raw = socksTo(port, host, group, timeout);
+        SSLSocket ssl = null;
+        try {
+            ssl = (SSLSocket) ((SSLSocketFactory) SSLSocketFactory.getDefault()).createSocket(raw, host, 443, false);
+            group.add(ssl);
+            ssl.setSoTimeout(timeout);
+            SSLParameters params = ssl.getSSLParameters();
+            params.setEndpointIdentificationAlgorithm("HTTPS");
+            ssl.setSSLParameters(params);
+            ssl.startHandshake();
+            byte[] keyBytes = new byte[ 16 ];
+            new java.security.SecureRandom().nextBytes(keyBytes);
+            String key = java.util.Base64.getEncoder().encodeToString(keyBytes);
+            String req = "GET / HTTP/1.1\r\nHost: " + host + "\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: " + key + "\r\nSec-WebSocket-Version: 13\r\n\r\n";
+            OutputStream out = ssl.getOutputStream();
+            out.write(req.getBytes(StandardCharsets.US_ASCII));
+            out.flush();
+            InputStream in = ssl.getInputStream();
+            ByteArrayOutputStream headers = new ByteArrayOutputStream();
+            int state = 0;
+            boolean complete = false;
+            while (headers.size() < 32768) {
+                int c = in.read();
+                if (c < 0) return false;
+                headers.write(c);
+                if (state == 0) state = c == '\r' ? 1 : 0;
+                else if (state == 1) state = c == '\n' ? 2 : (c == '\r' ? 1 : 0);
+                else if (state == 2) state = c == '\r' ? 3 : 0;
+                else if (c == '\n') {
+                    complete = true;
+                    break;
+                    } else state = c == '\r' ? 1 : 0;
+                }
+            if (!complete) return false;
+            String head = headers.toString("ISO-8859-1");
+            if (!(head.startsWith("HTTP/1.1 101") || head.startsWith("HTTP/1.0 101"))) return false;
+            int[] first = readWsFrame(in);
+            if (first == null || (first[ 0] != 1 && first[ 0] != 2) || first[ 1] <= 0) return false;
+            byte[] mask = new byte[ 4 ];
+            new java.security.SecureRandom().nextBytes(mask);
+            byte[] payload = "x".getBytes(StandardCharsets.US_ASCII);
+            ByteArrayOutputStream frame = new ByteArrayOutputStream();
+            frame.write(0x89);
+            frame.write(0x80 | payload.length);
+            frame.write(mask);
+            for (int i = 0; i < payload.length; i++) frame.write(payload[ i] ^ mask[ i % 4]);
+            out.write(frame.toByteArray());
+            out.flush();
+            for (int i = 0; i < 4; i++) {
+                int[] f = readWsFrame(in);
+                if (f == null) return false;
+                if (f[ 0] == 10) return true;
+                }
+            return false;
+            } finally {
+            if (ssl != null) {
+                group.remove(ssl);
+                try { ssl.close(); } catch (Exception ignored) { }
+                }
+            group.remove(raw);
+            try { raw.close(); } catch (Exception ignored) { }
+            }
+        }
     }

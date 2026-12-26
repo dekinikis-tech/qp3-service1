@@ -83,6 +83,14 @@ import java.util.concurrent.*;
                         }
                     } catch (ExecutionException | CancellationException ignored) {
                     }
+                // Bad-window abort (96090): eight completions with
+                // no pass at all means the network moment is
+                // hostile; burning the full budget only delays the
+                // fallback selection and startup with it.
+                if (passed.isEmpty() && completed >= 8) {
+                    timed = true;
+                    break;
+                    }
                 }
             passed.sort((a, b) -> {
                 int x = Long.compare(a.elapsed, b.elapsed); return x != 0 ? x : Integer.compare(a.profile, b.profile); });

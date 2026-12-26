@@ -549,6 +549,25 @@ guard for the scheme), and `securityLevel()` compares `security` and
   IP): Balancer now remembers failed CF domains per DC (90s
   demotion), CF failures count into wsErrors, pool refill
   backoff cap 30s->180s, plain80 retry-after 10s->60s.
+- 96090 (from the 96089 device journal: TG works on Wi-Fi,
+  dead on mobile; YouTube works with the same start delay;
+  Discord dead on both): Discord scoring is no longer the bare
+  101 - a gateway variant must also pass a sustained WS
+  exchange (server frame + ping/pong) and a 48 KB sustained
+  page transfer, and the whole DISCORD host group now follows
+  the proven variant shape in the planner instead of the
+  pinned method 8 that let app flows die mid-stream (17 KB
+  gateway / 46-55 KB page / 1.3 KB media closes). Winner saved
+  per transport (gw_variant/gw_net), restored like TG. TG
+  bridge: CF fallback now precedes direct TCP (mobile DC IPs
+  are SYN-blackholed; the 6s TCP attempt + backoff gated CF)
+  and tries the probe-proven bases pclead/cakeisalie first.
+  YouTube: youtubei final probe is timed; when slow (>5s) or
+  dead, the clean hostfake shape is tried in the real config
+  and the faster one kept (#9 fallback unchanged). Preliminary
+  selection aborts after 8 completions with zero passes
+  (bad-window startup trim). A failed YouTube page probe no
+  longer wipes tg/gw cached variants - only its own keys.
 - `../test-app/`: separate-application TUN/DNS/TCP/TLS/HTTPS stage checker
   for the real third-party path. See `TESTING.md` for what it proves and
   what still needs a device on a carrier network (real apps, playback,

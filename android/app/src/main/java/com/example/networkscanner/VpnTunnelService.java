@@ -625,24 +625,54 @@ import hev.htproxy.TProxyService;
     // Final-chain probes (96085): preliminary selection measures
     // ephemeral engines with ungrouped flags; these verify the real
     // grouped config that applications will actually traverse.
-    private boolean youtubeiFinalOk() {
-        // One attempt with a 12s window (96086): on the device log
-        // real youtubei flows complete but with first-reply rounds
-        // past 12s; a 6s window condemned working-but-slow paths
-        // and, via the cache clear, forced full re-selection (75s
-        // startup) on every connect.
-        if (stopping) return false;
+    // Timed youtubei first-answer probe (96090): -1 on failure,
+    // else ms to the server's first flight. One attempt with a 12s
+    // window (96086): real youtubei flows complete but with
+    // first-reply rounds past 12s sometimes.
+    private long youtubeiProbeMs() {
+        if (stopping) return -1;
+        long started = System.nanoTime();
         try(FastProbe.Group group = new FastProbe.Group()) {
-            return QuickStrategy.checkLargeHello(19991, "youtubei.googleapis.com", group, 12000);
+            if (QuickStrategy.checkLargeHello(19991, "youtubei.googleapis.com", group, 12000))
+                return TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started);
             } catch (Exception e) {
-            return false;
             }
+        return -1;
+        }
+    private boolean youtubeiFinalOk() {
+        return youtubeiProbeMs() >= 0;
         }
     private boolean gatewayFinalOk() {
         for (int i = 0; i < 2; i++) {
             if (stopping) return false;
             try(FastProbe.Group group = new FastProbe.Group()) {
                 if (QuickStrategy.checkWsUpgrade(19991, "gateway.discord.gg", group, 6000)) return true;
+                } catch (Exception e) {
+                // one retry for a transient failure
+                }
+            }
+        return false;
+        }
+    // Sustained WS exchange (96090): upgrade + server frame +
+    // ping/pong. The 101 alone kept passing while app gateway
+    // flows died seconds later.
+    private boolean wsSustainedOk() {
+        if (stopping) return false;
+        try(FastProbe.Group group = new FastProbe.Group()) {
+            return QuickStrategy.checkWsSustained(19991, "gateway.discord.gg", group, 8000);
+            } catch (Exception e) {
+            return false;
+            }
+        }
+    // Sustained page transfer (96090): at least 48 KB of body must
+    // actually arrive - app flows in the 96089 journal died at
+    // 46-55 KB (discord.com) and 1.3 KB (media) after passing
+    // every small-hello probe.
+    private boolean discordSustainedOk() {
+        for (int i = 0; i < 2; i++) {
+            if (stopping) return false;
+            try(FastProbe.Group group = new FastProbe.Group()) {
+                if (QuickStrategy.checkSustained(19991, "discord.com", "/", group, 49152, 12000)) return true;
                 } catch (Exception e) {
                 // one retry for a transient failure
                 }
@@ -825,37 +855,86 @@ import hev.htproxy.TProxyService;
         // youtubei through the FINAL chain (96085). On failure fall
         // back to method 9 in the real grouped config and forget
         // any cached selection for this network type.
-        boolean yiOk = youtubeiFinalOk();
-        if (!yiOk && !stopping) {
-            audit("Проверка youtubei по финальной цепочке: большой ClientHello не получил ответа; пробую запасной способ 9 в итоговой цепочке");
-            if (ServicePlanner.youtubeiMethod != 8) {
+        long yiMs = youtubeiProbeMs();
+        boolean yiOk = yiMs >= 0;
+        audit("Проверка youtubei по финальной цепочке: " + (yiOk ? "сервер отвечает на большой ClientHello за " + yiMs + " мс" : "большой ClientHello не получил ответа"));
+        // Slow-or-dead youtubei trial (96090): the proven disoob #9
+        // answers but player rounds crawl (2-8s in the 96089
+        // journal - the user-visible video-start delay). Trial
+        // the clean hostfake shape in the real grouped config and
+        // keep whichever answers faster; #9 stays the fallback.
+        if ((!yiOk || yiMs > 5000) && !stopping) {
+            boolean hfKept = false;
+            if (ServicePlanner.youtubeiMethod != 9) {
+                ServicePlanner.youtubeiMethod = 9;
+                yiVariant[0] = 9;
+                ops.install(r.youtube, r.discord);
+                checkStopped();
+                long hfMs = youtubeiProbeMs();
+                audit("Проверка youtubei (хостфейк): " + (hfMs >= 0 ? "отвечает за " + hfMs + " мс" : "нет ответа"));
+                if (hfMs >= 0 && (!yiOk || hfMs < yiMs)) {
+                    yiOk = true;
+                    yiMs = hfMs;
+                    hfKept = true;
+                    audit("youtubei: оставлен хостфейк как более быстрый способ");
+                    }
+                }
+            if (!hfKept && ServicePlanner.youtubeiMethod != 8) {
                 ServicePlanner.youtubeiMethod = 8;
                 yiVariant[0] = 8;
                 ops.install(r.youtube, r.discord);
                 checkStopped();
-                yiOk = youtubeiFinalOk();
+                if (!yiOk) {
+                    long fbMs = youtubeiProbeMs();
+                    yiOk = fbMs >= 0;
+                    audit("Проверка youtubei по финальной цепочке: " + (yiOk ? "запасной способ 9 отвечает за " + fbMs + " мс" : "нет ответа даже запасным способом; приложение YouTube, вероятно, не будет работать"));
+                    }
                 }
-            audit("Проверка youtubei по финальной цепочке: " + (yiOk ? "сервер отвечает на большой ClientHello" : "нет ответа даже запасным способом; приложение YouTube, вероятно, не будет работать"));
-            if (!yiOk) getSharedPreferences("adaptive_choice", MODE_PRIVATE).edit().putInt("youtubei", 8).apply();
             }
-        // Discord Gateway WS handshake through the final chain
-        // (96085): the discord.com page answering never proved the
-        // gateway. Walk the remaining gateway variants in the real
-        // grouped config until a 101 upgrade answers.
-        boolean gwOk = gatewayFinalOk();
-        int gwTry = 0;
-        while (!gwOk && !stopping && gwTry < 3) {
-            int next = nextGatewayVariant(ServicePlanner.gatewayVariant);
-            if (next < 0) break;
-            ServicePlanner.gatewayVariant = next;
-            gwVariant[0] = next;
-            gwTry++;
-            audit("Discord Gateway: WS-рукопожатие не получено; пробую вариант шлюза " + (next + 1) + " в финальной цепочке");
+        if (!yiOk) getSharedPreferences("adaptive_choice", MODE_PRIVATE).edit().putInt("youtubei", 8).apply();
+        // Discord Gateway through the final chain (96085, scored
+        // 96090): the 96089 journal shows the 101 passing while
+        // app flows died mid-stream (gateway 17 KB, discord.com
+        // 46-55 KB, media 1.3 KB). A variant now scores on 101 +
+        // sustained WS exchange + 48 KB of page body; the whole
+        // DISCORD host group follows the same variant in the
+        // planner. Walk within a 45s budget, keep the best score.
+        boolean gwOk = false, gwWs = false, dSus = false;
+        int gwBestVariant = ServicePlanner.gatewayVariant, gwBestScore = -1;
+        long gwWalkStart = System.nanoTime();
+        for (int gwStep = 0; gwStep < 4 && !stopping; gwStep++) {
+            if (gwStep > 0) {
+                if (TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - gwWalkStart) > 45000) break;
+                int next = nextGatewayVariant(ServicePlanner.gatewayVariant);
+                if (next < 0) break;
+                ServicePlanner.gatewayVariant = next;
+                gwVariant[0] = next;
+                audit("Discord Gateway: пробую вариант шлюза " + (next + 1) + " в финальной цепочке (101 + устойчивый WS и трафик)");
+                ops.install(r.youtube, r.discord);
+                checkStopped();
+                }
+            gwOk = gatewayFinalOk();
+            gwWs = gwOk && wsSustainedOk();
+            dSus = gwOk && discordSustainedOk();
+            int gwScore = (gwOk ? 1 : 0) + (gwWs ? 1 : 0) + (dSus ? 1 : 0);
+            audit("Discord Gateway: вариант " + (ServicePlanner.gatewayVariant + 1) + ": 101=" + gwOk + ", устойчивый WS=" + gwWs + ", страница 48 КБ=" + dSus);
+            if (gwScore > gwBestScore) {
+                gwBestScore = gwScore;
+                gwBestVariant = ServicePlanner.gatewayVariant;
+                }
+            if (gwOk && gwWs && dSus) break;
+            }
+        if (!stopping && ServicePlanner.gatewayVariant != gwBestVariant) {
+            ServicePlanner.gatewayVariant = gwBestVariant;
+            gwVariant[0] = gwBestVariant;
             ops.install(r.youtube, r.discord);
             checkStopped();
+            audit("Discord Gateway: оставлен вариант " + (gwBestVariant + 1) + " как лучший по сумме проверок (" + gwBestScore + "/3)");
             gwOk = gatewayFinalOk();
-            audit("Discord Gateway: вариант " + (next + 1) + ": " + (gwOk ? "WS 101 получен по финальной цепочке" : "не подтверждён"));
+            gwWs = gwOk && wsSustainedOk();
+            dSus = gwOk && discordSustainedOk();
             }
+        if (gwOk) getSharedPreferences("adaptive_choice", MODE_PRIVATE).edit().putInt("gw_variant", ServicePlanner.gatewayVariant).putString("gw_net", currentTransport()).apply();
         // Telegram relay TLS through the final chain (96086):
         // every shape died at recv=517 in the 96085 journal, so
         // walk the remaining relay variants in the real grouped
@@ -886,9 +965,11 @@ import hev.htproxy.TProxyService;
         // evidence (96087): the www.discord.com page probe kept
         // timing out on degraded paths while Gateway API and WS
         // answered. The audit line still prints both separately.
-        boolean d = gwOk;
-        if (!yPage) getSharedPreferences("adaptive_choice", MODE_PRIVATE).edit().clear().apply();
-        audit("Проверка итоговой пары через SOCKS Xray: YouTube " + (r.youtube < 0 ? "не выбран" : "#" + (r.youtube + 1) + " " + (yPage ? "страница отвечает" : "не подтверждён")) + " (youtubei " + (yiOk ? "отвечает" : "не подтверждён") + "), Discord " + (dPage ? "страница отвечает" : "не подтверждён") + " (Gateway WS " + (gwOk ? "101, вариант " + (ServicePlanner.gatewayVariant + 1) : "не подтверждён") + "); испытано пар: " + r.installs + ", максимум 6; видео YouTube: " + videoStatus[0] + "; голос не проверен");
+        boolean d = gwOk && (gwWs || dSus || dPage);
+        // Only the YouTube keys are invalidated (96090): a flaky
+        // page probe must not wipe the repaired TG/gateway shapes.
+        if (!yPage) getSharedPreferences("adaptive_choice", MODE_PRIVATE).edit().remove("youtube").remove("youtubei").remove("at").remove("net").apply();
+        audit("Проверка итоговой пары через SOCKS Xray: YouTube " + (r.youtube < 0 ? "не выбран" : "#" + (r.youtube + 1) + " " + (yPage ? "страница отвечает" : "не подтверждён")) + " (youtubei " + (yiOk ? "отвечает" : "не подтверждён") + "), Discord " + (dPage ? "страница отвечает" : "не подтверждён") + " (Gateway WS " + (gwOk ? "101, вариант " + (ServicePlanner.gatewayVariant + 1) + ", устойчивый WS=" + gwWs + ", страница48КБ=" + dSus : "не подтверждён") + "); испытано пар: " + r.installs + ", максимум 6; видео YouTube: " + videoStatus[0] + "; голос не проверен");
         if (r.youtube >= 0 && videoCache[0] != null && !videoCache[0].checked) audit("YouTube: страница по финальной цепочке отвечает, но видео не проверено (" + videoCache[0].stage + "); приложение YouTube не подтверждено");
         String control = ChainDiagnostics.check("https://www.gstatic.com/generate_204", 204, false, 19992, 0);
         checkStopped();
@@ -960,7 +1041,7 @@ import hev.htproxy.TProxyService;
                     String y = v.youtube < 0 ? "не подтверждён" : "способ " + (v.youtube + 1);
                     String d = v.discord < 0 ? "не подтверждён" : "способ " + (v.discord + 1);
                     audit("Раздельный подбор: YouTube " + y + ", Discord " + d + ", завершено проб " + v.completed + (v.timedOut ? ", лимит времени: проверены не все варианты" : "") + "; выбраны самые быстрые из успешно проверенных; предварительная проверка через ByeDPI, не через итоговый Xray; видео и голос не проверены");
-                    if (v.youtube < 0 || v.discord < 0) audit("Неподтверждённые сервисы: применён запасной способ без подтверждения пробами (YouTube вариант 2, Discord вариант 9), доступ не гарантирован");
+                    if (v.youtube < 0 || v.discord < 0) audit("Неподтверждённые сервисы: применён запасной способ без подтверждения пробами (YouTube вариант 2, Discord: подбор по финальной цепочке), доступ не гарантирован");
                     if (directPre.startsWith("HTTP") && !fromCache && v.youtube >= 0) AdaptiveProbe.selectYoutubei(dpi.getAbsolutePath(), message -> {
                             if (!stopping && checkGeneration == sessionStartId) audit(message); }, () -> stopping || checkGeneration != sessionStartId);
                     if (directPre.startsWith("HTTP") && !fromCache && v.youtube < 0 && !stopping && checkGeneration == sessionStartId) audit("Подбор youtubei: пропущен - ни один способ для www.youtube.com не подтвердился (сеть в плохом состоянии); проверка youtubei по финальной цепочке выполнится ниже");
@@ -973,6 +1054,8 @@ import hev.htproxy.TProxyService;
                         android.content.SharedPreferences tgChoice = getSharedPreferences("adaptive_choice", MODE_PRIVATE);
                         int savedTg = currentTransport().equals(tgChoice.getString("tg_net", "")) ? tgChoice.getInt("tg_variant", 0) : 0;
                         ServicePlanner.tgVariant = savedTg >= 0 && savedTg <= 3 ? savedTg : 0;
+                        int savedGw = currentTransport().equals(tgChoice.getString("gw_net", "")) ? tgChoice.getInt("gw_variant", 0) : 0;
+                        ServicePlanner.gatewayVariant = savedGw >= 0 && savedGw <= 3 ? savedGw : 0;
                         }
                     cmd = ServicePlanner.build(dpi.getAbsolutePath(), 19993, v.youtube, v.discord);
                     detail = "Раздельный обход · проверяются страницы";

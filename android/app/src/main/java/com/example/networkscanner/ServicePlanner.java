@@ -69,6 +69,19 @@ import java.util.*;
     static void addHostfakeGroup(ArrayList < String > out, String[] hosts) {
         addGroupRaw(out, hosts, "--split", "0+h", "--fake", "0+he", "--fake-offset", "0+h", "--ttl", "8", "--fake-sni", "www.google.com", "--fake-tls-mod", "orig");
         }
+    // One desync shape per gateway variant (96090): applied to the
+    // gateway hosts AND the whole DISCORD array. The 96089 journal
+    // shows the handshake probe passing while app flows died
+    // mid-stream on discord.com/media under the old pinned method,
+    // so the final-chain walk now governs every Discord host with
+    // the variant it proves (sustained WS + sustained page bytes).
+    static void addVariantGroup(ArrayList < String > out, String[] hosts, int variant) {
+        if (variant == 1) addGroup(out, hosts, 8);
+        else if (variant == 2) addHostfakeGroup(out, hosts);
+        else if (variant == 3) addGroup(out, hosts, 7);
+        else addGroupRaw(out, hosts,
+            "-An", "-d1", "-s0+s", "-d3+s", "-s6+s", "-d9+s", "-s12+s", "-d15+s", "-s20+s", "-d25+s", "-s30+s", "-d35+s", "-At,r,s", "-s1", "-q1", "-At,r,s", "-s5", "-o25000+s", "-At,r,s", "-o1", "-d1", "-r1+s", "-t10", "-b1500", "-s0+s", "-d3+s", "-At,r,s", "-f-1", "-r1+s", "-At,r,s", "-s1", "-o1+s", "-s-1");
+        }
     static void addGroupRaw(ArrayList < String > out, String[] hosts, String... flags) {
         out.add("--hosts");
         out.add(":" + String.join(" ", hosts));
@@ -128,13 +141,9 @@ import java.util.*;
             addHostfakeGroup(out, new String[] { "youtubei.googleapis.com" });
             }
         else addGroup(out, new String[] { "youtubei.googleapis.com" }, youtubeiMethod);
-        if (gatewayVariant == 1) addGroup(out, new String[] { "gateway.discord.gg", "discord.gg" }, 8);
-        else if (gatewayVariant == 2) addHostfakeGroup(out, new String[] { "gateway.discord.gg", "discord.gg" });
-        else if (gatewayVariant == 3) addGroup(out, new String[] { "gateway.discord.gg", "discord.gg" }, 7);
-        else addGroupRaw(out, new String[] { "gateway.discord.gg", "discord.gg" },
-            "-An", "-d1", "-s0+s", "-d3+s", "-s6+s", "-d9+s", "-s12+s", "-d15+s", "-s20+s", "-d25+s", "-s30+s", "-d35+s", "-At,r,s", "-s1", "-q1", "-At,r,s", "-s5", "-o25000+s", "-At,r,s", "-o1", "-d1", "-r1+s", "-t10", "-b1500", "-s0+s", "-d3+s", "-At,r,s", "-f-1", "-r1+s", "-At,r,s", "-s1", "-o1+s", "-s-1");
+        addVariantGroup(out, new String[] { "gateway.discord.gg", "discord.gg" }, gatewayVariant);
         addGroup(out, YOUTUBE, youtube < 0 ? 1 : youtube);
-        addGroup(out, DISCORD, 8);
+        addVariantGroup(out, DISCORD, gatewayVariant);
         // Telegram relay hosts (bridge pool SNI *.web.telegram.org
         // and CF-proxy kws* base domains): variant from tgVariant
         // (96086 final-chain TLS repair). Hostfake (96085) and the
