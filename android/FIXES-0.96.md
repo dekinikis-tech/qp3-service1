@@ -427,6 +427,15 @@ guard for the scheme), and `securityLevel()` compares `security` and
   an unverified flags(11) fallback group for gateway/discord.com/
   media when a selector finds nothing, instead of the plain
   catch-all.
+- 96082: journal/diagnostics output shortened at the user's
+  request (copied dumps were thousands of lines and sank in chat).
+  dumpLogTail now emits a digest instead of raw tails: per-host
+  waiting-reply and slow-reply counts, top connect-timeout IPs,
+  top Xray targets, plus only the last few relevant lines.
+  Telegram diagnose() compressed to ~5 lines (CF-proxy counter
+  and DC summary kept); ScoutRouteDiagnostics aggregates the six
+  DC2 IPs per method ("напрямую: тайм-аут ×6; через ByeDPI: код 4
+  ×6") and the duplicated trailing oldRun block is removed.
 - `../test-app/`: separate-application TUN/DNS/TCP/TLS/HTTPS stage checker
   for the real third-party path. See `TESTING.md` for what it proves and
   what still needs a device on a carrier network (real apps, playback,

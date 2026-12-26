@@ -76,11 +76,14 @@ object ScoutRouteDiagnostics {
         val start=System.nanoTime();val deadline=start+TimeUnit.SECONDS.toNanos(14)
         val futures=items.map { exec.submit(it.second) }
         return try {
-            items.mapIndexed { i, entry ->
+            val results = items.mapIndexed { i, entry ->
                 val remaining=deadline-System.nanoTime()
                 val value=try {if(remaining<=0) "превышен общий срок" else futures[i].get(remaining,TimeUnit.NANOSECONDS)} catch(_:Exception){"превышен общий срок или ошибка теста"}
-                "${entry.first}: $value"
-            }.joinToString("\n")
+                (if (i % 2 == 0) "напрямую" else "через ByeDPI") to value
+            }
+            "DC2 IPv4 ×${ips.size}: " + results.groupBy { it.first }.entries.joinToString("; ") { (kind, group) ->
+                kind + ": " + group.groupingBy { it.second }.eachCount().entries.joinToString(", ") { (value, count) -> "$value ×$count" }
+            }
         } finally {futures.forEach { if(!it.isDone) it.cancel(true) };exec.shutdownNow()}
     }
     private fun elapsed(t: Long) = TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-t)
@@ -126,6 +129,6 @@ object ScoutRouteDiagnostics {
         val deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(17);val fs=jobs.map{executor.submit(it.second)}
         val out=try {jobs.mapIndexed{i,j-> val left=deadline-System.nanoTime();try{if(left<=0) "${j.first}: общий срок истёк" else fs[i].get(left,TimeUnit.NANOSECONDS)}catch(e:Exception){"${j.first}: общий срок истёк или ошибка (${e.javaClass.simpleName})"}}.joinToString("\n")}
         finally{fs.forEach{if(!it.isDone)it.cancel(true)};executor.shutdownNow()}
-        return interfaces()+"\nКонтроль — только TCP до стороннего сервиса Cloudflare; данные аккаунта не передаются.\n"+out+"\nWS 101 не подтверждает MTProto или медиа; SOCKS/TCP может означать разные стадии.\n\nРанее проверяемые IPv4 DC2:\n"+oldRun(protector)
+        return interfaces()+"\nКонтроль — только TCP до стороннего сервиса Cloudflare; данные аккаунта не передаются.\n"+out+"\nWS 101 не подтверждает MTProto или медиа; SOCKS/TCP может означать разные стадии."
     }
 }

@@ -317,17 +317,85 @@ import hev.htproxy.TProxyService;
     private void dumpLogTail(File f, String label, int maxBytes) {
         try {
             if (f == null || !f.isFile() || f.length() == 0) return;
-            StringBuilder data = new StringBuilder();
+            int window = Math.min(262144, Math.max(maxBytes, 65536));
+            java.util.ArrayList<String> lines = new java.util.ArrayList<>();
             try(RandomAccessFile r = new RandomAccessFile(f, "r")) {
-                long start = Math.max(0, r.length() - maxBytes);
+                long start = Math.max(0, r.length() - window);
                 r.seek(start);
                 if (start > 0) r.readLine(); // drop the partial first line
                 String line;
-                while ((line = r.readLine()) != null) data.append(line).append('\n');
+                while ((line = r.readLine()) != null) lines.add(line);
                 }
-            if (data.length() > 0) audit(label + " (хвост, диагностика):\n" + data);
+            if (lines.isEmpty()) return;
+            StringBuilder data = new StringBuilder();
+            data.append(label).append(" (сводка, строк ").append(lines.size()).append("):\n");
+            if ("BYEDPI-DEBUG".equals(label)) {
+                java.util.LinkedHashMap<String, Integer> waitByHost = new java.util.LinkedHashMap<>();
+                java.util.LinkedHashMap<String, Integer> slowByHost = new java.util.LinkedHashMap<>();
+                java.util.LinkedHashMap<String, Integer> timeoutByIp = new java.util.LinkedHashMap<>();
+                java.util.ArrayList<String> kept = new java.util.ArrayList<>();
+                for (String line : lines) {
+                    if (line.contains("close while waiting reply")) {
+                        incr(waitByHost, between(line, "host=", ","));
+                        kept.add(line);
+                        } else if (line.contains("slow reply")) {
+                        incr(slowByHost, between(line, "host=", ","));
+                        kept.add(line);
+                        } else if (line.contains("Connection timed out (addr=")) {
+                        incr(timeoutByIp, between(line, "addr=", ")"));
+                        } else if (line.contains("gateway.discord.gg") || line.contains("youtubei.googleapis.com")) {
+                        kept.add(line);
+                        }
+                    }
+                appendCounts(data, "зависших ответов по хостам", waitByHost, 6);
+                appendCounts(data, "медленных раундов по хостам", slowByHost, 6);
+                appendCounts(data, "тайм-аутов connect по IP", timeoutByIp, 6);
+                int from = Math.max(0, kept.size() - 12);
+                for (int i = from; i < kept.size(); i++) data.append(kept.get(i)).append('\n');
+                }
+            else {
+                java.util.LinkedHashMap<String, Integer> targets = new java.util.LinkedHashMap<>();
+                java.util.ArrayList<String> kept = new java.util.ArrayList<>();
+                for (String line : lines) {
+                    String t = targetOf(line);
+                    if (t != null) incr(targets, t);
+                    if (line.contains("149.154.") || line.contains("194.221.")) kept.add(line);
+                    }
+                appendCounts(data, "топ направлений", targets, 8);
+                int from = Math.max(0, kept.size() - 6);
+                for (int i = from; i < kept.size(); i++) data.append(kept.get(i)).append('\n');
+                }
+            audit(data.toString().trim());
             } catch (Exception ignored) {
             }
+        }
+    private static void incr(java.util.LinkedHashMap<String, Integer> map, String key) {
+        Integer c = map.get(key);
+        map.put(key, c == null ? 1 : c + 1);
+        }
+    private static String between(String s, String from, String to) {
+        int i = s.indexOf(from);
+        if (i < 0) return "?";
+        int j = s.indexOf(to, i + from.length());
+        return (j < 0 ? s.substring(i + from.length()) : s.substring(i + from.length(), j)).trim();
+        }
+    private static String targetOf(String line) {
+        int i = line.indexOf("accepted ");
+        if (i < 0) return null;
+        String rest = line.substring(i + 9).trim();
+        int sp = rest.indexOf(' ');
+        return sp < 0 ? rest : rest.substring(0, sp);
+        }
+    private static void appendCounts(StringBuilder data, String title, java.util.LinkedHashMap<String, Integer> map, int n) {
+        if (map.isEmpty()) return;
+        java.util.ArrayList<java.util.Map.Entry<String, Integer>> e = new java.util.ArrayList<>(map.entrySet());
+        e.sort((a, b) -> Integer.compare(b.getValue(), a.getValue()));
+        data.append(title).append(": ");
+        for (int i = 0; i < Math.min(n, e.size()); i++) {
+            if (i > 0) data.append(", ");
+            data.append(e.get(i).getKey()).append("×").append(e.get(i).getValue());
+            }
+        data.append('\n');
         }
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
         String action = intent == null ? "" : intent.getAction();

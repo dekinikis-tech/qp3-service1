@@ -26,14 +26,11 @@ class ScoutBridge(secret: String, protector: java.util.function.Predicate<java.n
                 else -> "не прошёл (${e.javaClass.simpleName})"
             }
         }
-        return "До самопроверки: локальных подключений $beforeTotal, ошибочных рукопожатий $beforeBad, использований WS $beforeWs, неудачных попыток WS $preErrors.\n" +
-          "Самопроверка DC2: $check. После: WS использован ${st.connectionsWs.get()-beforeWs} раз, ошибок WS ${st.wsErrors.get()-preErrors}.\n" +
-          "DC2/DC4 WS:80 без TLS: напрямую попыток ${st.plain80DirectAttempts.get()}, WS установлен ${st.plain80DirectSuccess.get()}; через ByeDPI попыток ${st.plain80SocksAttempts.get()}, WS установлен ${st.plain80SocksSuccess.get()}; ошибок ${st.plain80Failures.get()}, пропущено (лимит/пауза) ${st.plain80Skipped.get()}. WS не подтверждает сообщения и медиа.\n" +
-          "DC203 WS без TLS: попыток ${st.plain203Attempts.get()}, установлено ${st.plain203Connected.get()}, ошибок подключения ${st.plain203Errors.get()}.\n" +
-          "Прямой WSS: попыток ${st.directAttempts.get()}, успешно ${st.directSuccess.get()}, ошибок ${st.directFail.get()}, защита сокета отказала ${st.directProtectFail.get()}; успех — только WS, не проверка сообщений.\n" +
-          "Причины WS-пула (накопительно): SOCKS/TCP ${st.wsFailSocksTcp.get()}, TLS ${st.wsFailTls.get()}, WebSocket ${st.wsFailUpgrade.get()}, из них тайм-аут ${st.wsFailTimeout.get()}, HTTP отказ ${st.wsHttp.get()}. SOCKS/TCP не различает локальный SOCKS и путь до сервера.\n" +
-          "WS пул: основной адрес ${st.wsPrimaryConnected.get()}, запасной ${st.wsBackupConnected.get()}; ожидание пула: получено ${st.poolWaitServed.get()}, истекло ${st.poolWaitExpired.get()}; через CF-прокси соединений ${st.connectionsCfproxy.get()}.\n" + st.dcSummary() +
-          "\nЭто счётчики соединений, не подтверждение загрузки медиа."
+        return "TG мост: локальных подключений $beforeTotal, ошибочных рукопожатий $beforeBad, WS использований $beforeWs (неудачных попыток ${st.wsErrors.get()}).\n" +
+          "Самопроверка DC2: $check; после неё WS +${st.connectionsWs.get()-beforeWs}, ошибок WS +${st.wsErrors.get()-preErrors}.\n" +
+          "CF-прокси соединений: ${st.connectionsCfproxy.get()}. ${st.dcSummary()}\n" +
+          "WS пул: основной ${st.wsPrimaryConnected.get()}, запасной ${st.wsBackupConnected.get()}; ожидание получено ${st.poolWaitServed.get()}, истекло ${st.poolWaitExpired.get()}; ошибки SOCKS/TCP ${st.wsFailSocksTcp.get()}, TLS ${st.wsFailTls.get()}, WS ${st.wsFailUpgrade.get()}.\n" +
+          "Это счётчики соединений, не подтверждение загрузки медиа."
     }
     fun diagnoseDetailed(): String = diagnose() + "\n\nПроверка маршрутов DC2 (только по запросу):\n" + ScoutRouteDiagnostics.run(server.ctx.directSocketProtector) + "\nWS 101 не подтверждает работу сообщений. Секреты и данные аккаунта не записываются."
 
