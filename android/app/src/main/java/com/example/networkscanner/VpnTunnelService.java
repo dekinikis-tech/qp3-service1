@@ -947,8 +947,8 @@ import hev.htproxy.TProxyService;
         long gwWalkStart = System.nanoTime();
         for (int gwStep = 0; gwStep < 3 && !stopping; gwStep++) {
             if (gwStep > 0) {
-                if (TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - gwWalkStart) > 45000
-                        || TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - verifyStart) > 75000) break;
+                if (TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - gwWalkStart) > 35000
+                        || TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - verifyStart) > 65000) break;
                 int next = nextGatewayVariant(ServicePlanner.gatewayVariant);
                 if (next < 0) break;
                 ServicePlanner.gatewayVariant = next;
@@ -1021,7 +1021,7 @@ import hev.htproxy.TProxyService;
         // empirically (cascade, then disoob) and remembers the
         // winner per network type. Only a checked probe flips.
         if (!stopping && r.youtube >= 0) {
-            java.util.function.Supplier<String> gvName = () -> gvShape[0] == 3 ? "полный фейк" : gvShape[0] == 1 ? "disoob#9" : gvShape[0] == 2 ? "каскад" : "хостфейк";
+            java.util.function.Supplier<String> gvName = () -> gvShape[0] == 1 ? "disoob#9" : gvShape[0] == 2 ? "каскад" : "хостфейк";
             VideoFragmentProbe.Outcome vo;
             if (videoCache[0] != null && videoPair[0] == r.youtube && videoPair[1] == r.discord) {
                 vo = videoCache[0];
@@ -1031,7 +1031,7 @@ import hev.htproxy.TProxyService;
             boolean gvOk = vo.checked && (vo.ok || vo.code >= 400);
             audit("Проверка видео (googlevideo: " + gvName.get() + "): " + vo.describe());
             if (vo.checked && !gvOk) {
-                for (int cand : new int[] { 3, 2, 1 }) {
+                for (int cand : new int[] { 2, 1 }) {
                     if (cand == gvShape[0] || stopping) continue;
                     if (TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - verifyStart) > 150000) break;
                     gvShape[0] = cand;
@@ -1154,7 +1154,7 @@ import hev.htproxy.TProxyService;
                         int savedGw = currentTransport().equals(tgChoice.getString("gw_net", "")) ? tgChoice.getInt("gw_variant", 2) : 2;
                         ServicePlanner.gatewayVariant = savedGw >= 0 && savedGw <= 3 ? savedGw : 0;
                         int savedGv = currentTransport().equals(tgChoice.getString("gv_net", "")) ? tgChoice.getInt("gv_shape", 0) : 0;
-                        ServicePlanner.googlevideoShape = savedGv >= 0 && savedGv <= 3 ? savedGv : 0;
+                        ServicePlanner.googlevideoShape = savedGv >= 0 && savedGv <= 2 ? savedGv : 0;
                         }
                     cmd = ServicePlanner.build(dpi.getAbsolutePath(), 19993, v.youtube, v.discord);
                     detail = "Раздельный обход · проверяются страницы";

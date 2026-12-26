@@ -734,3 +734,12 @@ Changes:
 - TG walk: retries 0->1->2 (was 0->1 only) and budget <60000 -> <110000 ms (96099: zero retries ran).
 - Hostfake fallback TTL 8 -> 4 (96099: discord page timeout under TTL8 vs 64KB OK under TTL3 in 96096/96097; near anycast edges can be ~8 hops, TTL4 still dies before the server and plausibly after an in-carrier DPI). AdaptiveProbe candidate-9 TTL likewise.
 - Gateway page40 probe cap 8s -> 5s.
+
+### Build 96101 (2026-12-27) — full-hello fake falsified and reverted; segment hostfake restored as best-known; gateway walk budgets trimmed
+
+96099 journal (96099) + 96100 journal verdicts:
+- 96100 full-hello fake (`--fake 0`): googlevideo probe SocketException (instant reset, checked=false) instead of HTTP 200/0 bytes; gateway variant 2 lost sustained WS (true under segment hostfake 96096-96099); TG relay deaths moved recv=517 -> recv=260; one "chain Xray->ByeDPI not answering" verdict after the A/B restore. Strictly worse everywhere. Fork binary check (capstone disasm of desync/build_hostfake_payload): the fake path builds a segment copy with the SNI rewritten (template fake_tls for the generic --fake path); --fake 0 without split corrupts the stream rather than presenting a decoy record. REMOVED everywhere (planner branch/method, A/B shape 3, saved-value fallback to hostfake).
+- Segment hostfake restored: gateway variant 2 (delta 2), TG variant 0 (delta 1), googlevideo shape 0 (delta 1); A/B candidates back to cascade -> disoob. Fallback TTL 4 -> 3 (96096/96097 completed 64 KB discord pages under TTL 3; TTL 8 in 96099 and TTL 4 in 96100 coincided with page timeouts).
+- Gateway walk budgets 45/75s -> 35/65s (startup was 137 s in 96100).
+
+Family-level conclusion across 96096-96100 journals: every ClientHello manipulation this fork offers (split/disoob/cascade/segment-fake/full-fake, deltas 1-2, TTLs 3-8) dies for blocked SNIs right after the server first flight (recv=1554/1567/517) or at body start (HTTP 200/0 bytes). Only unblocked/short flows complete (youtubei bulk, discord page sometimes, gateway 101 + small frames). Flag-space desync variants are exhausted on this carrier; further progress needs a different mechanism (own relay endpoint hiding destination IP/SNI, client-side ECH), not another shape.
