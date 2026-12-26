@@ -86,12 +86,11 @@ import java.util.*;
         // Discord selection still runs
         // and is journaled, but the final engine no longer trusts a
         // light Discord confirmation.
-        // Gateway: clean hostfake (zapret ALT3 TLS part only, no
-        // embedded -Ku segments - those are added globally below
-        // anyway). 96071 dump: with group matching fixed the gateway
-        // under disoob #9 got past the first flight (2.4-2.5 KB) but
-        // flows still died waiting-reply after 6-19s, so the gateway
-        // gets the decoy-SNI mechanism instead of another split.
+        // Gateway: back on #9 disoob. Clean hostfake (96072-96079)
+        // matched its group but every flow stalled at recv=519
+        // (96073/96079 dumps, waits 18-45s) - worse than #9 in the
+        // 96071 dump, which passed the first flight to 2.4-2.5 KB
+        // before dying. Neither works yet; #9 is the closer one.
         // youtubei.googleapis.com (app feed/player API) back on #9:
         // 96072 moved it to light #2 for speed and every app flow
         // died - large ClientHellos (1551-2046 B) reached the server
@@ -102,11 +101,23 @@ import java.util.*;
         // youtubei flows on device (96069-96071). Working slowly
         // beats not working at all.
         addGroup(out, new String[] { "youtubei.googleapis.com" }, youtubeiMethod);
-        addGroupRaw(out, new String[] { "gateway.discord.gg", "discord.gg" },
-            "--split", "0+h", "--fake", "0+he", "--fake-offset", "0+h",
-            "--ttl", "8", "--fake-sni", "www.google.com", "--fake-tls-mod", "orig");
+        addGroup(out, new String[] { "gateway.discord.gg", "discord.gg" }, 8);
         addGroup(out, YOUTUBE, youtube < 0 ? 1 : youtube);
         addGroup(out, DISCORD, 8);
+        // Telegram DCs are reached by IP literal (bridge dcRedirects
+        // and the official app's hardcoded DCs), so --hosts groups
+        // never match them and they fall into the plain catch-all
+        // with no desync. That is why the bridge works on Wi-Fi
+        // (no DPI) and dies on mobile. This ipset group fragments
+        // the first packet at byte 8 regardless of protocol
+        // (TelegramAuto candidate shape) for the DC IPs this app
+        // actually uses.
+        out.add("--ipset");
+        out.add(":149.154.174.100 149.154.167.220 149.154.170.100 149.154.175.50 149.154.167.51 95.161.76.100 149.154.175.100 149.154.167.91 149.154.171.5 91.108.56.130 149.154.167.50");
+        out.add("--split");
+        out.add("8");
+        out.add("--auto");
+        out.add("none");
         // App-specific endpoints get the strong disoob cascade (#9)
         // regardless of the page-selected method. The browser-proven
         // light YouTube method (#2) is only probe-evidenced for

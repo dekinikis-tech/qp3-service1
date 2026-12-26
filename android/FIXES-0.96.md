@@ -389,6 +389,19 @@ guard for the scheme), and `securityLevel()` compares `security` and
   ~1700-byte ClientHello probe (app-sized, unlike the small www
   probe): lightest methods first, two fresh server answers
   required, #9 remains the fallback/control.
+- 96079 dump (02:59): YouTube feed/Reels fly on the long-lived
+  youtubei connection; video start ~1s faster than 96072 but
+  slow-reply rounds of 2-10s persist mid-connection on youtubei
+  (still #9 - light methods fail the large-hello probe) and on
+  s.youtube/ytimg/ggpht. Discord gateway on clean hostfake still
+  stalls at recv=519. 96080 (parallel): gateway back to #9
+  (2.4 KB first flight in 96071 beats hostfake's 519 B); Telegram
+  DC IPs (bridge redirects + TelegramAuto list) get a dedicated
+  --ipset group with --split 8 absolute fragmentation - IP-literal
+  DCs never matched --hosts groups and fell into the plain
+  catch-all, which is the works-on-Wi-Fi/dead-on-mobile split;
+  Discord network probes skipped at selection (method pinned,
+  probes only burned the 30s budget).
 - `../test-app/`: separate-application TUN/DNS/TCP/TLS/HTTPS stage checker
   for the real third-party path. See `TESTING.md` for what it proves and
   what still needs a device on a carrier network (real apps, playback,

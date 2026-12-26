@@ -16,6 +16,12 @@ import java.nio.charset.StandardCharsets;
         // hammered the carrier DPI and doubled startup time (96071
         // journal: selection consumed the full minute, startup 66s).
         return ServiceSelector.select(ServicePlanner.METHODS.length, 4, 30000, (service, method, group) -> {
+            // Discord's final method is pinned to #9 in the planner
+            // and its probes only burn the budget (96071-96079: every
+            // Discord probe timed out, startup ~45s). Skip the
+            // network probes; the journal fallback line already
+            // reports Discord variant 9.
+            if (service == ServiceSelector.Service.DISCORD) return false;
             long started = System.nanoTime(); int port; try(ServerSocket s = new ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))) {
                 port = s.getLocalPort(); }
             ArrayList < String > cmd = new ArrayList < > (Arrays.asList(binary, "--ip", "127.0.0.1", "--port", Integer.toString(port))); Collections.addAll(cmd, ServicePlanner.METHODS[ method]); Process child; try {
