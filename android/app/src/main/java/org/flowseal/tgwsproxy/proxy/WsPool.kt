@@ -287,7 +287,7 @@ class WsPool(private val ctx: ProxyContext) {
                 val ws = try {
                     RawWebSocket.connect(
                         candidate, domain,
-                        timeoutMs = if (fronted) 5_000 else 6_000,
+                        timeoutMs = if (fronted) 6_000 else 8_000,
                         path = path,
                         sni = if (fronted) MtConst.FRONTING_SNI else null,
                         failureObserver = { stage, error ->

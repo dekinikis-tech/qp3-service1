@@ -200,7 +200,7 @@ class Bridge(
         for (base in ctx.balancer.domainsForDc(dc).take(6)) {
             val domain = "kws$dc.$base"
             try {
-                ws = RawWebSocket.connect(domain, domain, timeoutMs = 6_000, secure = !ctx.settings.disableSecure)
+                ws = RawWebSocket.connect(domain, domain, timeoutMs = 8_000, secure = !ctx.settings.disableSecure)
                 chosen = base
                 break
             } catch (e: Exception) {
@@ -225,7 +225,7 @@ class Bridge(
             return false
         }
         tcpConnecting.add(key)
-        val remote = Socket(java.net.Proxy(java.net.Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", 19993)))
+        val remote = Socket(java.net.Proxy(java.net.Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", 19991)))
         try {
             try {
                 ProxyLog.i("[${client.label}] TCP fallback to $key")

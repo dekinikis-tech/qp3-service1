@@ -188,7 +188,12 @@ class RawWebSocket private constructor(
             // Explicitly restricted Telegram IP literals only: no domains, Workers or arbitrary destinations.
             if (!secure && (host !in setOf("91.105.192.100", "149.154.167.51", "149.154.167.91") || domain != host || path != MtConst.WS_PATH || sni != null))
                 throw SSLException("plain WS route forbidden")
-            val raw = protectedDirect ?: Socket(java.net.Proxy(java.net.Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", 19993)))
+            // Upstream SOCKS is Xray (19991), which forwards to ByeDPI
+            // (96088): dialing ByeDPI directly died 275x at the SOCKS
+            // connect stage in the device journal while the same
+            // relay answered through Xray in the startup probe -
+            // Xray's dialer/DNS patience is part of the working path.
+            val raw = protectedDirect ?: Socket(java.net.Proxy(java.net.Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", 19991)))
             var sock: Socket = raw
             var stage = "socks_tcp"
             try {

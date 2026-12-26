@@ -527,6 +527,18 @@ guard for the scheme), and `securityLevel()` compares `security` and
   its 25s budget; the 12s final-chain probe still verifies.
   (4) Discord verdict = gateway result (page probe printed
   separately in the audit line).
+- 96088 (from the 96087 device journal): TG bridge diagnose
+  showed 275 failed attempts ALL at the SOCKS/TCP stage, zero
+  at TLS/WS, while the startup relay probe through Xray had
+  passed variant 2 minutes earlier. The bridge was dialing
+  ByeDPI SOCKS (19993) directly with a strict 6s cap; it now
+  dials Xray SOCKS (19991) like apps and probes do (RawWebSocket
+  + tcpFallback), CF attempt timeout 6s->8s, pool SOCKS 6s->8s.
+  Same session also showed the carrier intermittently
+  SYN-blackholing whole ranges (gateway 162.159.x, Google
+  172.217/142.251, CF 104.21/172.67 connect timeouts x16-28)
+  while discord.com itself answered 200 - nothing desync-side
+  survives a dead SYN; those paths recovered in other sessions.
 - `../test-app/`: separate-application TUN/DNS/TCP/TLS/HTTPS stage checker
   for the real third-party path. See `TESTING.md` for what it proves and
   what still needs a device on a carrier network (real apps, playback,
