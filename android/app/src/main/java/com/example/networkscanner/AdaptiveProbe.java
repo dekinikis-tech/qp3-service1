@@ -92,7 +92,7 @@ import java.nio.charset.StandardCharsets;
             byte[] hello = largeClientHello("youtubei.googleapis.com", 1700);
             try (Socket raw = new Socket()) {
                 raw.connect(new InetSocketAddress("127.0.0.1", port), 600);
-                raw.setSoTimeout(2200);
+                raw.setSoTimeout(5000); // #9 answers retransmit-delayed; 2.2s falsely failed even the working fallback (96082 journal)
                 InputStream in = raw.getInputStream();
                 OutputStream out = raw.getOutputStream();
                 out.write(new byte[] { 5, 1, 0 });

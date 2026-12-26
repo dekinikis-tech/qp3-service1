@@ -86,11 +86,12 @@ import java.util.*;
         // Discord selection still runs
         // and is journaled, but the final engine no longer trusts a
         // light Discord confirmation.
-        // Gateway: back on #9 disoob. Clean hostfake (96072-96079)
-        // matched its group but every flow stalled at recv=519
-        // (96073/96079 dumps, waits 18-45s) - worse than #9 in the
-        // 96071 dump, which passed the first flight to 2.4-2.5 KB
-        // before dying. Neither works yet; #9 is the closer one.
+        // Gateway: heavy cascade #8 (96083 trial). #9 disoob passed
+        // the first flight (2.4-2.5 KB, 96071/96080 dumps) but flows
+        // still died waiting-reply after 6-19s; clean hostfake
+        // (96072-96079) stalled at recv=519. #8 is the remaining
+        // strong method without embedded -Ku segments (those detach
+        // the --hosts binding, 96070 dead end).
         // youtubei.googleapis.com (app feed/player API) back on #9:
         // 96072 moved it to light #2 for speed and every app flow
         // died - large ClientHellos (1551-2046 B) reached the server
@@ -101,9 +102,18 @@ import java.util.*;
         // youtubei flows on device (96069-96071). Working slowly
         // beats not working at all.
         addGroup(out, new String[] { "youtubei.googleapis.com" }, youtubeiMethod);
-        addGroup(out, new String[] { "gateway.discord.gg", "discord.gg" }, 8);
+        addGroup(out, new String[] { "gateway.discord.gg", "discord.gg" }, 7);
         addGroup(out, YOUTUBE, youtube < 0 ? 1 : youtube);
         addGroup(out, DISCORD, 8);
+        // Telegram Cloudflare-proxy relay domains (tgwsproxy
+        // built-in list, decoded): the bridge reaches DCs through
+        // kws<dc>.<domain> because direct DC IPs are SYN-blackholed.
+        // These connections traverse this engine via SOCKS; plain
+        // passthrough let DPI see the kws SNI and kill the flow
+        // mid-handshake (96082 dump: recv=260, 10s waits x27), so
+        // they get the strong #9 group. Refreshed balancer domains
+        // not in this list are covered by the catch-all below.
+        addGroup(out, new String[] { "web.telegram.org", "pclead.co.uk", "offshor.co.uk", "cakeisalie.co.uk", "noskomnadzor.co.uk", "lovetrue.co.uk", "sorokdva.co.uk", "pyatdesyatdva.co.uk", "kartoshka.co.uk", "sorokodin.co.uk", "pyatdesyatodin.co.uk", "notelega.co.uk", "ebally.co.uk", "nebally.co.uk", "havegreatday.co.uk", "pomogite.co.uk", "fixtelega.co.uk", "sadnews.co.uk", "onedaychamp.co.uk", "stopblocking.co.uk", "nothingthere.co.uk" }, 8);
         // Telegram DCs are reached by IP literal (bridge dcRedirects
         // and the official app's hardcoded DCs), so --hosts groups
         // never match them and they fall into the plain catch-all
@@ -147,6 +157,16 @@ import java.util.*;
         // immediately, so Cronet-style stacks fall back to TCP fast.
         // Non-QUIC UDP (Discord voice ranges, DNS) matches other
         // groups and is unaffected.
+        // Catch-all for unmatched TLS hosts (refreshed Telegram
+        // CF domains, rotated googlevideo, ...): light record
+        // split instead of plain passthrough - a visible SNI gets
+        // the flow killed mid-handshake (96082 kws2 evidence).
+        // Mirrors the DpiRules catch-all; TLS only, other protocols
+        // unaffected, earlier groups still win.
+        out.add("--tlsrec");
+        out.add("1+s");
+        out.add("--auto");
+        out.add("none");
         out.add("-Kq");
         out.add("--quic-upgrade");
         // Discord voice UDP fakes for every selection outcome: preliminary

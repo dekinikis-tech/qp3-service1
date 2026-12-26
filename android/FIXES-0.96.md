@@ -436,6 +436,23 @@ guard for the scheme), and `securityLevel()` compares `security` and
   and DC summary kept); ScoutRouteDiagnostics aggregates the six
   DC2 IPs per method ("напрямую: тайм-аут ×6; через ByeDPI: код 4
   ×6") and the duplicated trailing oldRun block is removed.
+- 96083 (user's emergency/smart mode uses the ServicePlanner
+  path - AdaptiveProbe selection + fallback pins, NOT the combined
+  DpiRules/GatewayAuto path - so 96081's padded Discord probes did
+  not run in his session; fixes now target ServicePlanner):
+  Telegram CF relay connects but DPI kills kws2.* TLS mid-handshake
+  (recv=260, 10.0s waits x27) because unmatched hosts got plain
+  passthrough in ServicePlanner. Added: explicit #9 group for the
+  decoded tgwsproxy CF domains + web.telegram.org, and a catch-all
+  --tlsrec 1+s group for unmatched TLS (mirrors DpiRules). Discord
+  gateway pin #9 -> #8 heavy cascade (last strong method without
+  embedded -Ku segments; #9 passed first flight then died).
+  YouTube start: youtubei slow-reply rounds reached 17s (player
+  requests on the long-lived conn); the large-hello probe timed
+  out even #9 at 2.2s (retransmit-delayed answer) - probe socket
+  timeout raised to 5s so selection can pick a lighter youtubei
+  method when one truly works. QUIC Version-Negotiation decoy
+  kept (no measurable change alone). Startup this run 47.8s.
 - `../test-app/`: separate-application TUN/DNS/TCP/TLS/HTTPS stage checker
   for the real third-party path. See `TESTING.md` for what it proves and
   what still needs a device on a carrier network (real apps, playback,
