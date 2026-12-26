@@ -16,8 +16,10 @@ import java.util.*;
     static volatile int tgVariant = 0;
     // Discord gateway desync variant, repaired against the final
     // chain by VpnTunnelService (96085): 0=clean heavy cascade,
-    // 1=METHODS[8], 2=clean hostfake, 3=METHODS[7].
-    static volatile int gatewayVariant = 0;
+    // 1=METHODS[8], 2=clean hostfake, 3=METHODS[7]. Default 2
+    // (96096): hostfake+autottl is the zapret-proven Discord shape;
+    // variant 0 shipped an empty hosts group until 96096.
+    static volatile int gatewayVariant = 2;
     static final String[] [] METHODS = {
         {
             "--split", "1+s", "--disorder", "3+s", "--oob", "1+s" }, {
@@ -32,8 +34,8 @@ import java.util.*;
             // Discord (YouTube passed with method 2), so selection gets these
             // stronger variants too; the search stays bounded by the thread
             // and 60s caps in ServiceSelector/AdaptiveProbe.
-            "-d1", "-d3+s", "-s6+s", "-d9+s", "-s12+s", "-d15+s", "-s20+s", "-d25+s", "-s30+s", "-d35+s", "-r1+s", "-S", "-a1", "-As", "-d1", "-d3+s", "-s6+s", "-d9+s", "-s12+s", "-d15+s", "-s20+s", "-d25+s", "-s30+s", "-d35+s", "-S", "-a1" }, {
-            "-q1+s", "-s25+s", "-o5+s", "-As" }, {
+            "-d1", "-d3+s", "-s6+s", "-d9+s", "-s12+s", "-d15+s", "-s20+s", "-d25+s", "-s30+s", "-d35+s", "-r1+s", "-a1", "-As", "-d1", "-d3+s", "-s6+s", "-d9+s", "-s12+s", "-d15+s", "-s20+s", "-d25+s", "-s30+s", "-d35+s", "-a1" }, {
+            "-q1+s", "-s25+s", "-o5+s" }, {
             // zapret hostfake (ALT3 translation): split at Host start, send
             // fake ClientHello copy spanning the Host segment with SNI
             // rewritten to a decoy (www.google.com) and orig TLS random/key
@@ -53,7 +55,7 @@ import java.util.*;
             // multisplit-disorder clone (Flowseal ALT6: split+disorder at
             // seqovl-like offsets inside SNI).
             "--split", "1+s", "--disorder", "1+s", "-Ku", "-V", "19294-19344", "-a", "6", "-Ku", "-V", "50000-50100", "-a", "6", "-Ku", "-V", "443", "-a", "6", "--quic-rand" }, {
-            "-Ku", "-a1", "-An", "-d1", "-s0+s", "-d3+s", "-s6+s", "-d9+s", "-s12+s", "-d15+s", "-s20+s", "-d25+s", "-s30+s", "-d35+s", "-At,r,s", "-s1", "-q1", "-At,r,s", "-s5", "-o25000+s", "-At,r,s", "-o1", "-d1", "-r1+s", "-t10", "-b1500", "-s0+s", "-d3+s", "-At,r,s", "-f-1", "-r1+s", "-At,r,s", "-s1", "-o1+s", "-s-1" }
+            "-d1", "-s0+s", "-d3+s", "-s6+s", "-d9+s", "-s12+s", "-d15+s", "-s20+s", "-d25+s", "-s30+s", "-d35+s", "-At,r,s", "-s1", "-q1", "-At,r,s", "-s5", "-o25000+s" }
         };
     static void addGroup(ArrayList < String > out, String[] hosts, int method) {
         if (method < 0) return;
@@ -66,14 +68,17 @@ import java.util.*;
     // ClientHello with decoy SNI spans the real SNI at the DPI
     // while its low TTL keeps it from the server, which then
     // reassembles the untouched real ClientHello.
-    // TTL is 4 (96093, was 8): with 8 the fake reached the
-    // carrier-nearby Cloudflare PoP on device and corrupted the
-    // handshake (hostfake scored 101=false in the 96090 walk
-    // while the plain disoob variant passed). DPI sits at the
-    // carrier edge (first hops); the server is farther - the
-    // fake must die between the two.
+    // Fixed TTL kept arriving at carrier-nearby anycast edges
+    // (TTL 8 in 96090, TTL 4 in 96093/96094: 101 passed, sustained
+    // flows died - the decoy reached Cloudflare on the lucky
+    // routes and the server answered the google.com copy).
+    // 96096: fallback TTL 3 plus the fork's --autottl
+    // (delta 2, clamp 3..12): the engine measures the reply TTL
+    // per destination IP and sets fake TTL = hops-2, so the fake
+    // dies just before the server on any route length. When the
+    // measurement is unavailable the engine falls back to TTL 3.
     static void addHostfakeGroup(ArrayList < String > out, String[] hosts) {
-        addGroupRaw(out, hosts, "--split", "0+h", "--fake", "0+he", "--fake-offset", "0+h", "--ttl", "4", "--fake-sni", "www.google.com", "--fake-tls-mod", "orig");
+        addGroupRaw(out, hosts, "--split", "0+h", "--fake", "0+he", "--fake-offset", "0+h", "--ttl", "3", "--fake-sni", "www.google.com", "--fake-tls-mod", "orig", "--autottl", "2:3-12");
         }
     // One desync shape per gateway variant (96090): applied to the
     // gateway hosts AND the whole DISCORD array. The 96089 journal
@@ -86,7 +91,7 @@ import java.util.*;
         else if (variant == 2) addHostfakeGroup(out, hosts);
         else if (variant == 3) addGroup(out, hosts, 7);
         else addGroupRaw(out, hosts,
-            "-An", "-d1", "-s0+s", "-d3+s", "-s6+s", "-d9+s", "-s12+s", "-d15+s", "-s20+s", "-d25+s", "-s30+s", "-d35+s", "-At,r,s", "-s1", "-q1", "-At,r,s", "-s5", "-o25000+s", "-At,r,s", "-o1", "-d1", "-r1+s", "-t10", "-b1500", "-s0+s", "-d3+s", "-At,r,s", "-f-1", "-r1+s", "-At,r,s", "-s1", "-o1+s", "-s-1");
+            "-d1", "-s0+s", "-d3+s", "-s6+s", "-d9+s", "-s12+s", "-d15+s", "-s20+s", "-d25+s", "-s30+s", "-d35+s", "-At,r,s", "-s1", "-q1", "-At,r,s", "-s5", "-o25000+s");
         }
     static void addGroupRaw(ArrayList < String > out, String[] hosts, String... flags) {
         out.add("--hosts");
@@ -97,6 +102,17 @@ import java.util.*;
     public static ArrayList < String > build(String engine, int port, int youtube, int discord) {
         if (engine == null || engine.isEmpty() || port < 1 || port > 65535 || youtube < - 1 || youtube >= METHODS.length || discord < - 1 || discord >= METHODS.length) throw new IllegalArgumentException();
         ArrayList < String > out = new ArrayList < > (Arrays.asList(engine, "--ip", "127.0.0.1", "--port", Integer.toString(port)));
+        // Discord voice UDP fakes and the QUIC-upgrade decoy come
+        // FIRST (96096): the engine's UDP group pick takes the
+        // first group passing layer-3/4 checks and never consults
+        // --hosts, so any earlier proto=0 group (youtubei etc.)
+        // silently stole every UDP flow and the tail voice blocks
+        // below the catch-all never engaged (simulated). These
+        // groups are UDP-only (IS_UDP bit), so TCP routing below
+        // is unaffected.
+        out.add("-Ku"); out.add("-V"); out.add("19294-19344"); out.add("-a"); out.add("6"); out.add("--auto"); out.add("none");
+        out.add("-Ku"); out.add("-V"); out.add("50000-50100"); out.add("-a"); out.add("6"); out.add("--auto"); out.add("none");
+        out.add("-Kq"); out.add("--quic-upgrade"); out.add("--auto"); out.add("none");
         // Evidence 2026-12-26 00:29 (96067 journal): when Discord stayed
         // unconfirmed, its hosts fell through to ByeDPI's catch-all group
         // with no desync at all; the carrier let TCP and the first server
@@ -167,7 +183,7 @@ import java.util.*;
         // this list are covered by the catch-all below.
         if (tgVariant == 1) addGroup(out, TG_RELAY_HOSTS, 8);
         else if (tgVariant == 2) addGroupRaw(out, TG_RELAY_HOSTS,
-            "-An", "-d1", "-s0+s", "-d3+s", "-s6+s", "-d9+s", "-s12+s", "-d15+s", "-s20+s", "-d25+s", "-s30+s", "-d35+s", "-At,r,s", "-s1", "-q1", "-At,r,s", "-s5", "-o25000+s", "-At,r,s", "-o1", "-d1", "-r1+s", "-t10", "-b1500", "-s0+s", "-d3+s", "-At,r,s", "-f-1", "-r1+s", "-At,r,s", "-s1", "-o1+s", "-s-1");
+            "-d1", "-s0+s", "-d3+s", "-s6+s", "-d9+s", "-s12+s", "-d15+s", "-s20+s", "-d25+s", "-s30+s", "-d35+s", "-At,r,s", "-s1", "-q1", "-At,r,s", "-s5", "-o25000+s");
         else if (tgVariant == 3) addGroupRaw(out, TG_RELAY_HOSTS,
             "--split", "1", "--fake", "-1", "--fake-offset", "1", "--ttl", "8", "--fake-sni", "www.google.com", "--fake-tls-mod", "orig");
         else addHostfakeGroup(out, TG_RELAY_HOSTS);
@@ -230,23 +246,8 @@ import java.util.*;
         out.add("1+s");
         out.add("--auto");
         out.add("none");
-        out.add("-Kq");
-        out.add("--quic-upgrade");
-        // Discord voice UDP fakes for every selection outcome: preliminary
-        // selection only measures TCP/TLS page probes, so a light TCP
-        // method can win while voice flows go unfaked (Wi-Fi journal chose
-        // Discord #2, which has no UDP groups). Harmless when unused;
-        // zapret applies the same fakes on the voice ranges unconditionally.
-        out.add("-Ku");
-        out.add("-V");
-        out.add("19294-19344");
-        out.add("-a");
-        out.add("6");
-        out.add("-Ku");
-        out.add("-V");
-        out.add("50000-50100");
-        out.add("-a");
-        out.add("6");
+        // (Voice/QUIC UDP groups sit at the head of build() since 96096;
+        // here only the TCP catch-all remains, last by design.)
         // Debug level 1: per-connection lines (SNI/host, group, QUIC
         // reject/drop events) into the captured engine log. Level 2 is
         // per-packet and deliberately not used. Voice counters match

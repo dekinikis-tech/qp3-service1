@@ -45,13 +45,58 @@ public class ServicePlannerTest {
         return String.join(" ", tokens.subList(start, segEnd));
     }
 
-    @Test public void youtubeiGroupIsFirstWithDefaultMethod() {
-        ArrayList<String> tokens = build();
-        assertEquals("--hosts", tokens.get(5));
-        assertTrue(tokens.get(6).contains("youtubei.googleapis.com"));
-        String seg = segment(tokens, "youtubei.googleapis.com");
+    @Test public void youtubeiGroupUsesDefaultMethod() {
+        // 96096: voice/QUIC UDP groups lead the plan (the engine's
+        // UDP pick ignores --hosts and takes the first group), so
+        // the youtubei group is no longer at a fixed token index.
+        String seg = segment(build(), "youtubei.googleapis.com");
         assertTrue(seg.contains("-q1+s"));
         assertFalse(seg.contains("--fake-sni"));
+    }
+
+    @Test public void voiceAndQuicGroupsLeadThePlan() {
+        ArrayList<String> tokens = build();
+        int yi = indexOfToken(tokens, "youtubei.googleapis.com");
+        assertTrue(yi > 0);
+        assertTrue(tokens.indexOf("-Ku") >= 0 && tokens.indexOf("-Ku") < yi);
+        int qu = tokens.indexOf("--quic-upgrade");
+        assertTrue(qu >= 0 && qu < yi);
+        // Both voice ranges present before the youtubei group.
+        assertTrue(tokens.contains("19294-19344"));
+        assertTrue(tokens.contains("50000-50100"));
+    }
+
+    @Test public void hostfakeGroupsUseAutottl() {
+        // 96096: fixed TTL reached nearby anycast edges and broke
+        // sustained flows; the engine now measures hops per IP.
+        ServicePlanner.gatewayVariant = 2;
+        String seg = segment(build(), "gateway.discord.gg");
+        assertTrue(seg.contains("--ttl 3"));
+        assertTrue(seg.contains("--autottl 2:3-12"));
+        ServicePlanner.youtubeiMethod = 9;
+        String yi = segment(build(), "youtubei.googleapis.com");
+        assertTrue(yi.contains("--autottl 2:3-12"));
+    }
+
+    @Test public void cascadeFirstGroupCarriesTheLadder() {
+        // 96096 regression: the cascade used to start with -An,
+        // leaving the --hosts group empty (plain passthrough) and
+        // putting the ladder into an unlimited group that shadowed
+        // every later group. It also carried -t10/-b1500/-f-1/-S.
+        ServicePlanner.gatewayVariant = 0;
+        String seg = segment(build(), "gateway.discord.gg");
+        assertTrue(seg.contains("-d1"));
+        assertTrue(seg.contains("-d35+s"));
+        assertTrue(seg.contains("-At,r,s"));
+        assertFalse(seg.contains("-An"));
+        assertFalse(seg.contains("-t10"));
+        assertFalse(seg.contains("-b1500"));
+        assertFalse(seg.contains("-f-1"));
+        assertFalse(seg.contains(" -S "));
+        ServicePlanner.tgVariant = 2;
+        String tg = segment(build(), "web.telegram.org");
+        assertTrue(tg.contains("-d35+s"));
+        assertFalse(tg.contains("-An"));
     }
 
     @Test public void youtubeiHostfakeWhenProbeSelectsIt() {

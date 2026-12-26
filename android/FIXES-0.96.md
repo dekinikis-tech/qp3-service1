@@ -651,3 +651,40 @@ guard for the scheme), and `securityLevel()` compares `security` and
   for the real third-party path. See `TESTING.md` for what it proves and
   what still needs a device on a carrier network (real apps, playback,
   voice, calls) — explicitly not claimed as verified.
+
+## 96096 — local wire verification of libscoutfast.so; root-cause fixes
+
+Method change first (user demand after 40+ blind builds): the vendored
+`libscoutfast.so` was inspected locally (symbols + Capstone disassembly
+of `parse_args`, `find_dp`, `desync`, `build_hostfake_payload`,
+`calc_autottl`) and the exact planner argv was simulated group-by-group
+(fork semantics: `-A` group open/close, `-K` proto bits, `-V` overwrite,
+`--autottl` parse `d[:mn[-mx]]`, first-match routing).
+
+Findings and fixes:
+- Cascade variants (gateway 0 / TG 2) started with `-An`: the `--hosts`
+  group was EMPTY (plain passthrough on first flight) and the ladder sat
+  in an unlimited group that shadowed every later group (googlevideo,
+  www, TG relay unreachable). Removed leading `-An`, the `-t10`/`-b1500`
+  pollution and the trailing `-f-1` fake detect-group.
+- Hostfake TTL was fixed (8, then 4): on routes where the carrier feeds
+  Cloudflare/Google anycast within TTL hops, the decoy ClientHello
+  reached the server and the real hello was discarded as retransmit —
+  101 could pass on one connection while sustained/app flows died.
+  Now `--ttl 3` fallback + `--autottl 2:3-12` (engine measures reply
+  TTL per dst IP, fake TTL = hops-delta). Default gateway variant 2.
+- Voice/QUIC UDP groups sat behind the `--tlsrec` catch-all and a
+  second `-V` overwrote the first range; the engine UDP pick ignores
+  `--hosts`, so all UDP went to the youtubei group. Voice ranges and
+  the QUIC-upgrade group now lead the plan (UDP-only, TCP unaffected).
+- `-S` md5sig removed from METHODS[7] (no fake parts; the setsockopt
+  can fail the whole fake send on Android). Trailing `-As` removed
+  from METHODS[8] (opened an empty detect group).
+- Startup trims: final-pair installs 6->2, Discord walk 4->3 tries
+  (35s/60s budgets, order hostfake->#9->cascade), TG walk one flip,
+  sustained-page probe skipped when sustained WS already passed,
+  youtubei probe timeout 12s->8s.
+
+Verified locally by simulation (routing for youtubei/googlevideo/www/
+gateway/discord/relay/DC-IPs, UDP voice/QUIC, segment plans for
+hostfake/#9/cascade). Device verdict pending.

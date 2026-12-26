@@ -644,7 +644,7 @@ import hev.htproxy.TProxyService;
         return -1;
         }
     private long youtubeiProbeMs() {
-        return youtubeiProbeMs(12000);
+        return youtubeiProbeMs(8000);
         }
     private boolean youtubeiFinalOk() {
         return youtubeiProbeMs() >= 0;
@@ -699,7 +699,9 @@ import hev.htproxy.TProxyService;
         return false;
         }
     private static int nextGatewayVariant(int current) {
-        int[] order = { 0, 1, 2, 3 };
+        // Hostfake first (96096): the zapret-proven Discord shape;
+        // the old 0-first order burned the walk on the cascade.
+        int[] order = { 2, 1, 0, 3 };
         for (int i = 0; i < order.length; i++) if (order[ i] == current) return i + 1 < order.length ? order[ i + 1] : - 1;
         return 0;
         }
@@ -865,7 +867,7 @@ import hev.htproxy.TProxyService;
                     }
                 }
             };
-        FinalChainSelector.Result r = FinalChainSelector.select(preliminary.youtubePassed, preliminary.discordPassed, 6, ops);
+        FinalChainSelector.Result r = FinalChainSelector.select(preliminary.youtubePassed, preliminary.discordPassed, 2, ops);
         checkStopped();
         if (activePair[ 0] != r.youtube || activePair[ 1] != r.discord) {
             ops.install(r.youtube, r.discord);
@@ -929,10 +931,10 @@ import hev.htproxy.TProxyService;
         int gwBestVariant = ServicePlanner.gatewayVariant, gwBestScore = -1;
         boolean gwBestOk = false, gwBestWs = false, gwBestSus = false;
         long gwWalkStart = System.nanoTime();
-        for (int gwStep = 0; gwStep < 4 && !stopping; gwStep++) {
+        for (int gwStep = 0; gwStep < 3 && !stopping; gwStep++) {
             if (gwStep > 0) {
-                if (TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - gwWalkStart) > 50000
-                        || TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - verifyStart) > 75000) break;
+                if (TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - gwWalkStart) > 35000
+                        || TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - verifyStart) > 60000) break;
                 int next = nextGatewayVariant(ServicePlanner.gatewayVariant);
                 if (next < 0) break;
                 ServicePlanner.gatewayVariant = next;
@@ -973,7 +975,7 @@ import hev.htproxy.TProxyService;
             dSus = gwBestSus;
             audit("Discord Gateway: оставлен вариант " + (gwBestVariant + 1) + " как лучший по сумме проверок (" + gwBestScore + "/2)");
             }
-        dSus = gwOk && discordSustainedOk(15000);
+        dSus = gwOk && !gwWs && discordSustainedOk(15000);
         audit("Discord Gateway: страница 40 КБ по выбранному варианту: " + dSus);
         if (gwOk) getSharedPreferences("adaptive_choice", MODE_PRIVATE).edit().putInt("gw_variant", ServicePlanner.gatewayVariant).putString("gw_net", currentTransport()).apply();
         // Telegram relay TLS through the final chain (96086):
@@ -982,8 +984,8 @@ import hev.htproxy.TProxyService;
         // config and remember the winner for this network type.
         boolean tgOk = tgRelayFinalOk();
         int tgTry = 0;
-        while (!tgOk && !stopping && tgTry < 3 && TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - verifyStart) < 100000) {
-            int next = nextGatewayVariant(ServicePlanner.tgVariant);
+        while (!tgOk && !stopping && tgTry < 1 && TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - verifyStart) < 60000) {
+            int next = ServicePlanner.tgVariant == 0 ? 1 : -1;
             if (next < 0) break;
             ServicePlanner.tgVariant = next;
             tgVariant[0] = next;
@@ -1010,7 +1012,7 @@ import hev.htproxy.TProxyService;
         // Only the YouTube keys are invalidated (96090): a flaky
         // page probe must not wipe the repaired TG/gateway shapes.
         if (!yPage) getSharedPreferences("adaptive_choice", MODE_PRIVATE).edit().remove("youtube").remove("youtubei").remove("at").remove("net").apply();
-        audit("Проверка итоговой пары через SOCKS Xray: YouTube " + (r.youtube < 0 ? "не выбран" : "#" + (r.youtube + 1) + " " + (yPage ? "страница отвечает" : "не подтверждён")) + " (youtubei " + (yiOk ? "отвечает" : "не подтверждён") + "), Discord " + (dPage ? "страница отвечает" : "не подтверждён") + " (Gateway WS " + (gwOk ? "101, вариант " + (ServicePlanner.gatewayVariant + 1) + ", устойчивый WS=" + gwWs + ", страница40КБ=" + dSus : "не подтверждён") + "); испытано пар: " + r.installs + ", максимум 6; видео YouTube: " + videoStatus[0] + "; голос не проверен");
+        audit("Проверка итоговой пары через SOCKS Xray: YouTube " + (r.youtube < 0 ? "не выбран" : "#" + (r.youtube + 1) + " " + (yPage ? "страница отвечает" : "не подтверждён")) + " (youtubei " + (yiOk ? "отвечает" : "не подтверждён") + "), Discord " + (dPage ? "страница отвечает" : "не подтверждён") + " (Gateway WS " + (gwOk ? "101, вариант " + (ServicePlanner.gatewayVariant + 1) + ", устойчивый WS=" + gwWs + ", страница40КБ=" + dSus : "не подтверждён") + "); испытано пар: " + r.installs + ", не более 2 установок; видео YouTube: " + videoStatus[0] + "; голос не проверен");
         if (r.youtube >= 0 && videoCache[0] != null && !videoCache[0].checked) audit("YouTube: страница по финальной цепочке отвечает, но видео не проверено (" + videoCache[0].stage + "); приложение YouTube не подтверждено");
         String control = ChainDiagnostics.check("https://www.gstatic.com/generate_204", 204, false, 19992, 0);
         checkStopped();
@@ -1090,12 +1092,12 @@ import hev.htproxy.TProxyService;
                         adaptiveChoice.edit().putInt("youtube", v.youtube).putInt("youtubei", ServicePlanner.youtubeiMethod).putLong("at", System.currentTimeMillis()).putString("net", currentTransport()).apply();
                         audit("Подбор: выбор сохранён для этой сети на 12 часов; следующее подключение пропустит предварительные пробы");
                         }
-                    ServicePlanner.gatewayVariant = 0;
+                    ServicePlanner.gatewayVariant = 2;
                     {
                         android.content.SharedPreferences tgChoice = getSharedPreferences("adaptive_choice", MODE_PRIVATE);
                         int savedTg = currentTransport().equals(tgChoice.getString("tg_net", "")) ? tgChoice.getInt("tg_variant", 0) : 0;
                         ServicePlanner.tgVariant = savedTg >= 0 && savedTg <= 3 ? savedTg : 0;
-                        int savedGw = currentTransport().equals(tgChoice.getString("gw_net", "")) ? tgChoice.getInt("gw_variant", 0) : 0;
+                        int savedGw = currentTransport().equals(tgChoice.getString("gw_net", "")) ? tgChoice.getInt("gw_variant", 2) : 2;
                         ServicePlanner.gatewayVariant = savedGw >= 0 && savedGw <= 3 ? savedGw : 0;
                         }
                     cmd = ServicePlanner.build(dpi.getAbsolutePath(), 19993, v.youtube, v.discord);
