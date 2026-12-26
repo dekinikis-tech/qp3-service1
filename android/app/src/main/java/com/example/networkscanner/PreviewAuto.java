@@ -22,6 +22,135 @@ import javax.net.ssl.*;
     static String[] flags(int n) {
         return METHODS[ n];
         }
+    // Local relay that pads the first TLS ClientHello flight to 517
+    // bytes (the size of the Discord app's Cronet hello on device,
+    // ByeDPI debug "n=517") by inserting a TLS padding extension.
+    // Probes previously used the much smaller Java ClientHello,
+    // which passed methods that then failed for the real app (same
+    // trap as youtubei in 96072). Oversized or unparsable hellos
+    // pass through byte-exact.
+    static Socket padded(Socket upstream) throws Exception {
+        ServerSocket listener = new ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"));
+        Socket client = new Socket();
+        try {
+            client.connect(new InetSocketAddress("127.0.0.1", listener.getLocalPort()), 2000);
+            } catch (Exception e) {
+            try { listener.close(); } catch (Exception ignored) { }
+            try { client.close(); } catch (Exception ignored) { }
+            throw e;
+            }
+        Thread t = new Thread(() -> {
+            Socket down = null;
+            try {
+                down = listener.accept();
+                int timeout = upstream.getSoTimeout();
+                if (timeout > 0) down.setSoTimeout(timeout);
+                final Socket d = down;
+                Thread back = new Thread(() -> pump(upstream, d, true), "pad-relay-back");
+                back.setDaemon(true);
+                back.start();
+                InputStream in = d.getInputStream();
+                OutputStream out = upstream.getOutputStream();
+                byte[] hdr = readSome(in, 5);
+                if (hdr != null && hdr.length == 5 && hdr[0] == 22) {
+                    int len = ((hdr[3] & 255) << 8) | (hdr[4] & 255);
+                    byte[] body = readSome(in, len);
+                    if (body != null && body.length == len) {
+                        byte[] rec = new byte[5 + len];
+                        System.arraycopy(hdr, 0, rec, 0, 5);
+                        System.arraycopy(body, 0, rec, 5, len);
+                        out.write(padHello(rec));
+                        out.flush();
+                        }
+                    else {
+                        out.write(hdr);
+                        if (body != null) out.write(body);
+                        out.flush();
+                        }
+                    }
+                else {
+                    if (hdr != null) out.write(hdr);
+                    out.flush();
+                    }
+                pump(d, upstream, false);
+                } catch (Exception e) {
+                try { if (down != null) down.close(); } catch (Exception ignored) { }
+                try { upstream.close(); } catch (Exception ignored) { }
+                } finally {
+                try { listener.close(); } catch (Exception ignored) { }
+                }
+            }, "pad-relay");
+        t.setDaemon(true);
+        t.start();
+        return client;
+        }
+    static byte[] readSome(InputStream in, int n) throws IOException {
+        byte[] b = new byte[n];
+        int p = 0;
+        while (p < n) {
+            int k = in.read(b, p, n - p);
+            if (k < 0) return p == 0 ? null : Arrays.copyOf(b, p);
+            p += k;
+            }
+        return b;
+        }
+    static void pump(Socket from, Socket to, boolean closeTo) {
+        try {
+            InputStream in = from.getInputStream();
+            OutputStream out = to.getOutputStream();
+            byte[] buf = new byte[16384];
+            int k;
+            while ((k = in.read(buf)) >= 0) {
+                if (k == 0) continue;
+                out.write(buf, 0, k);
+                out.flush();
+                }
+            } catch (Exception ignored) {
+            } finally {
+            try { if (closeTo) to.close(); else from.close(); } catch (Exception ignored) { }
+            }
+        }
+    static byte[] padHello(byte[] rec) {
+        try {
+            if (rec.length >= 517 || rec.length < 48) return rec;
+            if (rec[0] != 22 || rec[5] != 1) return rec;
+            int hsLen = ((rec[6] & 255) << 16) | ((rec[7] & 255) << 8) | (rec[8] & 255);
+            if (5 + 4 + hsLen != rec.length) return rec;
+            int p = 5 + 4 + 2 + 32;
+            int sidLen = rec[p] & 255;
+            p += 1 + sidLen;
+            int csLen = ((rec[p] & 255) << 8) | (rec[p + 1] & 255);
+            p += 2 + csLen;
+            int compLen = rec[p] & 255;
+            p += 1 + compLen;
+            if (p + 2 > rec.length) return rec;
+            int extLen = ((rec[p] & 255) << 8) | (rec[p + 1] & 255);
+            if (p + 2 + extLen != rec.length) return rec;
+            int add = 517 - rec.length;
+            int padData = add - 4;
+            if (padData < 0) return rec;
+            byte[] out = new byte[rec.length + add];
+            System.arraycopy(rec, 0, out, 0, rec.length);
+            int recLen = rec.length - 5 + add;
+            out[3] = (byte) (recLen >> 8);
+            out[4] = (byte) recLen;
+            int nhs = hsLen + add;
+            out[6] = (byte) (nhs >> 16);
+            out[7] = (byte) (nhs >> 8);
+            out[8] = (byte) nhs;
+            int next = extLen + add;
+            out[p] = (byte) (next >> 8);
+            out[p + 1] = (byte) next;
+            int ep = rec.length;
+            out[ep] = 0;
+            out[ep + 1] = 21;
+            out[ep + 2] = (byte) (padData >> 8);
+            out[ep + 3] = (byte) padData;
+            return out;
+            } catch (Exception e) {
+            return rec;
+            }
+        }
     static byte[] read(InputStream in, int n) throws IOException {
         byte[] b = new byte[ n];
         int p = 0;

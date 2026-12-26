@@ -1,9 +1,9 @@
 package org.flowseal.tgwsproxy.proxy
 
-/** Scout's deliberately narrow integration: loopback, verified TLS, no external relay. */
+/** Scout's integration: loopback listener; upstream via direct WS / plain 80 and the Cloudflare-proxy fallback (the built-in kws<dc> domains), because direct TCP to the DC IPs is SYN-blackholed by the carrier. */
 class ScoutBridge(secret: String, protector: java.util.function.Predicate<java.net.Socket>) {
     private val settings = ProxySettings(host="127.0.0.1", port=1443, secretHex=secret,
-        allowScoutPlain203=true, poolSize=1, dcRedirects=mapOf(1 to "149.154.174.100", 2 to "149.154.167.220", 3 to "149.154.174.100", 4 to "149.154.167.220", 5 to "149.154.170.100"), fallbackCfproxy=false, cfproxyUserDomains=emptyList(),
+        allowScoutPlain203=true, poolSize=0, dcRedirects=mapOf(1 to "149.154.174.100", 2 to "149.154.167.220", 3 to "149.154.174.100", 4 to "149.154.167.220", 5 to "149.154.170.100"), fallbackCfproxy=true, cfproxyUserDomains=emptyList(),
         cfproxyWorkerDomains=emptyList(), cfproxyH2Media=false, disableSecure=false,
         fakeTlsDomain="")
     private val server = ProxyServer(settings)
@@ -32,7 +32,7 @@ class ScoutBridge(secret: String, protector: java.util.function.Predicate<java.n
           "DC203 WS без TLS: попыток ${st.plain203Attempts.get()}, установлено ${st.plain203Connected.get()}, ошибок подключения ${st.plain203Errors.get()}.\n" +
           "Прямой WSS: попыток ${st.directAttempts.get()}, успешно ${st.directSuccess.get()}, ошибок ${st.directFail.get()}, защита сокета отказала ${st.directProtectFail.get()}; успех — только WS, не проверка сообщений.\n" +
           "Причины WS-пула (накопительно): SOCKS/TCP ${st.wsFailSocksTcp.get()}, TLS ${st.wsFailTls.get()}, WebSocket ${st.wsFailUpgrade.get()}, из них тайм-аут ${st.wsFailTimeout.get()}, HTTP отказ ${st.wsHttp.get()}. SOCKS/TCP не различает локальный SOCKS и путь до сервера.\n" +
-          "WS пул: основной адрес ${st.wsPrimaryConnected.get()}, запасной ${st.wsBackupConnected.get()}; ожидание пула: получено ${st.poolWaitServed.get()}, истекло ${st.poolWaitExpired.get()}.\n" + st.dcSummary() +
+          "WS пул: основной адрес ${st.wsPrimaryConnected.get()}, запасной ${st.wsBackupConnected.get()}; ожидание пула: получено ${st.poolWaitServed.get()}, истекло ${st.poolWaitExpired.get()}; через CF-прокси соединений ${st.connectionsCfproxy.get()}.\n" + st.dcSummary() +
           "\nЭто счётчики соединений, не подтверждение загрузки медиа."
     }
     fun diagnoseDetailed(): String = diagnose() + "\n\nПроверка маршрутов DC2 (только по запросу):\n" + ScoutRouteDiagnostics.run(server.ctx.directSocketProtector) + "\nWS 101 не подтверждает работу сообщений. Секреты и данные аккаунта не записываются."

@@ -68,7 +68,7 @@ import javax.net.ssl.*;
             if (size < 0) throw new IOException("addr");
             PreviewAuto.read(s.getInputStream(), size + 2);
             SSLSocketFactory f = (SSLSocketFactory) SSLSocketFactory.getDefault();
-            try(SSLSocket tls = (SSLSocket) f.createSocket(s, host, 443, false)) {
+            try(SSLSocket tls = (SSLSocket) f.createSocket(PreviewAuto.padded(s), host, 443, false)) {
                 tls.setSoTimeout(10000);
                 SSLParameters p = tls.getSSLParameters();
                 p.setEndpointIdentificationAlgorithm("HTTPS");

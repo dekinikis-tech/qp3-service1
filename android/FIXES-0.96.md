@@ -402,6 +402,31 @@ guard for the scheme), and `securityLevel()` compares `security` and
   catch-all, which is the works-on-Wi-Fi/dead-on-mobile split;
   Discord network probes skipped at selection (method pinned,
   probes only burned the 30s budget).
+- 96080 device dump (00:15-00:18 UTC, mobile): YouTube feed flies
+  and seeking is instant, but every NEW playback (Reels/video)
+  starts slowly, then plays stably. Discord and Telegram still
+  dead in the real apps. Telegram: every DC IP (direct AND via
+  ByeDPI SOCKS code 4) times out at TCP connect - ByeDPI debug
+  shows "connect: Connection timed out / unreach ip", rounds=0,
+  i.e. SYN-level blackhole of the DC ranges; payload fragmentation
+  (the 96080 ipset group) never gets a chance to apply, and no
+  desync lines appear for 149.154.* at all. Control 1.1.1.1:443
+  connects in 48 ms. Discord gateway under #9 passes the first
+  flight (recv=2554) then stalls 15.8 s waiting reply; media
+  stalls at 978 B. 96081 (parallel): (1) Telegram bridge enables
+  the upstream Cloudflare-proxy fallback (fallbackCfproxy=true,
+  built-in kws<dc> worker domains auto-refreshed, poolSize=0 so
+  clients go straight to fallbacks) - the relay IP is Cloudflare,
+  not blackholed; (2) QUIC decoy answers Initials with a proper
+  RFC 9000 Version Negotiation instead of junk bytes that QUIC
+  stacks ignore, so new-host QUIC attempts (every video/Reel)
+  fall back to TCP instantly instead of timing out; (3) Discord
+  probes (Gateway/Rest/Media) now pad the Java ClientHello to
+  517 bytes via a local relay inserting a TLS padding extension -
+  the small-hello false-positive trap of 96072; (4) DpiRules adds
+  an unverified flags(11) fallback group for gateway/discord.com/
+  media when a selector finds nothing, instead of the plain
+  catch-all.
 - `../test-app/`: separate-application TUN/DNS/TCP/TLS/HTTPS stage checker
   for the real third-party path. See `TESTING.md` for what it proves and
   what still needs a device on a carrier network (real apps, playback,

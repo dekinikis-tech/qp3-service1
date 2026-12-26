@@ -262,25 +262,24 @@ import hev.htproxy.TProxyService;
             }
         }
     private java.net.DatagramSocket quicDecoySocket;
-    // Local QUIC decoy: answers any UDP datagram redirected here by
-    // the Xray freedom outbound with junk starting with a long-header
-    // byte, so QUIC clients abort the handshake immediately and fall
-    // back to TCP (the carrier silently drops UDP/443; waiting that
-    // out cost ~5s per YouTube video start in the 96069 journal).
+    // Local QUIC decoy: answers a QUIC Initial redirected here by
+    // the Xray freedom outbound with a proper Version Negotiation
+    // packet, so QUIC clients abort the handshake immediately and
+    // fall back to TCP (the carrier silently drops UDP/443; waiting
+    // that out cost ~5s per YouTube video start in the 96069 journal,
+    // and a junk-bytes reply was silently ignored by such stacks).
     private void startQuicDecoy() {
         try {
             java.net.DatagramSocket socket = new java.net.DatagramSocket(14444, java.net.InetAddress.getByName("127.0.0.1"));
             quicDecoySocket = socket;
             Thread t = new Thread(() -> {
                 byte[] buf = new byte[2048];
-                byte[] junk = new byte[1200];
-                for (int i = 0; i < junk.length; i++) junk[i] = (byte) (i * 31 + 7);
-                junk[0] = (byte) 0xff;
                 while (!socket.isClosed()) {
                     try {
                         java.net.DatagramPacket packet = new java.net.DatagramPacket(buf, buf.length);
                         socket.receive(packet);
-                        socket.send(new java.net.DatagramPacket(junk, junk.length, packet.getAddress(), packet.getPort()));
+                        byte[] vn = versionNegotiation(packet.getData(), packet.getOffset(), packet.getLength());
+                        if (vn != null) socket.send(new java.net.DatagramPacket(vn, vn.length, packet.getAddress(), packet.getPort()));
                         } catch (java.io.IOException e) {
                         if (socket.isClosed()) return;
                         }
@@ -289,6 +288,30 @@ import hev.htproxy.TProxyService;
             t.setDaemon(true);
             t.start();
             } catch (Exception ignored) {
+            }
+        }
+    // RFC 9000 Version Negotiation answer to a QUIC Initial: echoes
+    // the client's connection IDs and lists only a version nobody
+    // offered, so QUIC stacks abort at once and fall back to TCP.
+    private static byte[] versionNegotiation(byte[] data, int off, int len) {
+        try {
+            if (len < 7 || (data[off] & 0xc0) != 0xc0 || (data[off] & 0x30) != 0) return null;
+            int dcidLen = data[off + 5] & 255;
+            int scidAt = off + 6 + dcidLen;
+            if (scidAt >= off + len) return null;
+            int scidLen = data[scidAt] & 255;
+            if (scidAt + 1 + scidLen > off + len) return null;
+            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+            out.write(0xc0);
+            out.write(new byte[] { 0, 0, 0, 0 });
+            out.write(scidLen);
+            out.write(data, scidAt + 1, scidLen);
+            out.write(dcidLen);
+            out.write(data, off + 6, dcidLen);
+            out.write(new byte[] { 0x12, 0x34, 0x56, 0x78 });
+            return out.toByteArray();
+            } catch (Exception e) {
+            return null;
             }
         }
     private void dumpLogTail(File f, String label, int maxBytes) {

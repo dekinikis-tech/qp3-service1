@@ -22,14 +22,38 @@ final class DpiRules {
             cmd.addAll(java.util.Arrays.asList(DiscordMediaAuto.flags(gateway.method)));
             cmd.addAll(java.util.Arrays.asList("--auto", "none"));
             }
+        else {
+            // Selector found nothing this run (e.g. stricter padded
+            // probes): unverified strong method instead of the plain
+            // catch-all, which stalls these hosts at ~517 bytes.
+            cmd.addAll(java.util.Arrays.asList("--hosts", ":gateway.discord.gg"));
+            cmd.addAll(java.util.Arrays.asList(DiscordMediaAuto.flags(11)));
+            cmd.addAll(java.util.Arrays.asList("--auto", "none"));
+            }
         if (rest != null && rest.method >= 0) {
             cmd.addAll(java.util.Arrays.asList("--hosts", ":discord.com"));
             cmd.addAll(java.util.Arrays.asList(DiscordMediaAuto.flags(rest.method)));
             cmd.addAll(java.util.Arrays.asList("--auto", "none"));
             }
+        else {
+            // Selector found nothing this run (e.g. stricter padded
+            // probes): unverified strong method instead of the plain
+            // catch-all, which stalls these hosts at ~517 bytes.
+            cmd.addAll(java.util.Arrays.asList("--hosts", ":discord.com"));
+            cmd.addAll(java.util.Arrays.asList(DiscordMediaAuto.flags(11)));
+            cmd.addAll(java.util.Arrays.asList("--auto", "none"));
+            }
         if (media != null && media.method >= 0) {
             cmd.addAll(java.util.Arrays.asList("--hosts", ":media.discordapp.net"));
             cmd.addAll(java.util.Arrays.asList(DiscordMediaAuto.flags(media.method)));
+            cmd.addAll(java.util.Arrays.asList("--auto", "none"));
+            }
+        else {
+            // Selector found nothing this run (e.g. stricter padded
+            // probes): unverified strong method instead of the plain
+            // catch-all, which stalls these hosts at ~517 bytes.
+            cmd.addAll(java.util.Arrays.asList("--hosts", ":media.discordapp.net"));
+            cmd.addAll(java.util.Arrays.asList(DiscordMediaAuto.flags(11)));
             cmd.addAll(java.util.Arrays.asList("--auto", "none"));
             }
         if (cdn != null && cdn.method >= 0) {
