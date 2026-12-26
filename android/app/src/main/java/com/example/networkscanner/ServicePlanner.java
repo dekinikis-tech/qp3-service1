@@ -148,6 +148,14 @@ import java.util.*;
             }
         else addGroup(out, new String[] { "youtubei.googleapis.com" }, youtubeiMethod);
         addVariantGroup(out, new String[] { "gateway.discord.gg", "discord.gg" }, gatewayVariant);
+        // Video CDN hosts get the proven-strong disoob shape
+        // regardless of the www-selected method (96095): in the
+        // 96094 journal googlevideo flows died at ~1.5 KB under
+        // the page-selected light method while youtubei flows
+        // completed under #9 - same precedent as the dedicated
+        // youtubei group above. Placed before the YOUTUBE group
+        // so the specific hosts win first match.
+        addGroup(out, new String[] { "googlevideo.com" }, 8);
         addGroup(out, YOUTUBE, youtube < 0 ? 1 : youtube);
         addVariantGroup(out, DISCORD, gatewayVariant);
         // Telegram relay hosts (bridge pool SNI *.web.telegram.org

@@ -628,6 +628,25 @@ guard for the scheme), and `securityLevel()` compares `security` and
   planner actually installs. TG self-check probes no longer
   attempt the disabled fronting SNI. Discord sustained-page
   probe gets 8s (not 15s) once sustained WS already passed.
+- 96095 (startup trims + video CDN group): preliminary
+  selection exits early once a candidate passed and 10 probes
+  completed (96094: winner at ~1s, still burned 20s); the
+  youtubei ephemeral selection stops after two consecutive
+  candidate failures (96094: four failures burned 25s); the
+  Discord sustained-page probe is demoted from per-step
+  scoring to one post-walk measurement - it never passed for
+  any variant in two journals, only cost 8-15s per step; the
+  youtubei hostfake trial is skipped when the first probe
+  died in <2s (chain-dead moment, reinstalling proves
+  nothing) and its probe window is 6s (a working hostfake
+  answers fast). googlevideo.com gets its own group pinned
+  to the proven disoob #9 ahead of the page-selected YouTube
+  method: in the 96094 journal video flows died at ~1.5 KB
+  under the light selected method while youtubei flows
+  completed under #9 (user verdict: feed loads, video/Reels
+  do not). Hostfake TTL=4 also scored 101=false for the
+  gateway in that journal - hostfake does not pass on this
+  network at either TTL; variant 2 (disoob) remains best.
 - `../test-app/`: separate-application TUN/DNS/TCP/TLS/HTTPS stage checker
   for the real third-party path. See `TESTING.md` for what it proves and
   what still needs a device on a carrier network (real apps, playback,

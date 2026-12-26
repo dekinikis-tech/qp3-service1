@@ -629,15 +629,22 @@ import hev.htproxy.TProxyService;
     // else ms to the server's first flight. One attempt with a 12s
     // window (96086): real youtubei flows complete but with
     // first-reply rounds past 12s sometimes.
-    private long youtubeiProbeMs() {
+    private long youtubeiLastMs = -1;
+    private long youtubeiProbeMs(int timeoutMs) {
         if (stopping) return -1;
         long started = System.nanoTime();
         try(FastProbe.Group group = new FastProbe.Group()) {
-            if (QuickStrategy.checkLargeHello(19991, "youtubei.googleapis.com", group, 12000))
-                return TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started);
+            if (QuickStrategy.checkLargeHello(19991, "youtubei.googleapis.com", group, timeoutMs)) {
+                youtubeiLastMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started);
+                return youtubeiLastMs;
+                }
             } catch (Exception e) {
             }
+        youtubeiLastMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started);
         return -1;
+        }
+    private long youtubeiProbeMs() {
+        return youtubeiProbeMs(12000);
         }
     private boolean youtubeiFinalOk() {
         return youtubeiProbeMs() >= 0;
@@ -877,12 +884,12 @@ import hev.htproxy.TProxyService;
         // keep whichever answers faster; #9 stays the fallback.
         if ((!yiOk || yiMs > 3000) && !stopping) {
             boolean hfKept = false;
-            if (ServicePlanner.youtubeiMethod != 9 && TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - verifyStart) < 60000) {
+            if (ServicePlanner.youtubeiMethod != 9 && youtubeiLastMs > 2000 && TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - verifyStart) < 60000) {
                 ServicePlanner.youtubeiMethod = 9;
                 yiVariant[0] = 9;
                 ops.install(r.youtube, r.discord);
                 checkStopped();
-                long hfMs = youtubeiProbeMs();
+                long hfMs = youtubeiProbeMs(6000);
                 audit("Проверка youtubei (хостфейк): " + (hfMs >= 0 ? "отвечает за " + hfMs + " мс" : "нет ответа"));
                 if (hfMs >= 0 && (!yiOk || hfMs < yiMs)) {
                     yiOk = true;
@@ -936,17 +943,21 @@ import hev.htproxy.TProxyService;
                 }
             gwOk = gatewayFinalOk();
             gwWs = gwOk && wsSustainedOk();
-            dSus = gwOk && discordSustainedOk(gwWs ? 8000 : 15000);
-            int gwScore = (gwOk ? 1 : 0) + (gwWs ? 1 : 0) + (dSus ? 1 : 0);
-            audit("Discord Gateway: вариант " + (ServicePlanner.gatewayVariant + 1) + ": 101=" + gwOk + ", устойчивый WS=" + gwWs + ", страница 40 КБ=" + dSus);
+            // Sustained-page probe demoted (96095): it never passed
+            // for any variant in the 96090/96094 journals (40 KB
+            // inside 8-15s is beyond this throttled path even when
+            // app flows complete), so it only burned 8-15s per
+            // step. It now runs once after the walk, for the record.
+            int gwScore = (gwOk ? 1 : 0) + (gwWs ? 1 : 0);
+            audit("Discord Gateway: вариант " + (ServicePlanner.gatewayVariant + 1) + ": 101=" + gwOk + ", устойчивый WS=" + gwWs);
             if (gwScore > gwBestScore) {
                 gwBestScore = gwScore;
                 gwBestVariant = ServicePlanner.gatewayVariant;
                 gwBestOk = gwOk;
                 gwBestWs = gwWs;
-                gwBestSus = dSus;
+                gwBestSus = false;
                 }
-            if (gwOk && gwWs && dSus) break;
+            if (gwOk && gwWs) break;
             }
         if (!stopping && ServicePlanner.gatewayVariant != gwBestVariant) {
             ServicePlanner.gatewayVariant = gwBestVariant;
@@ -960,8 +971,10 @@ import hev.htproxy.TProxyService;
             gwOk = gwBestOk;
             gwWs = gwBestWs;
             dSus = gwBestSus;
-            audit("Discord Gateway: оставлен вариант " + (gwBestVariant + 1) + " как лучший по сумме проверок (" + gwBestScore + "/3)");
+            audit("Discord Gateway: оставлен вариант " + (gwBestVariant + 1) + " как лучший по сумме проверок (" + gwBestScore + "/2)");
             }
+        dSus = gwOk && discordSustainedOk(15000);
+        audit("Discord Gateway: страница 40 КБ по выбранному варианту: " + dSus);
         if (gwOk) getSharedPreferences("adaptive_choice", MODE_PRIVATE).edit().putInt("gw_variant", ServicePlanner.gatewayVariant).putString("gw_net", currentTransport()).apply();
         // Telegram relay TLS through the final chain (96086):
         // every shape died at recv=517 in the 96085 journal, so

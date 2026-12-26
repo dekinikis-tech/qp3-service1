@@ -91,6 +91,15 @@ import java.util.concurrent.*;
                     timed = true;
                     break;
                     }
+                // Good-window early exit (96095): once a candidate
+                // passed and a reasonable sample completed, the
+                // remaining budget only re-measures slower methods
+                // (96094 journal: winner at ~1s, selection still
+                // burned the full 20s budget).
+                if (!passed.isEmpty() && completed >= 10) {
+                    timed = true;
+                    break;
+                    }
                 }
             passed.sort((a, b) -> {
                 int x = Long.compare(a.elapsed, b.elapsed); return x != 0 ? x : Integer.compare(a.profile, b.profile); });

@@ -69,6 +69,7 @@ import java.nio.charset.StandardCharsets;
         // the DPI blackholes every probe. The fallback (#9) is
         // unaffected - it is where an exhausted budget lands anyway.
         long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(25000);
+        int failures = 0;
         for (int method : candidates) {
             if (cancelled.getAsBoolean()) break;
             long remaining = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime());
@@ -92,6 +93,10 @@ import java.nio.charset.StandardCharsets;
                 ServicePlanner.youtubeiMethod = method;
                 return method;
                 }
+            // Two failures in a row (96094 journal: four candidates
+            // burned the full 25s budget in a dead window) - the
+            // final-chain probe re-measures with the fallback.
+            if (++failures >= 2) break;
             }
         if (!cancelled.getAsBoolean()) reporter.log("Подбор youtubei (большой ClientHello): лёгкие методы не прошли, остаётся способ 9");
         return 8;

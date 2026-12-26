@@ -70,6 +70,10 @@ public class ServicePlannerTest {
         assertTrue(segment(build(), "discord.com").contains("-At,r,s"));
     }
 
+    @Test public void googlevideoGroupUsesStrongShape() {
+        assertTrue(segment(build(), "googlevideo.com").contains("-q1+s"));
+    }
+
     @Test public void gatewayVariantsProduceDistinctGroups() {
         ServicePlanner.gatewayVariant = 0;
         assertTrue(segment(build(), "gateway.discord.gg").contains("-At,r,s"));
