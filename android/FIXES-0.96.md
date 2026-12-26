@@ -583,6 +583,16 @@ guard for the scheme), and `securityLevel()` compares `security` and
   reinstalling the best variant (flags kept from the walk),
   sustained page probe is one 40 KB / 15s attempt, walk budget
   35s.
+- 96092 (startup budget): verifyAdaptiveFinal now has global
+  marks - Discord walk stops installing new variants after
+  75s, the youtubei hostfake trial is skipped after 60s, the
+  TG relay walk after 100s; the last installed config stands
+  instead of burning full timeouts in hostile windows (96090
+  startup was 132s). The youtubei fallback probe waits 3s and
+  retries once (96090 journal: three fast failures inside a
+  seconds-long dead window while app flows completed minutes
+  later). Bridge CF attempts get a 10s handshake window for
+  the slow-round carrier windows (rounds of 2-5s observed).
 - `../test-app/`: separate-application TUN/DNS/TCP/TLS/HTTPS stage checker
   for the real third-party path. See `TESTING.md` for what it proves and
   what still needs a device on a carrier network (real apps, playback,

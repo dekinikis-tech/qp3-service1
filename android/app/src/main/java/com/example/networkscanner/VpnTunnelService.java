@@ -761,6 +761,12 @@ import hev.htproxy.TProxyService;
         }
     private boolean[] verifyAdaptiveFinal(ServiceSelector.Selection preliminary) throws Exception {
         final String engine = new File(getApplicationInfo().nativeLibraryDir, "libscoutfast.so").getAbsolutePath();
+        // Global startup budget (96092): in hostile carrier windows
+        // every walk used to burn its full timeouts (132s startup
+        // in the 96090 journal). Past these marks the remaining
+        // optional trials are skipped and the last installed
+        // config stands; the monitor keeps the tunnel up anyway.
+        final long verifyStart = System.nanoTime();
         final int[] activePair = {
             preliminary.youtube, preliminary.discord };
         final int[] gwVariant = { ServicePlanner.gatewayVariant };
@@ -863,7 +869,7 @@ import hev.htproxy.TProxyService;
         // keep whichever answers faster; #9 stays the fallback.
         if ((!yiOk || yiMs > 5000) && !stopping) {
             boolean hfKept = false;
-            if (ServicePlanner.youtubeiMethod != 9) {
+            if (ServicePlanner.youtubeiMethod != 9 && TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - verifyStart) < 60000) {
                 ServicePlanner.youtubeiMethod = 9;
                 yiVariant[0] = 9;
                 ops.install(r.youtube, r.discord);
@@ -883,6 +889,13 @@ import hev.htproxy.TProxyService;
                 ops.install(r.youtube, r.discord);
                 checkStopped();
                 if (!yiOk) {
+                    // Delayed re-probe (96092): failures often land
+                    // in a seconds-long dead window (96090 journal:
+                    // three fast failures while app youtubei flows
+                    // completed minutes later) - one short wait
+                    // catches the recovery without user intervention.
+                    try { Thread.sleep(3000); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+                    checkStopped();
                     long fbMs = youtubeiProbeMs();
                     yiOk = fbMs >= 0;
                     audit("Проверка youtubei по финальной цепочке: " + (yiOk ? "запасной способ 9 отвечает за " + fbMs + " мс" : "нет ответа даже запасным способом; приложение YouTube, вероятно, не будет работать"));
@@ -903,7 +916,8 @@ import hev.htproxy.TProxyService;
         long gwWalkStart = System.nanoTime();
         for (int gwStep = 0; gwStep < 4 && !stopping; gwStep++) {
             if (gwStep > 0) {
-                if (TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - gwWalkStart) > 35000) break;
+                if (TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - gwWalkStart) > 35000
+                        || TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - verifyStart) > 75000) break;
                 int next = nextGatewayVariant(ServicePlanner.gatewayVariant);
                 if (next < 0) break;
                 ServicePlanner.gatewayVariant = next;
@@ -947,7 +961,7 @@ import hev.htproxy.TProxyService;
         // config and remember the winner for this network type.
         boolean tgOk = tgRelayFinalOk();
         int tgTry = 0;
-        while (!tgOk && !stopping && tgTry < 3) {
+        while (!tgOk && !stopping && tgTry < 3 && TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - verifyStart) < 100000) {
             int next = nextGatewayVariant(ServicePlanner.tgVariant);
             if (next < 0) break;
             ServicePlanner.tgVariant = next;
