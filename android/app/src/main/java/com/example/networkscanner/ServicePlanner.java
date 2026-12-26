@@ -8,6 +8,10 @@ import java.util.*;
     // Method for youtubei.googleapis.com, set by the large-hello
     // probe in AdaptiveProbe (default 8 = #9, the proven fallback).
     static volatile int youtubeiMethod = 8;
+    // Discord gateway desync variant, repaired against the final
+    // chain by VpnTunnelService (96085): 0=clean heavy cascade,
+    // 1=METHODS[8], 2=clean hostfake, 3=METHODS[7].
+    static volatile int gatewayVariant = 0;
     static final String[] [] METHODS = {
         {
             "--split", "1+s", "--disorder", "3+s", "--oob", "1+s" }, {
@@ -52,6 +56,13 @@ import java.util.*;
         Collections.addAll(out, METHODS[ method]);
         Collections.addAll(out, "--auto", "none");
         }
+    // Clean hostfake group (no embedded -Ku segments): a fake
+    // ClientHello with decoy SNI spans the real SNI at the DPI
+    // while its low TTL keeps it from the server, which then
+    // reassembles the untouched real ClientHello.
+    static void addHostfakeGroup(ArrayList < String > out, String[] hosts) {
+        addGroupRaw(out, hosts, "--split", "0+h", "--fake", "0+he", "--fake-offset", "0+h", "--ttl", "8", "--fake-sni", "www.google.com", "--fake-tls-mod", "orig");
+        }
     static void addGroupRaw(ArrayList < String > out, String[] hosts, String... flags) {
         out.add("--hosts");
         out.add(":" + String.join(" ", hosts));
@@ -86,11 +97,12 @@ import java.util.*;
         // Discord selection still runs
         // and is journaled, but the final engine no longer trusts a
         // light Discord confirmation.
-        // Gateway: clean heavy cascade (96084 trial). #9 disoob
-        // passed the first flight (2.4-2.5 KB) then died; clean
-        // hostfake stalled at 519; heavy cascade #8 (96083) also
-        // stalled at recv=517-519. This is METHODS[15] without its
-        // embedded -Ku segments (those detach --hosts binding).
+        // Gateway: variant from gatewayVariant (96085 final-chain
+        // WS repair). Default 0 = clean heavy cascade (METHODS[15]
+        // without -Ku segments, which detach --hosts binding).
+        // Earlier trials: #9 passed the first flight (2.4-2.5 KB)
+        // then died; clean hostfake and heavy cascade #8 stalled
+        // at recv~519.
         // youtubei.googleapis.com (app feed/player API) back on #9:
         // 96072 moved it to light #2 for speed and every app flow
         // died - large ClientHellos (1551-2046 B) reached the server
@@ -107,15 +119,24 @@ import java.util.*;
             // A DPI that reassembles the stream flags the decoy, so
             // later player/feed flights on this connection are not
             // throttled (96083: slow-reply rounds grew to 48s).
-            addGroupRaw(out, new String[] { "youtubei.googleapis.com" },
-                "--split", "0+h", "--fake", "0+he", "--fake-offset", "0+h",
-                "--ttl", "8", "--fake-sni", "www.google.com", "--fake-tls-mod", "orig");
+            addHostfakeGroup(out, new String[] { "youtubei.googleapis.com" });
             }
         else addGroup(out, new String[] { "youtubei.googleapis.com" }, youtubeiMethod);
-        addGroupRaw(out, new String[] { "gateway.discord.gg", "discord.gg" },
+        if (gatewayVariant == 1) addGroup(out, new String[] { "gateway.discord.gg", "discord.gg" }, 8);
+        else if (gatewayVariant == 2) addHostfakeGroup(out, new String[] { "gateway.discord.gg", "discord.gg" });
+        else if (gatewayVariant == 3) addGroup(out, new String[] { "gateway.discord.gg", "discord.gg" }, 7);
+        else addGroupRaw(out, new String[] { "gateway.discord.gg", "discord.gg" },
             "-An", "-d1", "-s0+s", "-d3+s", "-s6+s", "-d9+s", "-s12+s", "-d15+s", "-s20+s", "-d25+s", "-s30+s", "-d35+s", "-At,r,s", "-s1", "-q1", "-At,r,s", "-s5", "-o25000+s", "-At,r,s", "-o1", "-d1", "-r1+s", "-t10", "-b1500", "-s0+s", "-d3+s", "-At,r,s", "-f-1", "-r1+s", "-At,r,s", "-s1", "-o1+s", "-s-1");
         addGroup(out, YOUTUBE, youtube < 0 ? 1 : youtube);
         addGroup(out, DISCORD, 8);
+        // Telegram relay hosts (bridge pool SNI *.web.telegram.org
+        // and CF-proxy kws* base domains) get the clean hostfake
+        // group (96085 trial): SNI-based kills of these names were
+        // observed under both the plain catch-all (recv=260) and
+        // the #9 group (recv=517); hostfake hides the real SNI
+        // behind a decoy ClientHello. Refreshed CF domains not in
+        // this list are covered by the catch-all below.
+        addHostfakeGroup(out, new String[] { "web.telegram.org", "pclead.co.uk", "offshor.co.uk", "cakeisalie.co.uk", "noskomnadzor.co.uk", "lovetrue.co.uk", "sorokdva.co.uk", "pyatdesyatdva.co.uk", "kartoshka.co.uk", "sorokodin.co.uk", "pyatdesyatodin.co.uk", "notelega.co.uk", "ebally.co.uk", "nebally.co.uk", "havegreatday.co.uk", "pomogite.co.uk", "fixtelega.co.uk", "sadnews.co.uk", "onedaychamp.co.uk", "stopblocking.co.uk", "nothingthere.co.uk" });
         // Telegram CF-relay domains (kws<dc>.<domain>) are NOT
         // pinned to a strong group here: the #9 disoob trial
         // (96083) still died mid-handshake with retransmit delays,

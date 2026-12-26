@@ -174,4 +174,83 @@ import javax.net.ssl.*;
             throw new ProbeTimeout(phase.name);
             }
         }
+    /** SOCKS5 connect by hostname through a local proxy port; socket stays registered in the group. */
+    static Socket socksTo(int port, String host, FastProbe.Group group, int timeout) throws Exception {
+        Socket raw = group.add(new Socket());
+        boolean connected = false;
+        try {
+            raw.connect(new InetSocketAddress("127.0.0.1", port), Math.min(timeout, 600));
+            raw.setSoTimeout(timeout);
+            InputStream in = raw.getInputStream();
+            OutputStream out = raw.getOutputStream();
+            out.write(new byte[] { 5, 1, 0 });
+            out.flush();
+            if (!Arrays.equals(exact(in, 2), new byte[] { 5, 0 })) throw new IOException("socks greeting");
+            byte[] h = host.getBytes(StandardCharsets.US_ASCII);
+            ByteArrayOutputStream request = new ByteArrayOutputStream();
+            request.write(new byte[] { 5, 1, 0, 3, (byte) h.length });
+            request.write(h);
+            request.write(new byte[] { 1, (byte) 187 });
+            out.write(request.toByteArray());
+            out.flush();
+            byte[] response = exact(in, 4);
+            if (response[ 1] != 0) throw new IOException("socks connect");
+            int len = response[ 3] == 1 ? 4 : response[ 3] == 4 ? 16 : response[ 3] == 3 ? (exact(in, 1) [ 0] & 255) : - 1;
+            if (len < 0) throw new IOException("socks address");
+            exact(in, len + 2);
+            connected = true;
+            return raw;
+            } finally {
+            if (!connected) {
+                group.remove(raw);
+                try { raw.close(); } catch (Exception ignored) { }
+                }
+            }
+        }
+    /** App-sized ClientHello (96085 final-chain probe); true when the server starts its TLS flight (0x16). */
+    static boolean checkLargeHello(int port, String host, FastProbe.Group group, int timeout) throws Exception {
+        Socket raw = socksTo(port, host, group, timeout);
+        try {
+            OutputStream out = raw.getOutputStream();
+            out.write(AdaptiveProbe.largeClientHello(host, 1550));
+            out.flush();
+            return raw.getInputStream().read() == 0x16;
+            } finally {
+            group.remove(raw);
+            try { raw.close(); } catch (Exception ignored) { }
+            }
+        }
+    /** WebSocket upgrade probe (Discord gateway, 96085): true on HTTP 101 Switching Protocols. */
+    static boolean checkWsUpgrade(int port, String host, FastProbe.Group group, int timeout) throws Exception {
+        Socket raw = socksTo(port, host, group, timeout);
+        SSLSocket ssl = null;
+        try {
+            ssl = (SSLSocket) ((SSLSocketFactory) SSLSocketFactory.getDefault()).createSocket(raw, host, 443, false);
+            group.add(ssl);
+            ssl.setSoTimeout(timeout);
+            SSLParameters params = ssl.getSSLParameters();
+            params.setEndpointIdentificationAlgorithm("HTTPS");
+            ssl.setSSLParameters(params);
+            ssl.startHandshake();
+            byte[] keyBytes = new byte[ 16 ];
+            new java.security.SecureRandom().nextBytes(keyBytes);
+            String key = java.util.Base64.getEncoder().encodeToString(keyBytes);
+            String req = "GET / HTTP/1.1\r\nHost: " + host + "\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: " + key + "\r\nSec-WebSocket-Version: 13\r\nUser-Agent: Mozilla/5.0\r\n\r\n";
+            ssl.getOutputStream().write(req.getBytes(StandardCharsets.US_ASCII));
+            ssl.getOutputStream().flush();
+            InputStream in = ssl.getInputStream();
+            ByteArrayOutputStream line = new ByteArrayOutputStream();
+            int c, guard = 0;
+            while ((c = in.read()) >= 0 && c != '\n' && ++guard < 1024) line.write(c);
+            String status = line.toString("ISO-8859-1").trim();
+            return status.startsWith("HTTP/1.1 101") || status.startsWith("HTTP/1.0 101");
+            } finally {
+            if (ssl != null) {
+                group.remove(ssl);
+                try { ssl.close(); } catch (Exception ignored) { }
+                }
+            group.remove(raw);
+            try { raw.close(); } catch (Exception ignored) { }
+            }
+        }
     }

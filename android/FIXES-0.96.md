@@ -473,6 +473,29 @@ guard for the scheme), and `securityLevel()` compares `security` and
   hello is ~1506-1551B per digest). (4) Discord gateway pin ->
   clean heavy cascade (METHODS[15] minus -Ku): #9, hostfake and
   #8 all stalled at recv~517 in final chain.
+- 96085 comprehensive audit (code + upstream byedpi semantics):
+  (1) Final-chain verification now measures what apps traverse:
+  youtubei large-hello probe through Xray (fallback to #9 in the
+  grouped config + cache clear on failure) and a Discord gateway
+  WS-upgrade (101) probe that walks gateway variants 0-3 in the
+  real config (ServicePlanner.gatewayVariant). discord.com page
+  alone no longer stands in for the gateway. (2) Telegram relay
+  hosts (*.web.telegram.org + decoded CF bases) pinned to the
+  clean hostfake group before the ipset group. (3) Selection
+  cache per network type (wifi/cellular/other, 12h) in
+  SharedPreferences: reconnects skip the ~20-70s preliminary
+  probe matrix; final-chain checks still run and invalidate it.
+  AdaptiveProbe budgets: www selection 30s->20s, youtubei overall
+  25s deadline (was up to ~70s of 5s timeouts). (4) Monitor no
+  longer tears the tunnel down: ByeDPI/Xray processes restart in
+  place (bounded, last planner command kept; Xray config stays
+  on disk until shutdown), chain checks use two control targets
+  (gstatic + cloudflare) and only journal/degrade status.
+  (5) Telegram bridge first-connect latency bounded: CF fallback
+  tries at most 6 domains at 6s (was all ~20 at 10s), tcp fallback
+  10s->6s, plain80 3.5s->2.5s, pool SOCKS 8s->6s / direct 2.5s->2s.
+  Note: dead Mode B (PreviewAuto/GatewayAuto/DpiRules behind
+  `false &&`) left untouched; it is not part of the active path.
 - `../test-app/`: separate-application TUN/DNS/TCP/TLS/HTTPS stage checker
   for the real third-party path. See `TESTING.md` for what it proves and
   what still needs a device on a carrier network (real apps, playback,

@@ -10,12 +10,12 @@ import java.nio.charset.StandardCharsets;
         void log(String message);
         }
     static ServiceSelector.Selection select(String binary, Reporter reporter) throws InterruptedException {
-        // 30s budget (was 60s): YouTube's winner (#2) confirms within the
+        // 20s budget (96085, was 30s; originally 60s): YouTube's winner (#2) confirms within the
         // first seconds; Discord's final method is pinned to #9 in the
         // planner regardless, so probing Discord to exhaustion only
         // hammered the carrier DPI and doubled startup time (96071
         // journal: selection consumed the full minute, startup 66s).
-        return ServiceSelector.select(ServicePlanner.METHODS.length, 4, 30000, (service, method, group) -> {
+        return ServiceSelector.select(ServicePlanner.METHODS.length, 4, 20000, (service, method, group) -> {
             // Discord's final method is pinned to #9 in the planner
             // and its probes only burn the budget (96071-96079: every
             // Discord probe timed out, startup ~45s). Skip the
@@ -60,12 +60,23 @@ import java.nio.charset.StandardCharsets;
     static int selectYoutubei(String binary, Reporter reporter, BooleanSupplier cancelled) {
         ServicePlanner.youtubeiMethod = 8;
         int[] candidates = { 1, 3, 2, 0, 9, 7, 8 }; // 9=hostfake(#10), 7=heavy cascade(#8)
+        // Overall 25s cap (96085): seven candidates at up to 5s per
+        // read could burn ~70s before the tunnel even starts when
+        // the DPI blackholes every probe. The fallback (#9) is
+        // unaffected - it is where an exhausted budget lands anyway.
+        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(25000);
         for (int method : candidates) {
             if (cancelled.getAsBoolean()) break;
+            long remaining = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime());
+            if (remaining < 1200) {
+                if (!cancelled.getAsBoolean()) reporter.log("Подбор youtubei (большой ClientHello): бюджет 25 секунд исчерпан, остаётся способ 9");
+                break;
+                }
+            int probeTimeout = (int) Math.min(5000, Math.max(1200, remaining));
             long started = System.nanoTime();
             boolean ok = false;
             try {
-                ok = youtubeiProbe(binary, method, cancelled) && youtubeiProbe(binary, method, cancelled);
+                ok = youtubeiProbe(binary, method, cancelled, probeTimeout) && youtubeiProbe(binary, method, cancelled, probeTimeout);
                 } catch (Exception e) {
                 if (e instanceof InterruptedException) Thread.currentThread().interrupt();
                 if (!cancelled.getAsBoolean()) reporter.log("Подбор youtubei (большой ClientHello) #" + (method + 1) + ": ошибка " + e.getClass().getSimpleName());
@@ -81,7 +92,7 @@ import java.nio.charset.StandardCharsets;
         if (!cancelled.getAsBoolean()) reporter.log("Подбор youtubei (большой ClientHello): лёгкие методы не прошли, остаётся способ 9");
         return 8;
         }
-    static boolean youtubeiProbe(String binary, int method, BooleanSupplier cancelled) throws Exception {
+    static boolean youtubeiProbe(String binary, int method, BooleanSupplier cancelled, int timeoutMs) throws Exception {
         int port; try(ServerSocket s = new ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))) {
             port = s.getLocalPort(); }
         ArrayList<String> cmd = new ArrayList<>(Arrays.asList(binary, "--ip", "127.0.0.1", "--port", Integer.toString(port)));
@@ -92,7 +103,7 @@ import java.nio.charset.StandardCharsets;
             byte[] hello = largeClientHello("youtubei.googleapis.com", 1550);
             try (Socket raw = new Socket()) {
                 raw.connect(new InetSocketAddress("127.0.0.1", port), 600);
-                raw.setSoTimeout(5000); // #9 answers retransmit-delayed; 2.2s falsely failed even the working fallback (96082 journal)
+                raw.setSoTimeout(timeoutMs); // #9 answers retransmit-delayed; 2.2s falsely failed even the working fallback (96082 journal); caller caps by the 25s budget (96085)
                 InputStream in = raw.getInputStream();
                 OutputStream out = raw.getOutputStream();
                 out.write(new byte[] { 5, 1, 0 });

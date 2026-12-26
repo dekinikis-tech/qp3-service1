@@ -76,14 +76,14 @@ class Bridge(
                         try {
                             sock.bind(InetSocketAddress(0))
                             if (!protector.test(sock)) throw IOException("protect failed")
-                            candidateWs = RawWebSocket.connect(plain80Ip, plain80Ip, timeoutMs=3500, secure=false, protectedDirect=sock)
+                            candidateWs = RawWebSocket.connect(plain80Ip, plain80Ip, timeoutMs=2500, secure=false, protectedDirect=sock)
                             stats.plain80DirectSuccess.incrementAndGet()
                         } catch (e: Exception) { sock.closeQuietly(); stats.plain80Failures.incrementAndGet() }
                     }
                     if (candidateWs == null && !ctx.stopped) {
                         stats.plain80SocksAttempts.incrementAndGet()
                         try {
-                            candidateWs = RawWebSocket.connect(plain80Ip, plain80Ip, timeoutMs=3500, secure=false)
+                            candidateWs = RawWebSocket.connect(plain80Ip, plain80Ip, timeoutMs=2500, secure=false)
                             stats.plain80SocksSuccess.incrementAndGet()
                         } catch (e: Exception) { stats.plain80Failures.incrementAndGet() }
                     }
@@ -192,10 +192,15 @@ class Bridge(
         val started = now()
         var ws: RawWebSocket? = null
         var chosen: String? = null
-        for (base in ctx.balancer.domainsForDc(dc)) {
+        // Bounded (96085): at most six domains per connection at
+        // 6s each instead of the whole shuffled list at 10s -
+        // a stalling DPI otherwise hangs the first Telegram
+        // connection for minutes. The balancer keeps the domain
+        // that last worked first, so healthy paths are unaffected.
+        for (base in ctx.balancer.domainsForDc(dc).take(6)) {
             val domain = "kws$dc.$base"
             try {
-                ws = RawWebSocket.connect(domain, domain, timeoutMs = 10_000, secure = !ctx.settings.disableSecure)
+                ws = RawWebSocket.connect(domain, domain, timeoutMs = 6_000, secure = !ctx.settings.disableSecure)
                 chosen = base
                 break
             } catch (e: Exception) {
@@ -225,7 +230,7 @@ class Bridge(
             try {
                 ProxyLog.i("[${client.label}] TCP fallback to $key")
                 remote.tcpNoDelay = true
-                remote.connect(InetSocketAddress(dst, port), 10_000)
+                remote.connect(InetSocketAddress(dst, port), 6_000)
                 remote.getOutputStream().apply { write(relayInit); flush() }
             } catch (e: Exception) {
                 remote.closeQuietly()

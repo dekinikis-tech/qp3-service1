@@ -27,6 +27,8 @@ import hev.htproxy.TProxyService;
     private final Object lock = new Object(), stopLock = new Object();
     private ParcelFileDescriptor tun;
     private java.lang.Process core, bypass;
+    private volatile java.util.ArrayList < String > lastDpiCmd;
+    private volatile int engineRestarts;
     private org.flowseal.tgwsproxy.proxy.ScoutBridge telegramBridge;
     private final java.util.concurrent.atomic.AtomicBoolean officialTestRunning = new java.util.concurrent.atomic.AtomicBoolean(false);
     public String checkOfficialRecovery() {
@@ -523,6 +525,7 @@ import hev.htproxy.TProxyService;
             if (!stopping && generation == sessionStartId) audit("итоговый Xray→ByeDPI discord.com/ (" + ip + "): " + outcome + "; не проверяет браузер или вход в Discord"); }, "discord-home-check").start();
         }
     private java.lang.Process startDpi(java.util.ArrayList < String > cmd) throws IOException {
+        lastDpiCmd = new java.util.ArrayList < String > (cmd);
         ProcessBuilder builder = new ProcessBuilder(cmd).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.to(dpiLog()));
         if (dpiDiscordFix && dpiStrategy == 1) {
             builder.environment().put("SCOUT_VOICE_FAKE", "1");
@@ -619,10 +622,106 @@ import hev.htproxy.TProxyService;
             }
         if (!passed) throw new IOException("Сервер не прошёл проверку HTTPS; выберите другой");
         }
+    // Final-chain probes (96085): preliminary selection measures
+    // ephemeral engines with ungrouped flags; these verify the real
+    // grouped config that applications will actually traverse.
+    private boolean youtubeiFinalOk() {
+        for (int i = 0; i < 2; i++) {
+            if (stopping) return false;
+            try(FastProbe.Group group = new FastProbe.Group()) {
+                if (!QuickStrategy.checkLargeHello(19991, "youtubei.googleapis.com", group, 6000)) return false;
+                } catch (Exception e) {
+                return false;
+                }
+            }
+        return true;
+        }
+    private boolean gatewayFinalOk() {
+        for (int i = 0; i < 2; i++) {
+            if (stopping) return false;
+            try(FastProbe.Group group = new FastProbe.Group()) {
+                if (QuickStrategy.checkWsUpgrade(19991, "gateway.discord.gg", group, 6000)) return true;
+                } catch (Exception e) {
+                // one retry for a transient failure
+                }
+            }
+        return false;
+        }
+    private static int nextGatewayVariant(int current) {
+        int[] order = { 0, 1, 2, 3 };
+        for (int i = 0; i < order.length; i++) if (order[ i] == current) return i + 1 < order.length ? order[ i + 1] : - 1;
+        return 0;
+        }
+    private String currentTransport() {
+        try {
+            android.net.ConnectivityManager cm = (android.net.ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
+            android.net.Network n = cm == null ? null : cm.getActiveNetwork();
+            android.net.NetworkCapabilities c = n == null ? null : cm.getNetworkCapabilities(n);
+            if (c == null) return "other";
+            if (c.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI)) return "wifi";
+            if (c.hasTransport(android.net.NetworkCapabilities.TRANSPORT_CELLULAR)) return "cellular";
+            return "other";
+            } catch (Exception e) {
+            return "other";
+            }
+        }
+    // In-place engine recovery (96085). The monitor used to tear the
+    // whole tunnel down on the first dead process or two failed
+    // control checks; a restartable engine is now restarted where
+    // it stands, and only repeated failure fails the session. The
+    // Xray config therefore stays on disk until shutdown.
+    private boolean tryRestartBypass() {
+        if (lastDpiCmd == null || stopping) return false;
+        if (++engineRestarts > 6) {
+            audit("мониторинг: движок DPI не удаётся перезапустить после нескольких попыток; останавливаю туннель");
+            return false;
+            }
+        try {
+            audit("мониторинг: движок DPI остановился, перезапускаю на месте (попытка " + engineRestarts + ")");
+            synchronized (lock) {
+                checkStopped();
+                bypass = startDpi(new java.util.ArrayList < String > (lastDpiCmd));
+                }
+            boolean ready = LocalEngine.await(bypass, 19993, 5000, () -> stopping);
+            if (ready && bypass.isAlive()) {
+                engineRestarts = 0;
+                audit("мониторинг: движок DPI перезапущен");
+                return true;
+                }
+            audit("мониторинг: перезапущенный движок DPI не открыл локальный порт");
+            return false;
+            } catch (Throwable e) {
+            audit("мониторинг: перезапуск движка DPI не удался (" + e.getClass().getSimpleName() + ")");
+            return false;
+            }
+        }
+    private boolean tryRestartCore() {
+        if (stopping || !config().isFile()) return false;
+        if (++engineRestarts > 6) {
+            audit("мониторинг: Xray не удаётся перезапустить после нескольких попыток; останавливаю туннель");
+            return false;
+            }
+        try {
+            audit("мониторинг: Xray остановился, перезапускаю на месте (попытка " + engineRestarts + ")");
+            File exe = new File(getApplicationInfo().nativeLibraryDir, "libxray.so");
+            restartCore(exe);
+            waitPort(19991, 5000);
+            waitPort(19992, 5000);
+            engineRestarts = 0;
+            audit("мониторинг: Xray перезапущен");
+            return true;
+            } catch (Throwable e) {
+            audit("мониторинг: перезапуск Xray не удался (" + e.getClass().getSimpleName() + ")");
+            return false;
+            }
+        }
     private boolean[] verifyAdaptiveFinal(ServiceSelector.Selection preliminary) throws Exception {
         final String engine = new File(getApplicationInfo().nativeLibraryDir, "libscoutfast.so").getAbsolutePath();
         final int[] activePair = {
             preliminary.youtube, preliminary.discord };
+        final int[] gwVariant = { ServicePlanner.gatewayVariant };
+        final int[] yiVariant = { ServicePlanner.youtubeiMethod };
+        final String[] installedKey = { preliminary.youtube + "|" + preliminary.discord + "|" + gwVariant[0] + "|" + yiVariant[0] };
         final VideoFragmentProbe.Outcome[] videoCache = { null };
         final int[] videoPair = { -2, -2 };
         final String[] videoStatus = { "не проверялось" };
@@ -634,7 +733,10 @@ import hev.htproxy.TProxyService;
                 }
             public void install(int y, int d) throws Exception {
                 checkStopped();
-                if (activePair[ 0] == y && activePair[ 1] == d && bypass != null && bypass.isAlive()) return;
+                ServicePlanner.gatewayVariant = gwVariant[0];
+                ServicePlanner.youtubeiMethod = yiVariant[0];
+                String key = y + "|" + d + "|" + gwVariant[0] + "|" + yiVariant[0];
+                if (key.equals(installedKey[0]) && bypass != null && bypass.isAlive()) return;
                 synchronized (lock) {
                     checkStopped();
                     ProcessTermination.stop(bypass, 2000);
@@ -644,6 +746,7 @@ import hev.htproxy.TProxyService;
                 if (!LocalEngine.await(bypass, 19993, 5000, () -> stopping)) throw new IOException("Движок DPI не открыл локальный порт");
                 activePair[ 0] = y;
                 activePair[ 1] = d;
+                installedKey[0] = key;
                 }
             public boolean check(ServiceSelector.Service service) throws Exception {
                 checkStopped();
@@ -691,12 +794,49 @@ import hev.htproxy.TProxyService;
             ops.install(r.youtube, r.discord);
             checkStopped();
             }
+        // youtubei through the FINAL chain (96085). On failure fall
+        // back to method 9 in the real grouped config and forget
+        // any cached selection for this network type.
+        boolean yiOk = youtubeiFinalOk();
+        if (!yiOk && !stopping) {
+            audit("Проверка youtubei по финальной цепочке: большой ClientHello не получил ответа; пробую запасной способ 9 в итоговой цепочке");
+            if (ServicePlanner.youtubeiMethod != 8) {
+                ServicePlanner.youtubeiMethod = 8;
+                yiVariant[0] = 8;
+                ops.install(r.youtube, r.discord);
+                checkStopped();
+                yiOk = youtubeiFinalOk();
+                }
+            audit("Проверка youtubei по финальной цепочке: " + (yiOk ? "сервер отвечает на большой ClientHello" : "нет ответа даже запасным способом; приложение YouTube, вероятно, не будет работать"));
+            if (!yiOk) getSharedPreferences("adaptive_choice", MODE_PRIVATE).edit().clear().apply();
+            }
+        // Discord Gateway WS handshake through the final chain
+        // (96085): the discord.com page answering never proved the
+        // gateway. Walk the remaining gateway variants in the real
+        // grouped config until a 101 upgrade answers.
+        boolean gwOk = gatewayFinalOk();
+        int gwTry = 0;
+        while (!gwOk && !stopping && gwTry < 3) {
+            int next = nextGatewayVariant(ServicePlanner.gatewayVariant);
+            if (next < 0) break;
+            ServicePlanner.gatewayVariant = next;
+            gwVariant[0] = next;
+            gwTry++;
+            audit("Discord Gateway: WS-рукопожатие не получено; пробую вариант шлюза " + (next + 1) + " в финальной цепочке");
+            ops.install(r.youtube, r.discord);
+            checkStopped();
+            gwOk = gatewayFinalOk();
+            audit("Discord Gateway: вариант " + (next + 1) + ": " + (gwOk ? "WS 101 получен по финальной цепочке" : "не подтверждён"));
+            }
         // Always recheck: earlier candidate successes may no longer be valid after reinstall.
-        boolean y = r.youtube >= 0 && ops.check(ServiceSelector.Service.YOUTUBE);
+        boolean yPage = ops.check(ServiceSelector.Service.YOUTUBE);
         checkStopped();
-        boolean d = r.discord >= 0 && ops.check(ServiceSelector.Service.DISCORD);
+        boolean dPage = ops.check(ServiceSelector.Service.DISCORD);
         checkStopped();
-        audit("Проверка итоговой пары через SOCKS Xray: YouTube " + (r.youtube < 0 ? "не выбран" : "#" + (r.youtube + 1) + " " + (y ? "страница отвечает" : "не подтверждён")) + ", Discord " + (r.discord < 0 ? "не выбран" : "#" + (r.discord + 1) + " " + (d ? "страница отвечает" : "не подтверждён")) + "; испытано пар: " + r.installs + ", максимум 6; видео YouTube: " + videoStatus[0] + "; голос и VPN приложений не проверены");
+        boolean y = r.youtube >= 0 && yPage && yiOk;
+        boolean d = dPage && gwOk;
+        if (!yPage) getSharedPreferences("adaptive_choice", MODE_PRIVATE).edit().clear().apply();
+        audit("Проверка итоговой пары через SOCKS Xray: YouTube " + (r.youtube < 0 ? "не выбран" : "#" + (r.youtube + 1) + " " + (yPage ? "страница отвечает" : "не подтверждён")) + " (youtubei " + (yiOk ? "отвечает" : "не подтверждён") + "), Discord " + (dPage ? "страница отвечает" : "не подтверждён") + " (Gateway WS " + (gwOk ? "101, вариант " + (ServicePlanner.gatewayVariant + 1) : "не подтверждён") + "); испытано пар: " + r.installs + ", максимум 6; видео YouTube: " + videoStatus[0] + "; голос не проверен");
         if (r.youtube >= 0 && videoCache[0] != null && !videoCache[0].checked) audit("YouTube: страница по финальной цепочке отвечает, но видео не проверено (" + videoCache[0].stage + "); приложение YouTube не подтверждено");
         String control = ChainDiagnostics.check("https://www.gstatic.com/generate_204", 204, false, 19992, 0);
         checkStopped();
@@ -738,9 +878,27 @@ import hev.htproxy.TProxyService;
                         }
                     if (!stopping && checkGeneration == sessionStartId) audit("Прямая сеть до подбора (без VPN): " + directPre + " (попыток: " + directAttempts + "); при тайм-ауте/ошибке на всех попытках сеть недоступна уже вне туннеля, и методы честно не проверяются");
                     ServiceSelector.Selection v;
+                    boolean fromCache = false;
+                    android.content.SharedPreferences adaptiveChoice = getSharedPreferences("adaptive_choice", MODE_PRIVATE);
                     if (directPre.startsWith("HTTP")) {
-                        v = AdaptiveProbe.select(dpi.getAbsolutePath(), message -> {
-                            if (!stopping && checkGeneration == sessionStartId) audit(message); });
+                        // Cached selection per network type (96085):
+                        // the full probe matrix used to re-run on
+                        // every connect (~20-70s) although the DPI
+                        // profile of a network rarely changes. The
+                        // final-chain verification below still runs
+                        // and clears the cache when it disagrees.
+                        long cachedAge = System.currentTimeMillis() - adaptiveChoice.getLong("at", 0);
+                        int cachedYoutube = adaptiveChoice.getInt("youtube", -1);
+                        String cachedNet = adaptiveChoice.getString("net", "");
+                        if (cachedYoutube >= 0 && currentTransport().equals(cachedNet) && cachedAge >= 0 && cachedAge < 12L * 60 * 60 * 1000) {
+                            ServicePlanner.youtubeiMethod = adaptiveChoice.getInt("youtubei", 8);
+                            v = new ServiceSelector.Selection(cachedYoutube, -1, 0, false, java.util.Collections.singletonList(cachedYoutube), java.util.Collections.emptyList());
+                            fromCache = true;
+                            if (!stopping && checkGeneration == sessionStartId) audit("Подбор: сохранённый выбор для этой же сети (YouTube способ " + (cachedYoutube + 1) + ", youtubei способ " + (ServicePlanner.youtubeiMethod + 1) + "); полная проверка по финальной цепочке выполнится ниже");
+                            } else {
+                            v = AdaptiveProbe.select(dpi.getAbsolutePath(), message -> {
+                                if (!stopping && checkGeneration == sessionStartId) audit(message); });
+                            }
                         } else {
                         ServicePlanner.youtubeiMethod = 8;
                         v = new ServiceSelector.Selection(-1, -1, 0, false);
@@ -751,8 +909,13 @@ import hev.htproxy.TProxyService;
                     String d = v.discord < 0 ? "не подтверждён" : "способ " + (v.discord + 1);
                     audit("Раздельный подбор: YouTube " + y + ", Discord " + d + ", завершено проб " + v.completed + (v.timedOut ? ", лимит времени: проверены не все варианты" : "") + "; выбраны самые быстрые из успешно проверенных; предварительная проверка через ByeDPI, не через итоговый Xray; видео и голос не проверены");
                     if (v.youtube < 0 || v.discord < 0) audit("Неподтверждённые сервисы: применён запасной способ без подтверждения пробами (YouTube вариант 2, Discord вариант 9), доступ не гарантирован");
-                    if (directPre.startsWith("HTTP")) AdaptiveProbe.selectYoutubei(dpi.getAbsolutePath(), message -> {
+                    if (directPre.startsWith("HTTP") && !fromCache) AdaptiveProbe.selectYoutubei(dpi.getAbsolutePath(), message -> {
                             if (!stopping && checkGeneration == sessionStartId) audit(message); }, () -> stopping || checkGeneration != sessionStartId);
+                    if (directPre.startsWith("HTTP") && !fromCache && v.youtube >= 0) {
+                        adaptiveChoice.edit().putInt("youtube", v.youtube).putInt("youtubei", ServicePlanner.youtubeiMethod).putLong("at", System.currentTimeMillis()).putString("net", currentTransport()).apply();
+                        audit("Подбор: выбор сохранён для этой сети на 12 часов; следующее подключение пропустит предварительные пробы");
+                        }
+                    ServicePlanner.gatewayVariant = 0;
                     cmd = ServicePlanner.build(dpi.getAbsolutePath(), 19993, v.youtube, v.discord);
                     detail = "Раздельный обход · проверяются страницы";
                     }
@@ -1187,7 +1350,9 @@ import hev.htproxy.TProxyService;
                 if (dpiDiscordFix && rest != null) checkFinalDiscordHome(rest.ip, sessionStartId);
                 if (dpiDiscordFix && (media != null || cdn != null)) checkFinalDiscordPath(media == null ? null : media.ip, cdn == null ? null : cdn.ip, sessionStartId);
                 }
-            config().delete();
+            // The Xray config stays on disk for the whole session
+            // (96085) so the monitor can restart a dead core in
+            // place; the shutdown path deletes it.
             detail = "Создаю VPN-интерфейс";
             boolean xrayDns = xrayDnsMode;
             String conf = "tunnel:\n  mtu: 1280\n  ipv4: 198.18.0.1\n  icmp: 'reply'\nsocks5:\n  port: 19991\n  address: '127.0.0.1'\n  udp: 'udp'\n" + (xrayDns ? "" : "mapdns:\n  address: 198.18.0.2\n  port: 53\n  network: 240.0.0.0\n  netmask: 240.0.0.0\n  cache-size: 10000\n") + "misc:\n  log-file: null\n  log-level: error\n";
@@ -1303,7 +1468,12 @@ import hev.htproxy.TProxyService;
                     android.net.ConnectivityManager cm = (android.net.ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
                     if (cm == null || !directNetwork.equals(cm.getActiveNetwork())) throw new IOException("Сеть изменилась: перезапустите экстренный режим");
                     }
-                if (core == null || !core.isAlive() || !TProxyService.TProxyIsRunning() || (dpiMode && (bypass == null || !bypass.isAlive()))) throw new IOException(dpiMode ? "Экстренный режим остановился" : "Туннель или Xray остановился");
+                if (!TProxyService.TProxyIsRunning()) throw new IOException(dpiMode ? "Экстренный режим остановился" : "Туннель или Xray остановился");
+                if (dpiMode && (bypass == null || !bypass.isAlive()) && !tryRestartBypass()) throw new IOException("Экстренный режим остановился");
+                if (core == null || !core.isAlive()) {
+                    boolean coreRestarted = dpiMode && tryRestartCore();
+                    if (!coreRestarted) throw new IOException(dpiMode ? "Экстренный режим остановился" : "Туннель или Xray остановился");
+                    }
                 if (dpiMode && ++monitorTick % 12 == 0 && !stopping) {
                     // Periodic diagnostic tails (96070): the device
                     // journals kept being copied mid-session before the
@@ -1311,7 +1481,14 @@ import hev.htproxy.TProxyService;
                     // every monitor cycle while the tunnel runs.
                     dumpLogTail(xaccess(), "XRAY-ACCESS", 12000);
                     dumpLogTail(dpiLog(), "BYEDPI-DEBUG", 12000);
+                    // Two independent control targets (96085): one
+                    // blocked range (gstatic on the broken Wi-Fi)
+                    // must not condemn the whole chain, and a dead
+                    // chain no longer tears the tunnel down - apps
+                    // suffer more from a dropped tunnel than from a
+                    // degraded one that may recover on its own.
                     String chainNow = ChainDiagnostics.check("https://www.gstatic.com/generate_204", 204, false, 19992, 0);
+                    if (!chainNow.startsWith("HTTP")) chainNow = ChainDiagnostics.check("https://cp.cloudflare.com/generate_204", 204, false, 19992, 0);
                     if (chainNow.startsWith("HTTP")) {
                         if (deadChainStreak > 0) audit("мониторинг: цепочка Xray→ByeDPI снова отвечает (" + chainNow + ")");
                         deadChainStreak = 0;
@@ -1319,14 +1496,9 @@ import hev.htproxy.TProxyService;
                         deadChainStreak++;
                         String directNow = ChainDiagnostics.directControl();
                         boolean directOk = directNow.startsWith("HTTP");
-                        audit("мониторинг: цепочка не отвечает (попытка " + deadChainStreak + "): " + chainNow + "; прямая сеть: " + directNow);
+                        audit("мониторинг: цепочка не отвечает (попытка " + deadChainStreak + "): " + chainNow + "; прямая сеть: " + directNow + "; туннель не останавливается автоматически");
                         detail = directOk ? "Обход включён · upstream не отвечает" : "Сеть недоступна · проверьте связь";
                         updateNotification();
-                        if (directOk && deadChainStreak >= 2) {
-                            audit("мониторинг: прямая сеть работает, а цепочка мертва дважды подряд; останавливаю туннель, чтобы приложения не ходили в мёртвый upstream; подключитесь снова после проверки сети");
-                            requestShutdown(false);
-                            break;
-                            }
                         }
                     }
                 }

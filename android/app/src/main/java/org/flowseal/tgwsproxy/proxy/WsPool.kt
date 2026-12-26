@@ -275,7 +275,7 @@ class WsPool(private val ctx: ProxyContext) {
                         // Port zero requests an ephemeral local port; no remote traffic has been sent.
                         sock.bind(java.net.InetSocketAddress(0))
                         if (!protector.test(sock)) { ctx.stats.directProtectFail.incrementAndGet(); throw java.io.IOException("protect failed") }
-                        val direct = RawWebSocket.connect(candidate, domain, timeoutMs = 2500, path = path, protectedDirect = sock)
+                        val direct = RawWebSocket.connect(candidate, domain, timeoutMs = 2000, path = path, protectedDirect = sock)
                         ctx.stats.directSuccess.incrementAndGet()
                         ProxyLog.i("Scout direct WSS connected: $candidate / $domain (WS only)")
                         if (candidate == targetIp) ctx.stats.wsPrimaryConnected.incrementAndGet() else ctx.stats.wsBackupConnected.incrementAndGet()
@@ -287,7 +287,7 @@ class WsPool(private val ctx: ProxyContext) {
                 val ws = try {
                     RawWebSocket.connect(
                         candidate, domain,
-                        timeoutMs = if (fronted) 7_000 else 8_000,
+                        timeoutMs = if (fronted) 5_000 else 6_000,
                         path = path,
                         sni = if (fronted) MtConst.FRONTING_SNI else null,
                         failureObserver = { stage, error ->
