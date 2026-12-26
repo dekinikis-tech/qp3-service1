@@ -496,6 +496,23 @@ guard for the scheme), and `securityLevel()` compares `security` and
   10s->6s, plain80 3.5s->2.5s, pool SOCKS 8s->6s / direct 2.5s->2s.
   Note: dead Mode B (PreviewAuto/GatewayAuto/DpiRules behind
   `false &&`) left untouched; it is not part of the active path.
+- 96086 (from the 96085 device journal): (1) Discord gateway
+  variant 2 (METHODS[8]) answered WS 101 in the final chain -
+  first verified gateway; the service was still reported
+  unconfirmed because one 3.5s discord.com page probe timed out,
+  so ops.check retries Discord pages once. (2) youtubei final
+  probe: real flows complete (83 KB) but first-reply rounds run
+  past 12s; window raised 6s->12s single attempt, and a slow
+  failure no longer clears the whole selection cache (only the
+  cached youtubei method resets to the proven #9). Ephemeral
+  youtubei probe timeout 5s->8s under the same 25s budget.
+  (3) Telegram relay: hostfake also died at recv=517 on every
+  CF domain, so the final chain now walks relay variants
+  (hostfake / METHODS[8] / clean heavy cascade / fake-overlap,
+  ServicePlanner.tgVariant) with a bare TLS-handshake probe
+  against two relay bases, remembering the winner per network
+  type in adaptive_choice prefs. (4) Startup was 74.5s: cache
+  no longer self-clears on youtubei slowness.
 - `../test-app/`: separate-application TUN/DNS/TCP/TLS/HTTPS stage checker
   for the real third-party path. See `TESTING.md` for what it proves and
   what still needs a device on a carrier network (real apps, playback,

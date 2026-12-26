@@ -220,6 +220,28 @@ import javax.net.ssl.*;
             try { raw.close(); } catch (Exception ignored) { }
             }
         }
+    /** Bare TLS handshake through a SOCKS port (96086 Telegram relay probe): true when the handshake completes. */
+    static boolean checkTlsHandshake(int port, String host, FastProbe.Group group, int timeout) throws Exception {
+        Socket raw = socksTo(port, host, group, timeout);
+        SSLSocket ssl = null;
+        try {
+            ssl = (SSLSocket) ((SSLSocketFactory) SSLSocketFactory.getDefault()).createSocket(raw, host, 443, false);
+            group.add(ssl);
+            ssl.setSoTimeout(timeout);
+            SSLParameters params = ssl.getSSLParameters();
+            params.setEndpointIdentificationAlgorithm("HTTPS");
+            ssl.setSSLParameters(params);
+            ssl.startHandshake();
+            return true;
+            } finally {
+            if (ssl != null) {
+                group.remove(ssl);
+                try { ssl.close(); } catch (Exception ignored) { }
+                }
+            group.remove(raw);
+            try { raw.close(); } catch (Exception ignored) { }
+            }
+        }
     /** WebSocket upgrade probe (Discord gateway, 96085): true on HTTP 101 Switching Protocols. */
     static boolean checkWsUpgrade(int port, String host, FastProbe.Group group, int timeout) throws Exception {
         Socket raw = socksTo(port, host, group, timeout);

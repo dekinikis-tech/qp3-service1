@@ -3,11 +3,17 @@ import java.util.*;
 /** Laboratory plan, no server addresses or credentials. Each group is an atomic method. */ public final class ServicePlanner {
     static final String[] YOUTUBE = {
         "youtube.com", "youtu.be", "ytimg.com", "googlevideo.com", "ggpht.com", "suggestqueries.google.com" };
+    static final String[] TG_RELAY_HOSTS = {
+        "web.telegram.org", "pclead.co.uk", "offshor.co.uk", "cakeisalie.co.uk", "noskomnadzor.co.uk", "lovetrue.co.uk", "sorokdva.co.uk", "pyatdesyatdva.co.uk", "kartoshka.co.uk", "sorokodin.co.uk", "pyatdesyatodin.co.uk", "notelega.co.uk", "ebally.co.uk", "nebally.co.uk", "havegreatday.co.uk", "pomogite.co.uk", "fixtelega.co.uk", "sadnews.co.uk", "onedaychamp.co.uk", "stopblocking.co.uk", "nothingthere.co.uk" };
     static final String[] DISCORD = {
         "discord.com", "discordapp.com", "discordapp.net", "discord.media", "discordcdn.com", "discordcdn.net" };
     // Method for youtubei.googleapis.com, set by the large-hello
     // probe in AdaptiveProbe (default 8 = #9, the proven fallback).
     static volatile int youtubeiMethod = 8;
+    // Telegram relay desync variant, repaired against the final
+    // chain by VpnTunnelService (96086): 0=clean hostfake,
+    // 1=METHODS[8], 2=clean heavy cascade, 3=clean fake-overlap.
+    static volatile int tgVariant = 0;
     // Discord gateway desync variant, repaired against the final
     // chain by VpnTunnelService (96085): 0=clean heavy cascade,
     // 1=METHODS[8], 2=clean hostfake, 3=METHODS[7].
@@ -130,13 +136,18 @@ import java.util.*;
         addGroup(out, YOUTUBE, youtube < 0 ? 1 : youtube);
         addGroup(out, DISCORD, 8);
         // Telegram relay hosts (bridge pool SNI *.web.telegram.org
-        // and CF-proxy kws* base domains) get the clean hostfake
-        // group (96085 trial): SNI-based kills of these names were
-        // observed under both the plain catch-all (recv=260) and
-        // the #9 group (recv=517); hostfake hides the real SNI
-        // behind a decoy ClientHello. Refreshed CF domains not in
+        // and CF-proxy kws* base domains): variant from tgVariant
+        // (96086 final-chain TLS repair). Hostfake (96085) and the
+        // #9 group (96083) both still died at recv=517 on the
+        // device, so the startup walk tries the other shapes in
+        // the real grouped config. Refreshed CF domains not in
         // this list are covered by the catch-all below.
-        addHostfakeGroup(out, new String[] { "web.telegram.org", "pclead.co.uk", "offshor.co.uk", "cakeisalie.co.uk", "noskomnadzor.co.uk", "lovetrue.co.uk", "sorokdva.co.uk", "pyatdesyatdva.co.uk", "kartoshka.co.uk", "sorokodin.co.uk", "pyatdesyatodin.co.uk", "notelega.co.uk", "ebally.co.uk", "nebally.co.uk", "havegreatday.co.uk", "pomogite.co.uk", "fixtelega.co.uk", "sadnews.co.uk", "onedaychamp.co.uk", "stopblocking.co.uk", "nothingthere.co.uk" });
+        if (tgVariant == 1) addGroup(out, TG_RELAY_HOSTS, 8);
+        else if (tgVariant == 2) addGroupRaw(out, TG_RELAY_HOSTS,
+            "-An", "-d1", "-s0+s", "-d3+s", "-s6+s", "-d9+s", "-s12+s", "-d15+s", "-s20+s", "-d25+s", "-s30+s", "-d35+s", "-At,r,s", "-s1", "-q1", "-At,r,s", "-s5", "-o25000+s", "-At,r,s", "-o1", "-d1", "-r1+s", "-t10", "-b1500", "-s0+s", "-d3+s", "-At,r,s", "-f-1", "-r1+s", "-At,r,s", "-s1", "-o1+s", "-s-1");
+        else if (tgVariant == 3) addGroupRaw(out, TG_RELAY_HOSTS,
+            "--split", "1", "--fake", "-1", "--fake-offset", "1", "--ttl", "8", "--fake-sni", "www.google.com", "--fake-tls-mod", "orig");
+        else addHostfakeGroup(out, TG_RELAY_HOSTS);
         // Telegram CF-relay domains (kws<dc>.<domain>) are NOT
         // pinned to a strong group here: the #9 disoob trial
         // (96083) still died mid-handshake with retransmit delays,

@@ -72,7 +72,7 @@ import java.nio.charset.StandardCharsets;
                 if (!cancelled.getAsBoolean()) reporter.log("Подбор youtubei (большой ClientHello): бюджет 25 секунд исчерпан, остаётся способ 9");
                 break;
                 }
-            int probeTimeout = (int) Math.min(5000, Math.max(1200, remaining));
+            int probeTimeout = (int) Math.min(8000, Math.max(1200, remaining));
             long started = System.nanoTime();
             boolean ok = false;
             try {

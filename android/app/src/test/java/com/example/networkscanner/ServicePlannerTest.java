@@ -15,10 +15,12 @@ public class ServicePlannerTest {
     @Before public void resetStatics() {
         ServicePlanner.youtubeiMethod = 8;
         ServicePlanner.gatewayVariant = 0;
+        ServicePlanner.tgVariant = 0;
     }
     @After public void restoreStatics() {
         ServicePlanner.youtubeiMethod = 8;
         ServicePlanner.gatewayVariant = 0;
+        ServicePlanner.tgVariant = 0;
     }
 
     private static ArrayList<String> build() {
@@ -91,6 +93,20 @@ public class ServicePlannerTest {
         assertFalse(tokens.get(yt).contains("youtubei"));
         assertFalse(tokens.get(dc).contains("gateway.discord.gg"));
         assertTrue(gw < dc);
+    }
+
+    @Test public void telegramRelayVariantsProduceDistinctGroups() {
+        ServicePlanner.tgVariant = 0;
+        assertTrue(segment(build(), "web.telegram.org").contains("--fake-sni"));
+        ServicePlanner.tgVariant = 1;
+        assertTrue(segment(build(), "web.telegram.org").contains("-q1+s"));
+        ServicePlanner.tgVariant = 2;
+        assertTrue(segment(build(), "web.telegram.org").contains("-At,r,s"));
+        ServicePlanner.tgVariant = 3;
+        String seg = segment(build(), "web.telegram.org");
+        assertTrue(seg.contains("--split 1 --fake -1"));
+        ServicePlanner.tgVariant = 7;
+        assertTrue(segment(build(), "web.telegram.org").contains("--fake-sni"));
     }
 
     @Test public void catchAllKeepsQuicUpgrade() {

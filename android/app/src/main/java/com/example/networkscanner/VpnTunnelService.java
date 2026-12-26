@@ -626,15 +626,17 @@ import hev.htproxy.TProxyService;
     // ephemeral engines with ungrouped flags; these verify the real
     // grouped config that applications will actually traverse.
     private boolean youtubeiFinalOk() {
-        for (int i = 0; i < 2; i++) {
-            if (stopping) return false;
-            try(FastProbe.Group group = new FastProbe.Group()) {
-                if (!QuickStrategy.checkLargeHello(19991, "youtubei.googleapis.com", group, 6000)) return false;
-                } catch (Exception e) {
-                return false;
-                }
+        // One attempt with a 12s window (96086): on the device log
+        // real youtubei flows complete but with first-reply rounds
+        // past 12s; a 6s window condemned working-but-slow paths
+        // and, via the cache clear, forced full re-selection (75s
+        // startup) on every connect.
+        if (stopping) return false;
+        try(FastProbe.Group group = new FastProbe.Group()) {
+            return QuickStrategy.checkLargeHello(19991, "youtubei.googleapis.com", group, 12000);
+            } catch (Exception e) {
+            return false;
             }
-        return true;
         }
     private boolean gatewayFinalOk() {
         for (int i = 0; i < 2; i++) {
@@ -643,6 +645,20 @@ import hev.htproxy.TProxyService;
                 if (QuickStrategy.checkWsUpgrade(19991, "gateway.discord.gg", group, 6000)) return true;
                 } catch (Exception e) {
                 // one retry for a transient failure
+                }
+            }
+        return false;
+        }
+    private boolean tgRelayFinalOk() {
+        // Two relay bases per variant (96086): a single dead base
+        // must not condemn a working desync shape.
+        String[] bases = { "pclead.co.uk", "cakeisalie.co.uk" };
+        for (String base : bases) {
+            if (stopping) return false;
+            try(FastProbe.Group group = new FastProbe.Group()) {
+                if (QuickStrategy.checkTlsHandshake(19991, "kws2." + base, group, 6000)) return true;
+                } catch (Exception e) {
+                // try the next base
                 }
             }
         return false;
@@ -720,8 +736,9 @@ import hev.htproxy.TProxyService;
         final int[] activePair = {
             preliminary.youtube, preliminary.discord };
         final int[] gwVariant = { ServicePlanner.gatewayVariant };
+        final int[] tgVariant = { ServicePlanner.tgVariant };
         final int[] yiVariant = { ServicePlanner.youtubeiMethod };
-        final String[] installedKey = { preliminary.youtube + "|" + preliminary.discord + "|" + gwVariant[0] + "|" + yiVariant[0] };
+        final String[] installedKey = { preliminary.youtube + "|" + preliminary.discord + "|" + gwVariant[0] + "|" + yiVariant[0] + "|" + tgVariant[0] };
         final VideoFragmentProbe.Outcome[] videoCache = { null };
         final int[] videoPair = { -2, -2 };
         final String[] videoStatus = { "не проверялось" };
@@ -735,7 +752,8 @@ import hev.htproxy.TProxyService;
                 checkStopped();
                 ServicePlanner.gatewayVariant = gwVariant[0];
                 ServicePlanner.youtubeiMethod = yiVariant[0];
-                String key = y + "|" + d + "|" + gwVariant[0] + "|" + yiVariant[0];
+                ServicePlanner.tgVariant = tgVariant[0];
+                String key = y + "|" + d + "|" + gwVariant[0] + "|" + yiVariant[0] + "|" + tgVariant[0];
                 if (key.equals(installedKey[0]) && bypass != null && bypass.isAlive()) return;
                 synchronized (lock) {
                     checkStopped();
@@ -752,7 +770,17 @@ import hev.htproxy.TProxyService;
                 checkStopped();
                 String host = service == ServiceSelector.Service.YOUTUBE ? "www.youtube.com" : "discord.com";
                 try(FastProbe.Group group = new FastProbe.Group()) {
-                    boolean ok = QuickStrategy.check(19991, host, group, 3500);
+                    boolean ok;
+                try {
+                    ok = QuickStrategy.check(19991, host, group, 3500);
+                    } catch (Exception transientFailure) {
+                    // One retry for Discord (96086): a single 3.5s
+                    // timeout on a slow mobile path condemned the
+                    // service even when the gateway WS worked.
+                    if (service != ServiceSelector.Service.DISCORD || group.cancelled()) throw transientFailure;
+                    ok = QuickStrategy.check(19991, host, group, 3500);
+                    }
+                if (!ok && service == ServiceSelector.Service.DISCORD) ok = QuickStrategy.check(19991, host, group, 3500);
                     checkStopped();
                     if (!ok || service != ServiceSelector.Service.YOUTUBE) return ok;
                     // Hard gate: the page responding is not proof that video
@@ -808,7 +836,7 @@ import hev.htproxy.TProxyService;
                 yiOk = youtubeiFinalOk();
                 }
             audit("Проверка youtubei по финальной цепочке: " + (yiOk ? "сервер отвечает на большой ClientHello" : "нет ответа даже запасным способом; приложение YouTube, вероятно, не будет работать"));
-            if (!yiOk) getSharedPreferences("adaptive_choice", MODE_PRIVATE).edit().clear().apply();
+            if (!yiOk) getSharedPreferences("adaptive_choice", MODE_PRIVATE).edit().putInt("youtubei", 8).apply();
             }
         // Discord Gateway WS handshake through the final chain
         // (96085): the discord.com page answering never proved the
@@ -828,6 +856,26 @@ import hev.htproxy.TProxyService;
             gwOk = gatewayFinalOk();
             audit("Discord Gateway: вариант " + (next + 1) + ": " + (gwOk ? "WS 101 получен по финальной цепочке" : "не подтверждён"));
             }
+        // Telegram relay TLS through the final chain (96086):
+        // every shape died at recv=517 in the 96085 journal, so
+        // walk the remaining relay variants in the real grouped
+        // config and remember the winner for this network type.
+        boolean tgOk = tgRelayFinalOk();
+        int tgTry = 0;
+        while (!tgOk && !stopping && tgTry < 3) {
+            int next = nextGatewayVariant(ServicePlanner.tgVariant);
+            if (next < 0) break;
+            ServicePlanner.tgVariant = next;
+            tgVariant[0] = next;
+            tgTry++;
+            audit("Telegram relay: TLS по финальной цепочке не отвечает; пробую вариант релея " + (next + 1));
+            ops.install(r.youtube, r.discord);
+            checkStopped();
+            tgOk = tgRelayFinalOk();
+            audit("Telegram relay: вариант " + (next + 1) + ": " + (tgOk ? "TLS отвечает" : "не подтверждён"));
+            }
+        if (tgOk) getSharedPreferences("adaptive_choice", MODE_PRIVATE).edit().putInt("tg_variant", ServicePlanner.tgVariant).putString("tg_net", currentTransport()).apply();
+        audit("Telegram relay по финальной цепочке: " + (tgOk ? "отвечает (вариант " + (ServicePlanner.tgVariant + 1) + ")" : "ни один вариант не ответил; мост Telegram, вероятно, не подключится"));
         // Always recheck: earlier candidate successes may no longer be valid after reinstall.
         boolean yPage = ops.check(ServiceSelector.Service.YOUTUBE);
         checkStopped();
@@ -916,6 +964,11 @@ import hev.htproxy.TProxyService;
                         audit("Подбор: выбор сохранён для этой сети на 12 часов; следующее подключение пропустит предварительные пробы");
                         }
                     ServicePlanner.gatewayVariant = 0;
+                    {
+                        android.content.SharedPreferences tgChoice = getSharedPreferences("adaptive_choice", MODE_PRIVATE);
+                        int savedTg = currentTransport().equals(tgChoice.getString("tg_net", "")) ? tgChoice.getInt("tg_variant", 0) : 0;
+                        ServicePlanner.tgVariant = savedTg >= 0 && savedTg <= 3 ? savedTg : 0;
+                        }
                     cmd = ServicePlanner.build(dpi.getAbsolutePath(), 19993, v.youtube, v.discord);
                     detail = "Раздельный обход · проверяются страницы";
                     }
