@@ -65,8 +65,7 @@ import java.util.*;
             "--split", "0+h", "--fake", "0+he", "--fake-offset", "0+h", "--ttl", "8", "--fake-sni", "www.google.com", "--fake-tls-mod", "rand", "-Ku", "-V", "19294-19344", "-a", "6", "-Ku", "-V", "50000-50100", "-a", "6", "-Ku", "-V", "443", "-a", "6", "--quic-rand" }, {
             // multisplit-disorder clone (Flowseal ALT6: split+disorder at
             // seqovl-like offsets inside SNI).
-            "--split", "1+s", "--disorder", "1+s", "-Ku", "-V", "19294-19344", "-a", "6", "-Ku", "-V", "50000-50100", "-a", "6", "-Ku", "-V", "443", "-a", "6", "--quic-rand" }, {
-            CASCADE_CLEAN }
+            "--split", "1+s", "--disorder", "1+s", "-Ku", "-V", "19294-19344", "-a", "6", "-Ku", "-V", "50000-50100", "-a", "6", "-Ku", "-V", "443", "-a", "6", "--quic-rand" }, CASCADE_CLEAN
         };
     static void addGroup(ArrayList < String > out, String[] hosts, int method) {
         if (method < 0) return;
