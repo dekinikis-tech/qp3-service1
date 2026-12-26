@@ -11,18 +11,23 @@ import java.util.*;
     // probe in AdaptiveProbe (default 8 = #9, the proven fallback).
     static volatile int youtubeiMethod = 8;
     // Telegram relay desync variant, repaired against the final
-    // chain by VpnTunnelService (96086): 0=clean hostfake,
-    // 1=METHODS[8], 2=clean heavy cascade, 3=clean fake-overlap.
+    // chain by VpnTunnelService (96086): 0=full-hello fake
+    // (96100), 1=METHODS[8], 2=clean heavy cascade, 3=fake-overlap.
     static volatile int tgVariant = 0;
     // Discord gateway desync variant, repaired against the final
     // chain by VpnTunnelService (96085): 0=clean heavy cascade,
-    // 1=METHODS[8], 2=clean hostfake, 3=METHODS[7]. Default 2
-    // (96096): hostfake+autottl is the zapret-proven Discord shape;
-    // variant 0 shipped an empty hosts group until 96096.
+    // 1=METHODS[8], 2=full-hello fake (96100), 3=METHODS[7].
+    // Default 2. The segment hostfake it replaces passed probes
+    // but app flows died at recv~2.5KB in 96096/96097/96099:
+    // the carrier reassembles the real ClientHello around the
+    // fake segment and kills by the real SNI after the server
+    // first flight (recv=1554/517 pattern). A whole fake hello
+    // sent first (zapret fakedsplit) is the remaining shape.
     static volatile int gatewayVariant = 2;
     // googlevideo desync shape, A/B-tested on the device at
     // startup (96098): 0=hostfake delta1, 1=METHODS[8] disoob,
-    // 2=clean cascade. Both shipped shapes stalled the fragment
+    // 2=clean cascade, 3=full-hello fake (96100, tried first).
+    // All shipped shapes stalled the fragment
     // probe at HTTP 200/0 bytes on different days; the phone
     // picks empirically and remembers per network type.
     static volatile int googlevideoShape = 0;
@@ -98,7 +103,16 @@ import java.util.*;
     // Delta 2 (gateway/discord, 96096 journal: 101+sustained+64KB
     // page OK) keeps a wider safety margin for long-lived WS.
     static void addHostfakeGroup(ArrayList < String > out, String[] hosts, String autottl) {
-        addGroupRaw(out, hosts, "--split", "0+h", "--fake", "0+he", "--fake-offset", "0+h", "--ttl", "8", "--fake-sni", "www.google.com", "--fake-tls-mod", "orig", "--autottl", autottl);
+        addGroupRaw(out, hosts, "--split", "0+h", "--fake", "0+he", "--fake-offset", "0+h", "--ttl", "4", "--fake-sni", "www.google.com", "--fake-tls-mod", "orig", "--autottl", autottl);
+        }
+    // Full-hello fake (zapret fakedsplit analogue, 96100): one
+    // group, no split - the whole ClientHello is sent twice at
+    // the same sequence start, the decoy-SNI copy first under a
+    // low/autottl TTL. A reassembling DPI parses the first
+    // complete record (the decoy) and stops; the server only
+    // ever receives the real hello that follows.
+    static void addFullfakeGroup(ArrayList < String > out, String[] hosts, String autottl) {
+        addGroupRaw(out, hosts, "--fake", "0", "--fake-offset", "0", "--ttl", "4", "--fake-sni", "www.google.com", "--fake-tls-mod", "orig", "--autottl", autottl);
         }
     // One desync shape per gateway variant (96090): applied to the
     // gateway hosts AND the whole DISCORD array. The 96089 journal
@@ -108,7 +122,7 @@ import java.util.*;
     // the variant it proves (sustained WS + sustained page bytes).
     static void addVariantGroup(ArrayList < String > out, String[] hosts, int variant) {
         if (variant == 1) addGroup(out, hosts, 8);
-        else if (variant == 2) addHostfakeGroup(out, hosts);
+        else if (variant == 2) addFullfakeGroup(out, hosts, "2:3-12");
         else if (variant == 3) addGroup(out, hosts, 7);
         else addGroupRaw(out, hosts, CASCADE_CLEAN);
         }
@@ -192,7 +206,8 @@ import java.util.*;
         // A decoy the DPI actually sees (delta 1) makes the whole
         // transfer anonymous. Placed before the YOUTUBE group so
         // the specific hosts win first match.
-        if (googlevideoShape == 1) addGroup(out, new String[] { "googlevideo.com" }, 8);
+        if (googlevideoShape == 3) addFullfakeGroup(out, new String[] { "googlevideo.com" }, "1:3-12");
+        else if (googlevideoShape == 1) addGroup(out, new String[] { "googlevideo.com" }, 8);
         else if (googlevideoShape == 2) addGroupRaw(out, new String[] { "googlevideo.com" }, CASCADE_CLEAN);
         else addHostfakeGroup(out, new String[] { "googlevideo.com" }, "1:3-12");
         addGroup(out, YOUTUBE, youtube < 0 ? 1 : youtube);
@@ -208,7 +223,7 @@ import java.util.*;
         else if (tgVariant == 2) addGroupRaw(out, TG_RELAY_HOSTS, CASCADE_CLEAN);
         else if (tgVariant == 3) addGroupRaw(out, TG_RELAY_HOSTS,
             "--split", "1", "--fake", "-1", "--fake-offset", "1", "--ttl", "8", "--fake-sni", "www.google.com", "--fake-tls-mod", "orig");
-        else addHostfakeGroup(out, TG_RELAY_HOSTS, "1:3-12");
+        else addFullfakeGroup(out, TG_RELAY_HOSTS, "1:3-12");
         // Telegram CF-relay domains (kws<dc>.<domain>) are NOT
         // pinned to a strong group here: the #9 disoob trial
         // (96083) still died mid-handshake with retransmit delays,

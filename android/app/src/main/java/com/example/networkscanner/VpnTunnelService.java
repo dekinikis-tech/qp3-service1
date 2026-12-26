@@ -966,7 +966,7 @@ import hev.htproxy.TProxyService;
             // discriminates. When a shape works it completes in
             // ~200 ms (64 KB page probe), so the 8s cap only burns
             // on dead variants.
-            boolean gwSus = gwOk && discordSustainedOk(8000);
+            boolean gwSus = gwOk && discordSustainedOk(5000);
             int gwScore = (gwOk ? 1 : 0) + (gwWs ? 1 : 0) + (gwSus ? 1 : 0);
             audit("Discord Gateway: вариант " + (ServicePlanner.gatewayVariant + 1) + ": 101=" + gwOk + ", устойчивый WS=" + gwWs + ", страница40КБ=" + gwSus);
             if (gwScore > gwBestScore) {
@@ -1001,8 +1001,8 @@ import hev.htproxy.TProxyService;
         // config and remember the winner for this network type.
         boolean tgOk = tgRelayFinalOk();
         int tgTry = 0;
-        while (!tgOk && !stopping && tgTry < 1 && TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - verifyStart) < 60000) {
-            int next = ServicePlanner.tgVariant == 0 ? 1 : -1;
+        while (!tgOk && !stopping && tgTry < 2 && TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - verifyStart) < 110000) {
+            int next = ServicePlanner.tgVariant == 0 ? 1 : ServicePlanner.tgVariant == 1 ? 2 : -1;
             if (next < 0) break;
             ServicePlanner.tgVariant = next;
             tgVariant[0] = next;
@@ -1021,7 +1021,7 @@ import hev.htproxy.TProxyService;
         // empirically (cascade, then disoob) and remembers the
         // winner per network type. Only a checked probe flips.
         if (!stopping && r.youtube >= 0) {
-            java.util.function.Supplier<String> gvName = () -> gvShape[0] == 1 ? "disoob#9" : gvShape[0] == 2 ? "каскад" : "хостфейк";
+            java.util.function.Supplier<String> gvName = () -> gvShape[0] == 3 ? "полный фейк" : gvShape[0] == 1 ? "disoob#9" : gvShape[0] == 2 ? "каскад" : "хостфейк";
             VideoFragmentProbe.Outcome vo;
             if (videoCache[0] != null && videoPair[0] == r.youtube && videoPair[1] == r.discord) {
                 vo = videoCache[0];
@@ -1031,9 +1031,9 @@ import hev.htproxy.TProxyService;
             boolean gvOk = vo.checked && (vo.ok || vo.code >= 400);
             audit("Проверка видео (googlevideo: " + gvName.get() + "): " + vo.describe());
             if (vo.checked && !gvOk) {
-                for (int cand : new int[] { 2, 1 }) {
+                for (int cand : new int[] { 3, 2, 1 }) {
                     if (cand == gvShape[0] || stopping) continue;
-                    if (TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - verifyStart) > 90000) break;
+                    if (TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - verifyStart) > 150000) break;
                     gvShape[0] = cand;
                     ops.install(r.youtube, r.discord);
                     checkStopped();
@@ -1154,7 +1154,7 @@ import hev.htproxy.TProxyService;
                         int savedGw = currentTransport().equals(tgChoice.getString("gw_net", "")) ? tgChoice.getInt("gw_variant", 2) : 2;
                         ServicePlanner.gatewayVariant = savedGw >= 0 && savedGw <= 3 ? savedGw : 0;
                         int savedGv = currentTransport().equals(tgChoice.getString("gv_net", "")) ? tgChoice.getInt("gv_shape", 0) : 0;
-                        ServicePlanner.googlevideoShape = savedGv >= 0 && savedGv <= 2 ? savedGv : 0;
+                        ServicePlanner.googlevideoShape = savedGv >= 0 && savedGv <= 3 ? savedGv : 0;
                         }
                     cmd = ServicePlanner.build(dpi.getAbsolutePath(), 19993, v.youtube, v.discord);
                     detail = "Раздельный обход · проверяются страницы";

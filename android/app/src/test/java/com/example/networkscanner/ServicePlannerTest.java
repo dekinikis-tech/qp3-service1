@@ -73,7 +73,9 @@ public class ServicePlannerTest {
         // sustained flows; the engine now measures hops per IP.
         ServicePlanner.gatewayVariant = 2;
         String seg = segment(build(), "gateway.discord.gg");
-        assertTrue(seg.contains("--ttl 8"));
+        // 96100: variant 2 is the full-hello fake now.
+        assertTrue(seg.contains("--fake 0"));
+        assertTrue(seg.contains("--ttl 4"));
         assertTrue(seg.contains("--autottl 2:3-12"));
         ServicePlanner.youtubeiMethod = 9;
         String yi = segment(build(), "youtubei.googleapis.com");
@@ -136,6 +138,10 @@ public class ServicePlannerTest {
         assertFalse(seg.contains("--fake-sni"));
         ServicePlanner.googlevideoShape = 0;
         assertTrue(segment(build(), "googlevideo.com").contains("--fake-sni"));
+        ServicePlanner.googlevideoShape = 3;
+        String ff = segment(build(), "googlevideo.com");
+        assertTrue(ff.contains("--fake 0"));
+        assertFalse(ff.contains("--split"));
     }
 
     @Test public void gatewayVariantsProduceDistinctGroups() {

@@ -722,3 +722,15 @@ Changes:
 - Discord gateway walk: the 40 KB sustained page is back in the score (101 + sustained WS + page40, up to 3/3); when a shape works the page completes in ~200 ms, so the 8 s cap only burns on dead variants. Walk budgets 35/60s -> 45/75s to fit it.
 - TG relay final gate: checkTlsHandshake AND checkWsUpgrade(port, host, "/apiws", ...) — the same 101 the bridge needs, not just a handshake.
 - CASCADE_CLEAN extracted as a named constant (METHODS[15], variant 0, tgVariant 2, googlevideo shape 2 share it).
+- Published as build 96099 (the first 96098 run failed at unit-test compile on `{ CASCADE_CLEAN }` nesting in METHODS; run number 96098 was consumed). Content identical to the 96098 entry above.
+
+### Build 96100 (2026-12-27) — reassembly-kill diagnosis: full-hello fake shape; A/B and TG-walk budget starvation fixed
+
+96099 journal (mobile): startup 120572 ms. googlevideo A/B ran but disoob was never reached (90s verify budget already exhausted) - cascade also failed HTTP 200/0 bytes. TG walk performed ZERO retries (its <60000ms budget was already burned by the gateway walk). All shapes die identically: close-while-waiting at recv=1554/1567 (googlevideo) / recv=517 (CF relay), i.e. exactly after the server first flight. Diagnosis: the carrier reassembles the ClientHello (defeating split/disoob/cascade/segment-fake alike) and kills by the real SNI once the verdict lands. Remaining untested mechanism: a WHOLE fake ClientHello sent first at the same sequence start (zapret fakedsplit analogue) - the DPI parses the first complete record (decoy SNI) and stops; the real hello follows and is the only one the server receives (fake TTL dies en route).
+
+Changes:
+- New addFullfakeGroup: `--fake 0 --fake-offset 0 --ttl 4 --fake-sni www.google.com --fake-tls-mod orig --autottl <delta>:3-12`, no split. Now the default shape for: gateway variant 2 (delta 2, was segment hostfake), TG relay variant 0 (delta 1), googlevideoShape 3.
+- googlevideo A/B order: fullfake -> cascade -> disoob, budget 90s -> 150s from verifyStart (96099 starvation bug). Saved gv_shape clamp widened to 3.
+- TG walk: retries 0->1->2 (was 0->1 only) and budget <60000 -> <110000 ms (96099: zero retries ran).
+- Hostfake fallback TTL 8 -> 4 (96099: discord page timeout under TTL8 vs 64KB OK under TTL3 in 96096/96097; near anycast edges can be ~8 hops, TTL4 still dies before the server and plausibly after an in-carrier DPI). AdaptiveProbe candidate-9 TTL likewise.
+- Gateway page40 probe cap 8s -> 5s.

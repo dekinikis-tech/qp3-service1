@@ -108,7 +108,7 @@ import java.nio.charset.StandardCharsets;
         // Candidate 9 measured with the shape that ships (96094):
         // the planner maps youtubeiMethod 9 to the clean hostfake
         // group, not raw METHODS[9] with its -Ku segments.
-        if (method == 9) Collections.addAll(cmd, "--split", "0+h", "--fake", "0+he", "--fake-offset", "0+h", "--ttl", "8", "--fake-sni", "www.google.com", "--fake-tls-mod", "orig");
+        if (method == 9) Collections.addAll(cmd, "--split", "0+h", "--fake", "0+he", "--fake-offset", "0+h", "--ttl", "4", "--fake-sni", "www.google.com", "--fake-tls-mod", "orig");
         else Collections.addAll(cmd, ServicePlanner.METHODS[method]);
         Process child = new ProcessBuilder(cmd).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.to(new File("/dev/null"))).start();
         try {
