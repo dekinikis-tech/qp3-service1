@@ -711,3 +711,14 @@ no longer skipped on fast probe failure (the 96096 final probe RST-ed
 in <2 s on a live chain and the trial never ran). Voice UDP range
 widened to 50000-60000. Autottl engine lines surfaced in the BYEDPI
 digest. Ephemeral youtubei probes capped at 4 s / 15 s budget.
+
+### Build 96098 (2026-12-27) — journal-driven: fallback TTL 8, googlevideo A/B on device, 40 KB page back in gateway score, TG gate requires WS 101 at /apiws
+
+Device journal 96097 (mobile, 2026-12-27 00:31-00:35): startup 66269 ms. autottl WORKS on device (BYEDPI digest: "autottl: probe reply in_ttl=110/115/115/116/115") — the 13-18 hump counts are real. But googlevideo still dies: video probe HTTP 200 with 0 bytes, redirector.googlevideo.com hangs x21. Discord gateway v2 still flows closing at recv~2.5 KB, app dead. TG bridge: relay TLS probe passes ("вариант 2 отвечает") yet WS uses 0, errors TLS 112 / WS 115 — the probe stops at the TLS handshake, the bridge needs a full 101 upgrade to /apiws.
+
+Changes:
+- Hostfake fallback TTL 3 -> 8 (only used in autottl cache-miss windows; measured hop counts 13-18, so 3 expired before deep taps, 8 still dies before the server). AdaptiveProbe TTL likewise.
+- googlevideo A/B on the device at startup: shapes hostfake(d1) -> clean cascade -> disoob(#9); the first one whose fragment probe returns bytes (or HTTP >= 400) wins and is remembered per network type (gv_shape/gv_net). Two shipped shapes each stalled on different days; the phone now decides empirically instead of the lab guessing.
+- Discord gateway walk: the 40 KB sustained page is back in the score (101 + sustained WS + page40, up to 3/3); when a shape works the page completes in ~200 ms, so the 8 s cap only burns on dead variants. Walk budgets 35/60s -> 45/75s to fit it.
+- TG relay final gate: checkTlsHandshake AND checkWsUpgrade(port, host, "/apiws", ...) — the same 101 the bridge needs, not just a handshake.
+- CASCADE_CLEAN extracted as a named constant (METHODS[15], variant 0, tgVariant 2, googlevideo shape 2 share it).

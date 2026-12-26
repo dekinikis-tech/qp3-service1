@@ -244,6 +244,9 @@ import javax.net.ssl.*;
         }
     /** WebSocket upgrade probe (Discord gateway, 96085): true on HTTP 101 Switching Protocols. */
     static boolean checkWsUpgrade(int port, String host, FastProbe.Group group, int timeout) throws Exception {
+        return checkWsUpgrade(port, host, "/", group, timeout);
+        }
+    static boolean checkWsUpgrade(int port, String host, String path, FastProbe.Group group, int timeout) throws Exception {
         Socket raw = socksTo(port, host, group, timeout);
         SSLSocket ssl = null;
         try {
@@ -257,7 +260,7 @@ import javax.net.ssl.*;
             byte[] keyBytes = new byte[ 16 ];
             new java.security.SecureRandom().nextBytes(keyBytes);
             String key = java.util.Base64.getEncoder().encodeToString(keyBytes);
-            String req = "GET / HTTP/1.1\r\nHost: " + host + "\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: " + key + "\r\nSec-WebSocket-Version: 13\r\nUser-Agent: Mozilla/5.0\r\n\r\n";
+            String req = "GET " + path + " HTTP/1.1\r\nHost: " + host + "\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: " + key + "\r\nSec-WebSocket-Version: 13\r\nUser-Agent: Mozilla/5.0\r\n\r\n";
             ssl.getOutputStream().write(req.getBytes(StandardCharsets.US_ASCII));
             ssl.getOutputStream().flush();
             InputStream in = ssl.getInputStream();

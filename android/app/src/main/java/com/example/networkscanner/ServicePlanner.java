@@ -20,6 +20,17 @@ import java.util.*;
     // (96096): hostfake+autottl is the zapret-proven Discord shape;
     // variant 0 shipped an empty hosts group until 96096.
     static volatile int gatewayVariant = 2;
+    // googlevideo desync shape, A/B-tested on the device at
+    // startup (96098): 0=hostfake delta1, 1=METHODS[8] disoob,
+    // 2=clean cascade. Both shipped shapes stalled the fragment
+    // probe at HTTP 200/0 bytes on different days; the phone
+    // picks empirically and remembers per network type.
+    static volatile int googlevideoShape = 0;
+    // Clean cascade (fake-free, server-safe at any TTL): the
+    // ladder lives in the FIRST group - the 96096 leading -An had
+    // left the --hosts group empty. Detect subgroups engage only
+    // on reconnect after torst/redirect/ssl_err.
+    static final String[] CASCADE_CLEAN = { "-d1", "-s0+s", "-d3+s", "-s6+s", "-d9+s", "-s12+s", "-d15+s", "-s20+s", "-d25+s", "-s30+s", "-d35+s", "-At,r,s", "-s1", "-q1", "-At,r,s", "-s5", "-o25000+s" };
     static final String[] [] METHODS = {
         {
             "--split", "1+s", "--disorder", "3+s", "--oob", "1+s" }, {
@@ -55,7 +66,7 @@ import java.util.*;
             // multisplit-disorder clone (Flowseal ALT6: split+disorder at
             // seqovl-like offsets inside SNI).
             "--split", "1+s", "--disorder", "1+s", "-Ku", "-V", "19294-19344", "-a", "6", "-Ku", "-V", "50000-50100", "-a", "6", "-Ku", "-V", "443", "-a", "6", "--quic-rand" }, {
-            "-d1", "-s0+s", "-d3+s", "-s6+s", "-d9+s", "-s12+s", "-d15+s", "-s20+s", "-d25+s", "-s30+s", "-d35+s", "-At,r,s", "-s1", "-q1", "-At,r,s", "-s5", "-o25000+s" }
+            CASCADE_CLEAN }
         };
     static void addGroup(ArrayList < String > out, String[] hosts, int method) {
         if (method < 0) return;
@@ -88,7 +99,7 @@ import java.util.*;
     // Delta 2 (gateway/discord, 96096 journal: 101+sustained+64KB
     // page OK) keeps a wider safety margin for long-lived WS.
     static void addHostfakeGroup(ArrayList < String > out, String[] hosts, String autottl) {
-        addGroupRaw(out, hosts, "--split", "0+h", "--fake", "0+he", "--fake-offset", "0+h", "--ttl", "3", "--fake-sni", "www.google.com", "--fake-tls-mod", "orig", "--autottl", autottl);
+        addGroupRaw(out, hosts, "--split", "0+h", "--fake", "0+he", "--fake-offset", "0+h", "--ttl", "8", "--fake-sni", "www.google.com", "--fake-tls-mod", "orig", "--autottl", autottl);
         }
     // One desync shape per gateway variant (96090): applied to the
     // gateway hosts AND the whole DISCORD array. The 96089 journal
@@ -100,8 +111,7 @@ import java.util.*;
         if (variant == 1) addGroup(out, hosts, 8);
         else if (variant == 2) addHostfakeGroup(out, hosts);
         else if (variant == 3) addGroup(out, hosts, 7);
-        else addGroupRaw(out, hosts,
-            "-d1", "-s0+s", "-d3+s", "-s6+s", "-d9+s", "-s12+s", "-d15+s", "-s20+s", "-d25+s", "-s30+s", "-d35+s", "-At,r,s", "-s1", "-q1", "-At,r,s", "-s5", "-o25000+s");
+        else addGroupRaw(out, hosts, CASCADE_CLEAN);
         }
     static void addGroupRaw(ArrayList < String > out, String[] hosts, String... flags) {
         out.add("--hosts");
@@ -183,7 +193,9 @@ import java.util.*;
         // A decoy the DPI actually sees (delta 1) makes the whole
         // transfer anonymous. Placed before the YOUTUBE group so
         // the specific hosts win first match.
-        addHostfakeGroup(out, new String[] { "googlevideo.com" }, "1:3-12");
+        if (googlevideoShape == 1) addGroup(out, new String[] { "googlevideo.com" }, 8);
+        else if (googlevideoShape == 2) addGroupRaw(out, new String[] { "googlevideo.com" }, CASCADE_CLEAN);
+        else addHostfakeGroup(out, new String[] { "googlevideo.com" }, "1:3-12");
         addGroup(out, YOUTUBE, youtube < 0 ? 1 : youtube);
         addVariantGroup(out, DISCORD, gatewayVariant);
         // Telegram relay hosts (bridge pool SNI *.web.telegram.org
@@ -194,8 +206,7 @@ import java.util.*;
         // the real grouped config. Refreshed CF domains not in
         // this list are covered by the catch-all below.
         if (tgVariant == 1) addGroup(out, TG_RELAY_HOSTS, 8);
-        else if (tgVariant == 2) addGroupRaw(out, TG_RELAY_HOSTS,
-            "-d1", "-s0+s", "-d3+s", "-s6+s", "-d9+s", "-s12+s", "-d15+s", "-s20+s", "-d25+s", "-s30+s", "-d35+s", "-At,r,s", "-s1", "-q1", "-At,r,s", "-s5", "-o25000+s");
+        else if (tgVariant == 2) addGroupRaw(out, TG_RELAY_HOSTS, CASCADE_CLEAN);
         else if (tgVariant == 3) addGroupRaw(out, TG_RELAY_HOSTS,
             "--split", "1", "--fake", "-1", "--fake-offset", "1", "--ttl", "8", "--fake-sni", "www.google.com", "--fake-tls-mod", "orig");
         else addHostfakeGroup(out, TG_RELAY_HOSTS, "1:3-12");

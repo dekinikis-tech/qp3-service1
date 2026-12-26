@@ -699,7 +699,11 @@ import hev.htproxy.TProxyService;
         for (String base : bases) {
             if (stopping) return false;
             try(FastProbe.Group group = new FastProbe.Group()) {
-                if (QuickStrategy.checkTlsHandshake(19991, "kws2." + base, group, 6000)) return true;
+                // Full handshake alone passed while the bridge
+                // died at the upgrade (96097 journal): require the
+                // same 101 at the bridge path /apiws.
+                if (QuickStrategy.checkTlsHandshake(19991, "kws2." + base, group, 6000)
+                        && QuickStrategy.checkWsUpgrade(19991, "kws2." + base, "/apiws", group, 6000)) return true;
                 } catch (Exception e) {
                 // try the next base
                 }
@@ -789,7 +793,8 @@ import hev.htproxy.TProxyService;
         final int[] gwVariant = { ServicePlanner.gatewayVariant };
         final int[] tgVariant = { ServicePlanner.tgVariant };
         final int[] yiVariant = { ServicePlanner.youtubeiMethod };
-        final String[] installedKey = { preliminary.youtube + "|" + preliminary.discord + "|" + gwVariant[0] + "|" + yiVariant[0] + "|" + tgVariant[0] };
+        final int[] gvShape = { ServicePlanner.googlevideoShape };
+        final String[] installedKey = { preliminary.youtube + "|" + preliminary.discord + "|" + gwVariant[0] + "|" + yiVariant[0] + "|" + tgVariant[0] + "|" + gvShape[0] };
         final VideoFragmentProbe.Outcome[] videoCache = { null };
         final int[] videoPair = { -2, -2 };
         final String[] videoStatus = { "не проверялось" };
@@ -804,7 +809,8 @@ import hev.htproxy.TProxyService;
                 ServicePlanner.gatewayVariant = gwVariant[0];
                 ServicePlanner.youtubeiMethod = yiVariant[0];
                 ServicePlanner.tgVariant = tgVariant[0];
-                String key = y + "|" + d + "|" + gwVariant[0] + "|" + yiVariant[0] + "|" + tgVariant[0];
+                ServicePlanner.googlevideoShape = gvShape[0];
+                String key = y + "|" + d + "|" + gwVariant[0] + "|" + yiVariant[0] + "|" + tgVariant[0] + "|" + gvShape[0];
                 if (key.equals(installedKey[0]) && bypass != null && bypass.isAlive()) return;
                 // One retry (96094): a transient port-await failure
                 // here used to abort the whole verification with
@@ -941,8 +947,8 @@ import hev.htproxy.TProxyService;
         long gwWalkStart = System.nanoTime();
         for (int gwStep = 0; gwStep < 3 && !stopping; gwStep++) {
             if (gwStep > 0) {
-                if (TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - gwWalkStart) > 35000
-                        || TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - verifyStart) > 60000) break;
+                if (TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - gwWalkStart) > 45000
+                        || TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - verifyStart) > 75000) break;
                 int next = nextGatewayVariant(ServicePlanner.gatewayVariant);
                 if (next < 0) break;
                 ServicePlanner.gatewayVariant = next;
@@ -953,21 +959,24 @@ import hev.htproxy.TProxyService;
                 }
             gwOk = gatewayFinalOk();
             gwWs = gwOk && wsSustainedOk();
-            // Sustained-page probe demoted (96095): it never passed
-            // for any variant in the 96090/96094 journals (40 KB
-            // inside 8-15s is beyond this throttled path even when
-            // app flows complete), so it only burned 8-15s per
-            // step. It now runs once after the walk, for the record.
-            int gwScore = (gwOk ? 1 : 0) + (gwWs ? 1 : 0);
-            audit("Discord Gateway: вариант " + (ServicePlanner.gatewayVariant + 1) + ": 101=" + gwOk + ", устойчивый WS=" + gwWs);
+            // Sustained page back in the score (96098): in the
+            // 96096/96097 journals 101+sustainedWS passed for the
+            // shipped variant while app flows died at ~2.5 KB -
+            // the 40 KB transfer is the only signal that
+            // discriminates. When a shape works it completes in
+            // ~200 ms (64 KB page probe), so the 8s cap only burns
+            // on dead variants.
+            boolean gwSus = gwOk && discordSustainedOk(8000);
+            int gwScore = (gwOk ? 1 : 0) + (gwWs ? 1 : 0) + (gwSus ? 1 : 0);
+            audit("Discord Gateway: вариант " + (ServicePlanner.gatewayVariant + 1) + ": 101=" + gwOk + ", устойчивый WS=" + gwWs + ", страница40КБ=" + gwSus);
             if (gwScore > gwBestScore) {
                 gwBestScore = gwScore;
                 gwBestVariant = ServicePlanner.gatewayVariant;
                 gwBestOk = gwOk;
                 gwBestWs = gwWs;
-                gwBestSus = false;
+                gwBestSus = gwSus;
                 }
-            if (gwOk && gwWs) break;
+            if (gwScore == 3) break;
             }
         if (!stopping && ServicePlanner.gatewayVariant != gwBestVariant) {
             ServicePlanner.gatewayVariant = gwBestVariant;
@@ -981,9 +990,9 @@ import hev.htproxy.TProxyService;
             gwOk = gwBestOk;
             gwWs = gwBestWs;
             dSus = gwBestSus;
-            audit("Discord Gateway: оставлен вариант " + (gwBestVariant + 1) + " как лучший по сумме проверок (" + gwBestScore + "/2)");
+            audit("Discord Gateway: оставлен вариант " + (gwBestVariant + 1) + " как лучший по сумме проверок (" + gwBestScore + "/3)");
             }
-        dSus = gwOk && !gwWs && discordSustainedOk(15000);
+        dSus = gwBestSus;
         audit("Discord Gateway: страница 40 КБ по выбранному варианту: " + dSus);
         if (gwOk) getSharedPreferences("adaptive_choice", MODE_PRIVATE).edit().putInt("gw_variant", ServicePlanner.gatewayVariant).putString("gw_net", currentTransport()).apply();
         // Telegram relay TLS through the final chain (96086):
@@ -1006,6 +1015,43 @@ import hev.htproxy.TProxyService;
             }
         if (tgOk) getSharedPreferences("adaptive_choice", MODE_PRIVATE).edit().putInt("tg_variant", ServicePlanner.tgVariant).putString("tg_net", currentTransport()).apply();
         audit("Telegram relay по финальной цепочке: " + (tgOk ? "отвечает (вариант " + (ServicePlanner.tgVariant + 1) + ")" : "ни один вариант не ответил; мост Telegram, вероятно, не подключится"));
+        // Googlevideo shape A/B on the device (96098): the two
+        // shipped shapes each stalled the fragment probe at
+        // HTTP 200/0 bytes on different days, so the phone picks
+        // empirically (cascade, then disoob) and remembers the
+        // winner per network type. Only a checked probe flips.
+        if (!stopping && r.youtube >= 0) {
+            java.util.function.Supplier<String> gvName = () -> gvShape[0] == 1 ? "disoob#9" : gvShape[0] == 2 ? "каскад" : "хостфейк";
+            VideoFragmentProbe.Outcome vo;
+            if (videoCache[0] != null && videoPair[0] == r.youtube && videoPair[1] == r.discord) {
+                vo = videoCache[0];
+                } else {
+                vo = VideoFragmentProbe.probe(19992);
+                }
+            boolean gvOk = vo.checked && (vo.ok || vo.code >= 400);
+            audit("Проверка видео (googlevideo: " + gvName.get() + "): " + vo.describe());
+            if (vo.checked && !gvOk) {
+                for (int cand : new int[] { 2, 1 }) {
+                    if (cand == gvShape[0] || stopping) continue;
+                    if (TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - verifyStart) > 90000) break;
+                    gvShape[0] = cand;
+                    ops.install(r.youtube, r.discord);
+                    checkStopped();
+                    vo = VideoFragmentProbe.probe(19992);
+                    audit("Проверка видео (googlevideo: " + gvName.get() + "): " + vo.describe());
+                    if (vo.checked && (vo.ok || vo.code >= 400)) { gvOk = true; break; }
+                    if (!vo.checked) break;
+                    }
+                if (!gvOk && gvShape[0] != 0) {
+                    gvShape[0] = 0;
+                    ops.install(r.youtube, r.discord);
+                    checkStopped();
+                    audit("googlevideo: alternate-формы не прошли; оставлена форма по умолчанию (хостфейк)");
+                    }
+                }
+            videoStatus[0] = vo.describe();
+            if (gvOk) getSharedPreferences("adaptive_choice", MODE_PRIVATE).edit().putInt("gv_shape", gvShape[0]).putString("gv_net", currentTransport()).apply();
+            }
         // Always recheck: earlier candidate successes may no longer be valid after reinstall.
         boolean yPage = ops.check(ServiceSelector.Service.YOUTUBE);
         checkStopped();
@@ -1107,6 +1153,8 @@ import hev.htproxy.TProxyService;
                         ServicePlanner.tgVariant = savedTg >= 0 && savedTg <= 3 ? savedTg : 0;
                         int savedGw = currentTransport().equals(tgChoice.getString("gw_net", "")) ? tgChoice.getInt("gw_variant", 2) : 2;
                         ServicePlanner.gatewayVariant = savedGw >= 0 && savedGw <= 3 ? savedGw : 0;
+                        int savedGv = currentTransport().equals(tgChoice.getString("gv_net", "")) ? tgChoice.getInt("gv_shape", 0) : 0;
+                        ServicePlanner.googlevideoShape = savedGv >= 0 && savedGv <= 2 ? savedGv : 0;
                         }
                     cmd = ServicePlanner.build(dpi.getAbsolutePath(), 19993, v.youtube, v.discord);
                     detail = "Раздельный обход · проверяются страницы";

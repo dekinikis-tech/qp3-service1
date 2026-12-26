@@ -16,11 +16,13 @@ public class ServicePlannerTest {
         ServicePlanner.youtubeiMethod = 8;
         ServicePlanner.gatewayVariant = 0;
         ServicePlanner.tgVariant = 0;
+        ServicePlanner.googlevideoShape = 0;
     }
     @After public void restoreStatics() {
         ServicePlanner.youtubeiMethod = 8;
         ServicePlanner.gatewayVariant = 0;
         ServicePlanner.tgVariant = 0;
+        ServicePlanner.googlevideoShape = 0;
     }
 
     private static ArrayList<String> build() {
@@ -71,7 +73,7 @@ public class ServicePlannerTest {
         // sustained flows; the engine now measures hops per IP.
         ServicePlanner.gatewayVariant = 2;
         String seg = segment(build(), "gateway.discord.gg");
-        assertTrue(seg.contains("--ttl 3"));
+        assertTrue(seg.contains("--ttl 8"));
         assertTrue(seg.contains("--autottl 2:3-12"));
         ServicePlanner.youtubeiMethod = 9;
         String yi = segment(build(), "youtubei.googleapis.com");
@@ -121,6 +123,19 @@ public class ServicePlannerTest {
         String seg = segment(build(), "googlevideo.com");
         assertTrue(seg.contains("--fake-sni"));
         assertTrue(seg.contains("--autottl 1:3-12"));
+    }
+
+    @Test public void googlevideoShapesProduceDistinctGroups() {
+        // 96098: the startup A/B flips googlevideoShape; each
+        // shape must land in the FIRST googlevideo group.
+        ServicePlanner.googlevideoShape = 1;
+        assertTrue(segment(build(), "googlevideo.com").contains("-q1+s"));
+        ServicePlanner.googlevideoShape = 2;
+        String seg = segment(build(), "googlevideo.com");
+        assertTrue(seg.contains("-d35+s"));
+        assertFalse(seg.contains("--fake-sni"));
+        ServicePlanner.googlevideoShape = 0;
+        assertTrue(segment(build(), "googlevideo.com").contains("--fake-sni"));
     }
 
     @Test public void gatewayVariantsProduceDistinctGroups() {
