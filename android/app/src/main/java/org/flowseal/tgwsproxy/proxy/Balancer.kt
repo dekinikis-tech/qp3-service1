@@ -8,12 +8,14 @@ class Balancer {
     @Volatile var domains: List<String> = emptyList()
         private set
     private val dcToDomain = HashMap<Int, String>()
+    private val failedAt = HashMap<Pair<Int, String>, Long>()
 
     @Synchronized
     fun updateDomainsList(list: List<String>) {
         if (domains.sorted() == list.sorted()) return
         domains = list.toList()
         dcToDomain.clear()
+        failedAt.clear()
         if (domains.isEmpty()) return
         for (dc in MtConst.CF_DCS) dcToDomain[dc] = domains.random()
     }
@@ -26,13 +28,27 @@ class Balancer {
         return true
     }
 
-    /** The DC's current domain first, then the rest shuffled. */
+    /** Remember a failed domain for this DC (96089): without this
+     *  the fallback re-burned up to six 8s attempts per client
+     *  connection on the same dead domains - hundreds of tries
+     *  in the device journal, worsening the throttling. */
+    @Synchronized
+    fun markFailed(dc: Int, domain: String) {
+        failedAt[dc to domain] = System.nanoTime() / 1_000_000
+    }
+
+    /** Working domain first, then domains not failed recently
+     *  shuffled, recently failed ones last (90s cooldown). */
     @Synchronized
     fun domainsForDc(dc: Int): List<String> {
+        val now = System.nanoTime() / 1_000_000
+        val fresh = domains.filter { now - (failedAt[dc to it] ?: 0L) > 90_000L }
+        val stale = domains.filter { now - (failedAt[dc to it] ?: 0L) <= 90_000L }
         val current = dcToDomain[dc]
         val out = ArrayList<String>()
-        if (current != null) out.add(current)
-        for (d in domains.shuffled()) if (d != current) out.add(d)
+        if (current != null && current in fresh) out.add(current)
+        for (d in fresh.shuffled()) if (d != current) out.add(d)
+        out.addAll(stale.shuffled())
         return out
     }
 }

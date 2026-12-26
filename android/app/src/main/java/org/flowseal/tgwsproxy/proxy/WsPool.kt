@@ -22,7 +22,7 @@ class WsPool(private val ctx: ProxyContext) {
         const val MAX_AGE_MS = 120_000L
         const val CHECK_INTERVAL_MS = 5_000L
         const val REFILL_BACKOFF_INITIAL_MS = 1_000L
-        const val REFILL_BACKOFF_MAX_MS = 30_000L
+        const val REFILL_BACKOFF_MAX_MS = 180_000L
     }
 
     private data class Key(val dc: Int, val isMedia: Boolean, val isTest: Boolean) {

@@ -25,6 +25,17 @@ public class BalancerTest {
         assertEquals(other, b.domainsForDc(2).get(0));
     }
 
+    @Test public void failedDomainDemoted() {
+        Balancer b = new Balancer();
+        b.updateDomainsList(Arrays.asList("a.co.uk", "b.co.uk", "c.co.uk"));
+        b.updateDomainForDc(2, "a.co.uk");
+        b.markFailed(2, "a.co.uk");
+        List<String> order = b.domainsForDc(2);
+        assertEquals(3, order.size());
+        assertFalse("a.co.uk".equals(order.get(0)));
+        assertTrue(order.contains("a.co.uk"));
+    }
+
     @Test public void emptyPoolYieldsEmptyList() {
         Balancer b = new Balancer();
         assertTrue(b.domainsForDc(4).isEmpty());

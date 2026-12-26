@@ -87,7 +87,7 @@ class Bridge(
                             stats.plain80SocksSuccess.incrementAndGet()
                         } catch (e: Exception) { stats.plain80Failures.incrementAndGet() }
                     }
-                    if (candidateWs == null) plain80RetryAfter[dc] = now() + 10_000 else plain80RetryAfter.remove(dc)
+                    if (candidateWs == null) plain80RetryAfter[dc] = now() + 60_000 else plain80RetryAfter.remove(dc)
                 } finally { plain80Slots.release() }
             }
             val ws80 = candidateWs
@@ -204,6 +204,8 @@ class Bridge(
                 chosen = base
                 break
             } catch (e: Exception) {
+                ctx.balancer.markFailed(dc, base)
+                stats.wsErrors.incrementAndGet()
                 ProxyLog.w("[${client.label}] DC$dc$mediaTag CF proxy failed: ${errStr(e)}")
             }
         }

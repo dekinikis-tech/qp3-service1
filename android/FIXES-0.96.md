@@ -539,6 +539,16 @@ guard for the scheme), and `securityLevel()` compares `security` and
   172.217/142.251, CF 104.21/172.67 connect timeouts x16-28)
   while discord.com itself answered 200 - nothing desync-side
   survives a dead SYN; those paths recovered in other sessions.
+- 96088 journal follow-up -> 96089: via Xray the bridge now
+  fails at TLS (510x, SOCKS stage clean): connections establish
+  but no ServerHello arrives - ByeDPI buffers the 517-byte
+  hello while its upstream connect to DC/CF ranges stalls
+  (connect timeouts x50-68 in the dump). The startup probe had
+  passed variant 2 minutes earlier; by bridge time the ranges
+  were dead again. Attempts also stormed (147 tries to one DC
+  IP): Balancer now remembers failed CF domains per DC (90s
+  demotion), CF failures count into wsErrors, pool refill
+  backoff cap 30s->180s, plain80 retry-after 10s->60s.
 - `../test-app/`: separate-application TUN/DNS/TCP/TLS/HTTPS stage checker
   for the real third-party path. See `TESTING.md` for what it proves and
   what still needs a device on a carrier network (real apps, playback,
