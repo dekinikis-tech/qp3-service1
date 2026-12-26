@@ -11,24 +11,28 @@ import java.util.*;
     // probe in AdaptiveProbe (default 8 = #9, the proven fallback).
     static volatile int youtubeiMethod = 8;
     // Telegram relay desync variant, repaired against the final
-    // chain by VpnTunnelService (96086): 0=clean hostfake,
+    // chain by VpnTunnelService (96086): 0=template fake (96102),
     // 1=METHODS[8], 2=clean heavy cascade, 3=fake-overlap.
     static volatile int tgVariant = 0;
     // Discord gateway desync variant, repaired against the final
     // chain by VpnTunnelService (96085): 0=clean heavy cascade,
-    // 1=METHODS[8], 2=clean hostfake, 3=METHODS[7]. Default 2
-    // (96096): hostfake+autottl is the zapret-proven Discord shape.
-    // 96100 replaced it with a whole-hello fake (--fake 0): the
-    // journal showed instant resets on googlevideo and lost the
-    // sustained WS (true under segment hostfake in 96096-96099),
-    // so segment hostfake is restored as best-known. Fork binary
-    // check (96101): its fake path builds a segment copy with the
-    // SNI rewritten; --fake 0 whole-hello generation corrupts the
-    // stream instead of presenting a decoy record.
+    // 1=METHODS[8], 2=template fake (96102), 3=METHODS[7].
+    // Default 2. Upstream mechanics (desync.c get_tcp_fake): a
+    // FAKE part replaces its segment in the stream; with FM_ORIG
+    // the slice is a copy of the real hello with SNI rewritten
+    // (segment hostfake, 96096-96099: probes pass, app flows die
+    // at the server flight - the carrier reassembles and still
+    // extracts the blocked SNI). Without --fake-sni/--fake-tls-mod
+    // the slice comes from the prebuilt template hello instead:
+    // the reassembled hello then carries template bytes at the
+    // hostname position and no parseable blocked SNI. The clean
+    // template form never actually engaged on device before
+    // (96085-era groups were detached by embedded -Ku segments).
     static volatile int gatewayVariant = 2;
     // googlevideo desync shape, A/B-tested on the device at
-    // startup (96098): 0=hostfake delta1, 1=METHODS[8] disoob,
-    // 2=clean cascade. All shipped shapes stalled the fragment
+    // startup (96098): 0=template fake delta1 (96102),
+    // 1=METHODS[8] disoob, 2=clean cascade, 3=segment hostfake
+    // delta1. All shipped shapes stalled the fragment
     // probe at HTTP 200/0 bytes on different days; the phone
     // picks empirically and remembers per network type.
     static volatile int googlevideoShape = 0;
@@ -106,6 +110,17 @@ import java.util.*;
     static void addHostfakeGroup(ArrayList < String > out, String[] hosts, String autottl) {
         addGroupRaw(out, hosts, "--split", "0+h", "--fake", "0+he", "--fake-offset", "0+h", "--ttl", "3", "--fake-sni", "www.google.com", "--fake-tls-mod", "orig", "--autottl", autottl);
         }
+    // Template fake (96102): same segment geometry as the
+    // segment hostfake but WITHOUT --fake-sni/--fake-tls-mod, so
+    // the fake slice is taken from the prebuilt template hello
+    // (fork fake_tls) instead of an SNI-rewritten copy of the
+    // real hello. The DPI's reassembled ClientHello then has
+    // template bytes where the hostname sits; the server falls
+    // back to its default vhost (segment-hostfake handshakes
+    // already complete that way on device).
+    static void addTemplatefakeGroup(ArrayList < String > out, String[] hosts, String autottl) {
+        addGroupRaw(out, hosts, "--split", "0+h", "--fake", "0+he", "--fake-offset", "0+h", "--ttl", "4", "--autottl", autottl);
+        }
     // One desync shape per gateway variant (96090): applied to the
     // gateway hosts AND the whole DISCORD array. The 96089 journal
     // shows the handshake probe passing while app flows died
@@ -114,7 +129,7 @@ import java.util.*;
     // the variant it proves (sustained WS + sustained page bytes).
     static void addVariantGroup(ArrayList < String > out, String[] hosts, int variant) {
         if (variant == 1) addGroup(out, hosts, 8);
-        else if (variant == 2) addHostfakeGroup(out, hosts);
+        else if (variant == 2) addTemplatefakeGroup(out, hosts, "2:3-12");
         else if (variant == 3) addGroup(out, hosts, 7);
         else addGroupRaw(out, hosts, CASCADE_CLEAN);
         }
@@ -200,7 +215,8 @@ import java.util.*;
         // the specific hosts win first match.
         if (googlevideoShape == 1) addGroup(out, new String[] { "googlevideo.com" }, 8);
         else if (googlevideoShape == 2) addGroupRaw(out, new String[] { "googlevideo.com" }, CASCADE_CLEAN);
-        else addHostfakeGroup(out, new String[] { "googlevideo.com" }, "1:3-12");
+        else if (googlevideoShape == 3) addHostfakeGroup(out, new String[] { "googlevideo.com" }, "1:3-12");
+        else addTemplatefakeGroup(out, new String[] { "googlevideo.com" }, "1:3-12");
         addGroup(out, YOUTUBE, youtube < 0 ? 1 : youtube);
         addVariantGroup(out, DISCORD, gatewayVariant);
         // Telegram relay hosts (bridge pool SNI *.web.telegram.org
@@ -214,7 +230,7 @@ import java.util.*;
         else if (tgVariant == 2) addGroupRaw(out, TG_RELAY_HOSTS, CASCADE_CLEAN);
         else if (tgVariant == 3) addGroupRaw(out, TG_RELAY_HOSTS,
             "--split", "1", "--fake", "-1", "--fake-offset", "1", "--ttl", "8", "--fake-sni", "www.google.com", "--fake-tls-mod", "orig");
-        else addHostfakeGroup(out, TG_RELAY_HOSTS, "1:3-12");
+        else addTemplatefakeGroup(out, TG_RELAY_HOSTS, "1:3-12");
         // Telegram CF-relay domains (kws<dc>.<domain>) are NOT
         // pinned to a strong group here: the #9 disoob trial
         // (96083) still died mid-handshake with retransmit delays,

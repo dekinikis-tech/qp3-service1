@@ -73,8 +73,10 @@ public class ServicePlannerTest {
         // sustained flows; the engine now measures hops per IP.
         ServicePlanner.gatewayVariant = 2;
         String seg = segment(build(), "gateway.discord.gg");
-        assertTrue(seg.contains("--split 0+h"));
-        assertTrue(seg.contains("--ttl 3"));
+        // 96102: variant 2 is the template fake (no SNI rewrite).
+        assertTrue(seg.contains("--fake 0+he"));
+        assertFalse(seg.contains("--fake-sni"));
+        assertTrue(seg.contains("--ttl 4"));
         assertTrue(seg.contains("--autottl 2:3-12"));
         ServicePlanner.youtubeiMethod = 9;
         String yi = segment(build(), "youtubei.googleapis.com");
@@ -111,7 +113,7 @@ public class ServicePlannerTest {
 
     @Test public void discordMainGroupFollowsGatewayVariant() {
         ServicePlanner.gatewayVariant = 2;
-        assertTrue(segment(build(), "discord.com").contains("--fake-sni"));
+        assertTrue(segment(build(), "discord.com").contains("--fake 0+he"));
         ServicePlanner.gatewayVariant = 1;
         assertTrue(segment(build(), "discord.com").contains("-q1+s"));
         ServicePlanner.gatewayVariant = 0;
@@ -119,10 +121,11 @@ public class ServicePlannerTest {
     }
 
     @Test public void googlevideoGroupUsesHostfake() {
-        // 96097: disoob let the carrier reassemble the hello and
-        // kill video flows at ~1.5 KB; hostfake delta 1 instead.
+        // 96102: default shape 0 is the template fake delta 1
+        // (segment hostfake moved to shape 3, disoob was 96095).
         String seg = segment(build(), "googlevideo.com");
-        assertTrue(seg.contains("--fake-sni"));
+        assertTrue(seg.contains("--fake 0+he"));
+        assertFalse(seg.contains("--fake-sni"));
         assertTrue(seg.contains("--autottl 1:3-12"));
     }
 
@@ -136,12 +139,13 @@ public class ServicePlannerTest {
         assertTrue(seg.contains("-d35+s"));
         assertFalse(seg.contains("--fake-sni"));
         ServicePlanner.googlevideoShape = 0;
-        assertTrue(segment(build(), "googlevideo.com").contains("--fake-sni"));
-        // 96101: shape 3 (96100 full fake) removed; unknown
-        // values fall back to the segment hostfake.
+        assertTrue(segment(build(), "googlevideo.com").contains("--fake 0+he"));
+        assertFalse(segment(build(), "googlevideo.com").contains("--fake-sni"));
+        // 96102: shape 3 is the segment hostfake fallback.
         ServicePlanner.googlevideoShape = 3;
         String ff = segment(build(), "googlevideo.com");
         assertTrue(ff.contains("--split 0+h"));
+        assertTrue(ff.contains("--fake-sni"));
     }
 
     @Test public void gatewayVariantsProduceDistinctGroups() {
@@ -150,7 +154,7 @@ public class ServicePlannerTest {
         ServicePlanner.gatewayVariant = 1;
         assertTrue(segment(build(), "gateway.discord.gg").contains("-q1+s"));
         ServicePlanner.gatewayVariant = 2;
-        assertTrue(segment(build(), "gateway.discord.gg").contains("--fake-sni"));
+        assertTrue(segment(build(), "gateway.discord.gg").contains("--fake 0+he"));
         ServicePlanner.gatewayVariant = 3;
         String seg = segment(build(), "gateway.discord.gg");
         assertTrue(seg.contains("-d35+s"));
@@ -163,7 +167,7 @@ public class ServicePlannerTest {
         assertTrue(tg >= 0);
         assertTrue(tokens.get(tg).contains("pclead.co.uk"));
         assertTrue(tokens.get(tg).contains("nothingthere.co.uk"));
-        assertTrue(segment(tokens, "web.telegram.org").contains("--fake-sni"));
+        assertTrue(segment(tokens, "web.telegram.org").contains("--fake 0+he"));
         assertTrue(tg < tokens.indexOf("--ipset"));
     }
 
@@ -180,7 +184,7 @@ public class ServicePlannerTest {
 
     @Test public void telegramRelayVariantsProduceDistinctGroups() {
         ServicePlanner.tgVariant = 0;
-        assertTrue(segment(build(), "web.telegram.org").contains("--fake-sni"));
+        assertTrue(segment(build(), "web.telegram.org").contains("--fake 0+he"));
         ServicePlanner.tgVariant = 1;
         assertTrue(segment(build(), "web.telegram.org").contains("-q1+s"));
         ServicePlanner.tgVariant = 2;
@@ -189,7 +193,7 @@ public class ServicePlannerTest {
         String seg = segment(build(), "web.telegram.org");
         assertTrue(seg.contains("--split 1 --fake -1"));
         ServicePlanner.tgVariant = 7;
-        assertTrue(segment(build(), "web.telegram.org").contains("--fake-sni"));
+        assertTrue(segment(build(), "web.telegram.org").contains("--fake 0+he"));
     }
 
     @Test public void catchAllKeepsQuicUpgrade() {
