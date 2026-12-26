@@ -669,10 +669,10 @@ import hev.htproxy.TProxyService;
     // 46-55 KB (discord.com) and 1.3 KB (media) after passing
     // every small-hello probe. One attempt (96091): the second
     // retry only burned startup on throttled paths.
-    private boolean discordSustainedOk() {
+    private boolean discordSustainedOk(int timeoutMs) {
         if (stopping) return false;
         try(FastProbe.Group group = new FastProbe.Group()) {
-            return QuickStrategy.checkSustained(19991, "discord.com", "/", group, 40960, 15000);
+            return QuickStrategy.checkSustained(19991, "discord.com", "/", group, 40960, timeoutMs);
             } catch (Exception e) {
             return false;
             }
@@ -789,13 +789,21 @@ import hev.htproxy.TProxyService;
                 ServicePlanner.tgVariant = tgVariant[0];
                 String key = y + "|" + d + "|" + gwVariant[0] + "|" + yiVariant[0] + "|" + tgVariant[0];
                 if (key.equals(installedKey[0]) && bypass != null && bypass.isAlive()) return;
-                synchronized (lock) {
-                    checkStopped();
-                    ProcessTermination.stop(bypass, 2000);
-                    checkStopped();
-                    bypass = startDpi(ServicePlanner.build(engine, 19993, y, d));
+                // One retry (96094): a transient port-await failure
+                // here used to abort the whole verification with
+                // "Ошибка VPN" instead of reinstalling the engine.
+                boolean ready = false;
+                for (int attempt = 0; attempt < 2 && !ready; attempt++) {
+                    synchronized (lock) {
+                        checkStopped();
+                        ProcessTermination.stop(bypass, 2000);
+                        checkStopped();
+                        bypass = startDpi(ServicePlanner.build(engine, 19993, y, d));
+                        }
+                    ready = LocalEngine.await(bypass, 19993, 5000, () -> stopping);
+                    if (!ready && attempt == 0) audit("установка способа: движок DPI не открыл порт с первой попытки, повтор");
                     }
-                if (!LocalEngine.await(bypass, 19993, 5000, () -> stopping)) throw new IOException("Движок DPI не открыл локальный порт");
+                if (!ready) throw new IOException("Движок DPI не открыл локальный порт");
                 activePair[ 0] = y;
                 activePair[ 1] = d;
                 installedKey[0] = key;
@@ -928,7 +936,7 @@ import hev.htproxy.TProxyService;
                 }
             gwOk = gatewayFinalOk();
             gwWs = gwOk && wsSustainedOk();
-            dSus = gwOk && discordSustainedOk();
+            dSus = gwOk && discordSustainedOk(gwWs ? 8000 : 15000);
             int gwScore = (gwOk ? 1 : 0) + (gwWs ? 1 : 0) + (dSus ? 1 : 0);
             audit("Discord Gateway: вариант " + (ServicePlanner.gatewayVariant + 1) + ": 101=" + gwOk + ", устойчивый WS=" + gwWs + ", страница 40 КБ=" + dSus);
             if (gwScore > gwBestScore) {
@@ -1623,11 +1631,27 @@ import hev.htproxy.TProxyService;
                 Thread.sleep(2500);
                 if (nat64Network != null) {
                     android.net.ConnectivityManager ncm = (android.net.ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
-                    if (!nat64Prefix.equals(Nat64Android.findPrefix(ncm, nat64Network))) throw new IOException("Сеть NAT64 изменилась: перезапустите экстренный режим");
+                    String prefixNow = ncm == null ? null : Nat64Android.findPrefix(ncm, nat64Network);
+                    if (prefixNow != null && !prefixNow.equals(nat64Prefix)) {
+                        audit("мониторинг: префикс NAT64 изменился, перепривязка без остановки туннеля");
+                        nat64Prefix = prefixNow;
+                        }
                     }
                 if (directNetwork != null) {
                     android.net.ConnectivityManager cm = (android.net.ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
-                    if (cm == null || !directNetwork.equals(cm.getActiveNetwork())) throw new IOException("Сеть изменилась: перезапустите экстренный режим");
+                    android.net.Network activeNow = cm == null ? null : cm.getActiveNetwork();
+                    if (activeNow != null && !directNetwork.equals(activeNow)) {
+                        // Network handover (96094): a Wi-Fi <-> mobile
+                        // switch or an airplane-mode toggle used to
+                        // kill the tunnel outright. Rebind and keep
+                        // running degraded - the installed config was
+                        // tuned for the old network, but a live
+                        // degraded tunnel beats a dead one; full
+                        // re-selection still happens on reconnect.
+                        audit("мониторинг: сеть изменилась, перепривязка без остановки туннеля; для полной проверки способов переподключите VPN");
+                        directNetwork = activeNow;
+                        deadChainStreak = 0;
+                        }
                     }
                 if (!TProxyService.TProxyIsRunning()) throw new IOException(dpiMode ? "Экстренный режим остановился" : "Туннель или Xray остановился");
                 if (dpiMode && (bypass == null || !bypass.isAlive()) && !tryRestartBypass()) throw new IOException("Экстренный режим остановился");
@@ -1640,8 +1664,14 @@ import hev.htproxy.TProxyService;
                     // journals kept being copied mid-session before the
                     // shutdown dump existed, so snapshots are appended
                     // every monitor cycle while the tunnel runs.
-                    dumpLogTail(xaccess(), "XRAY-ACCESS", 12000);
-                    dumpLogTail(dpiLog(), "BYEDPI-DEBUG", 12000);
+                    // Periodic tails every ~2 min, not 30s (96094):
+                    // at 30s cadence the digests alone flooded the
+                    // journal the user has to copy. The shutdown
+                    // dump (40 KB) remains the detailed snapshot.
+                    if (monitorTick % 48 == 0) {
+                        dumpLogTail(xaccess(), "XRAY-ACCESS", 12000);
+                        dumpLogTail(dpiLog(), "BYEDPI-DEBUG", 12000);
+                        }
                     // Two independent control targets (96085): one
                     // blocked range (gstatic on the broken Wi-Fi)
                     // must not condemn the whole chain, and a dead

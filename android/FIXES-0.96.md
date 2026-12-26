@@ -606,6 +606,28 @@ guard for the scheme), and `securityLevel()` compares `security` and
   the youtubei hostfake trial triggers from a 3s first-answer
   (player rounds crawl at 2-8s even when the first byte is
   merely slow, not dead).
+- 96094 (objective audit fixes, no network guessing):
+  monitor no longer kills the tunnel on a network handover
+  (Wi-Fi <-> mobile, airplane toggle mid-session): it rebinds
+  to the new active network and keeps running degraded.
+  Periodic log digests move from every 30s to every ~2 min
+  (the shutdown dump stays the detailed snapshot) - the 30s
+  cadence flooded the journal the user copies. ops.install
+  retries the engine start once instead of aborting the
+  whole verification on a transient port-await failure.
+  Post-start diagnostics drop the two probeSocks page checks
+  and the YouTube image test (duplicates of the final-chain
+  verification; every dropped test was competing with real
+  app flows in the first minute), probeSocks removed, and
+  the body-read cap is max(minBody, 64 KB) instead of always
+  draining 256 KB on throttled links. Preliminary www
+  selection only tries methods 0-8 - 9-15 embed segments
+  that do not survive planner --hosts grouping, so they
+  measured a shape that never ships; the youtubei candidate
+  9 is now measured with the clean hostfake flags the
+  planner actually installs. TG self-check probes no longer
+  attempt the disabled fronting SNI. Discord sustained-page
+  probe gets 8s (not 15s) once sustained WS already passed.
 - `../test-app/`: separate-application TUN/DNS/TCP/TLS/HTTPS stage checker
   for the real third-party path. See `TESTING.md` for what it proves and
   what still needs a device on a carrier network (real apps, playback,

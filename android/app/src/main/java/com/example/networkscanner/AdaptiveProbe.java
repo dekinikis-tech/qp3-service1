@@ -15,7 +15,11 @@ import java.nio.charset.StandardCharsets;
         // planner regardless, so probing Discord to exhaustion only
         // hammered the carrier DPI and doubled startup time (96071
         // journal: selection consumed the full minute, startup 66s).
-        return ServiceSelector.select(ServicePlanner.METHODS.length, 4, 20000, (service, method, group) -> {
+        // Candidates 0-8 only (96094): methods 9-15 embed -Ku/-a
+        // segments that do not survive --hosts grouping in the
+        // shipped planner config, so selecting them measured an
+        // ephemeral shape that never ships.
+        return ServiceSelector.select(9, 4, 20000, (service, method, group) -> {
             // Discord's final method is pinned to #9 in the planner
             // and its probes only burn the budget (96071-96079: every
             // Discord probe timed out, startup ~45s). Skip the
@@ -96,7 +100,11 @@ import java.nio.charset.StandardCharsets;
         int port; try(ServerSocket s = new ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))) {
             port = s.getLocalPort(); }
         ArrayList<String> cmd = new ArrayList<>(Arrays.asList(binary, "--ip", "127.0.0.1", "--port", Integer.toString(port)));
-        Collections.addAll(cmd, ServicePlanner.METHODS[method]);
+        // Candidate 9 measured with the shape that ships (96094):
+        // the planner maps youtubeiMethod 9 to the clean hostfake
+        // group, not raw METHODS[9] with its -Ku segments.
+        if (method == 9) Collections.addAll(cmd, "--split", "0+h", "--fake", "0+he", "--fake-offset", "0+h", "--ttl", "4", "--fake-sni", "www.google.com", "--fake-tls-mod", "orig");
+        else Collections.addAll(cmd, ServicePlanner.METHODS[method]);
         Process child = new ProcessBuilder(cmd).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.to(new File("/dev/null"))).start();
         try {
             if (!LocalEngine.await(child, port, 800, cancelled)) return false;

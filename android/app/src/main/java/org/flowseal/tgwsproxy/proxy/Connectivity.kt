@@ -130,8 +130,8 @@ object Connectivity {
         val path = if (settings.forceTestDc) MtConst.WS_PATH_TEST else MtConst.WS_PATH
         return settings.dcRedirects.flatMap { (dc, ip) ->
             listOf(
-                Probe(dc, ip, wsDomains(dc, isMedia = false), path, secure = true, fronting = true),
-                Probe(dc, ip, wsDomains(dc, isMedia = true), path, secure = true, media = true, fronting = true),
+                Probe(dc, ip, wsDomains(dc, isMedia = false), path, secure = true),
+                Probe(dc, ip, wsDomains(dc, isMedia = true), path, secure = true, media = true),
             )
         }
     }
