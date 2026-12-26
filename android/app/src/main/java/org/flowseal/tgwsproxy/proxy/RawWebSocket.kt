@@ -203,7 +203,18 @@ class RawWebSocket private constructor(
                     raw.receiveBufferSize = socketBufferSize
                 } catch (_: Exception) {
                 }
-                raw.connect(InetSocketAddress(host, if (secure) 443 else 80), minOf(timeoutMs, 10_000))
+                val portNum = if (secure) 443 else 80
+                // Unresolved address for names (96091): InetSocketAddress(host, ..)
+                // resolves eagerly, so the Java SOCKS stack sent Xray the
+                // IP Android's resolver picked - and our own package
+                // bypasses the TUN, so that resolver is the carrier's
+                // direct DNS. In every mobile journal the bridge died
+                // at the TLS first flight on those IPs while the
+                // startup probe (hostname in the SOCKS request, Xray
+                // DoH resolves) passed minutes earlier. createUnresolved
+                // makes SOCKS carry the domain, exactly like the probe.
+                val addr = if (host.all { it.isDigit() || it == '.' }) InetSocketAddress(host, portNum) else InetSocketAddress.createUnresolved(host, portNum)
+                raw.connect(addr, minOf(timeoutMs, 10_000))
                 raw.soTimeout = timeoutMs
                 if (secure) {
                     stage = "tls"

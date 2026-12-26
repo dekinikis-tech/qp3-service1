@@ -206,7 +206,17 @@ class Bridge(
         for (base in ordered.take(6)) {
             val domain = "kws$dc.$base"
             try {
-                ws = RawWebSocket.connect(domain, domain, timeoutMs = 8_000, secure = !ctx.settings.disableSecure)
+                ws = RawWebSocket.connect(domain, domain, timeoutMs = 8_000, secure = !ctx.settings.disableSecure, failureObserver = { stage, error ->
+                    // Stage counters for CF too (96091): diagnostics
+                    // previously only saw pool stages, hiding whether
+                    // CF died at TLS or at the WS upgrade.
+                    when (stage) {
+                        "socks_tcp" -> stats.wsFailSocksTcp.incrementAndGet()
+                        "tls" -> stats.wsFailTls.incrementAndGet()
+                        "websocket" -> stats.wsFailUpgrade.incrementAndGet()
+                    }
+                    if (error is java.net.SocketTimeoutException) stats.wsFailTimeout.incrementAndGet()
+                })
                 chosen = base
                 break
             } catch (e: Exception) {

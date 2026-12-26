@@ -664,20 +664,18 @@ import hev.htproxy.TProxyService;
             return false;
             }
         }
-    // Sustained page transfer (96090): at least 48 KB of body must
+    // Sustained page transfer (96090): at least 40 KB of body must
     // actually arrive - app flows in the 96089 journal died at
     // 46-55 KB (discord.com) and 1.3 KB (media) after passing
-    // every small-hello probe.
+    // every small-hello probe. One attempt (96091): the second
+    // retry only burned startup on throttled paths.
     private boolean discordSustainedOk() {
-        for (int i = 0; i < 2; i++) {
-            if (stopping) return false;
-            try(FastProbe.Group group = new FastProbe.Group()) {
-                if (QuickStrategy.checkSustained(19991, "discord.com", "/", group, 49152, 12000)) return true;
-                } catch (Exception e) {
-                // one retry for a transient failure
-                }
+        if (stopping) return false;
+        try(FastProbe.Group group = new FastProbe.Group()) {
+            return QuickStrategy.checkSustained(19991, "discord.com", "/", group, 40960, 15000);
+            } catch (Exception e) {
+            return false;
             }
-        return false;
         }
     private boolean tgRelayFinalOk() {
         // Two relay bases per variant (96086): a single dead base
@@ -901,10 +899,11 @@ import hev.htproxy.TProxyService;
         // planner. Walk within a 45s budget, keep the best score.
         boolean gwOk = false, gwWs = false, dSus = false;
         int gwBestVariant = ServicePlanner.gatewayVariant, gwBestScore = -1;
+        boolean gwBestOk = false, gwBestWs = false, gwBestSus = false;
         long gwWalkStart = System.nanoTime();
         for (int gwStep = 0; gwStep < 4 && !stopping; gwStep++) {
             if (gwStep > 0) {
-                if (TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - gwWalkStart) > 45000) break;
+                if (TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - gwWalkStart) > 35000) break;
                 int next = nextGatewayVariant(ServicePlanner.gatewayVariant);
                 if (next < 0) break;
                 ServicePlanner.gatewayVariant = next;
@@ -917,10 +916,13 @@ import hev.htproxy.TProxyService;
             gwWs = gwOk && wsSustainedOk();
             dSus = gwOk && discordSustainedOk();
             int gwScore = (gwOk ? 1 : 0) + (gwWs ? 1 : 0) + (dSus ? 1 : 0);
-            audit("Discord Gateway: вариант " + (ServicePlanner.gatewayVariant + 1) + ": 101=" + gwOk + ", устойчивый WS=" + gwWs + ", страница 48 КБ=" + dSus);
+            audit("Discord Gateway: вариант " + (ServicePlanner.gatewayVariant + 1) + ": 101=" + gwOk + ", устойчивый WS=" + gwWs + ", страница 40 КБ=" + dSus);
             if (gwScore > gwBestScore) {
                 gwBestScore = gwScore;
                 gwBestVariant = ServicePlanner.gatewayVariant;
+                gwBestOk = gwOk;
+                gwBestWs = gwWs;
+                gwBestSus = dSus;
                 }
             if (gwOk && gwWs && dSus) break;
             }
@@ -929,10 +931,14 @@ import hev.htproxy.TProxyService;
             gwVariant[0] = gwBestVariant;
             ops.install(r.youtube, r.discord);
             checkStopped();
+            // No re-probe after reinstalling the best variant
+            // (96091): the walk already measured it; re-probing a
+            // throttled path only flaked the flags and added ~30s
+            // to startup in the 96090 journal (132s total).
+            gwOk = gwBestOk;
+            gwWs = gwBestWs;
+            dSus = gwBestSus;
             audit("Discord Gateway: оставлен вариант " + (gwBestVariant + 1) + " как лучший по сумме проверок (" + gwBestScore + "/3)");
-            gwOk = gatewayFinalOk();
-            gwWs = gwOk && wsSustainedOk();
-            dSus = gwOk && discordSustainedOk();
             }
         if (gwOk) getSharedPreferences("adaptive_choice", MODE_PRIVATE).edit().putInt("gw_variant", ServicePlanner.gatewayVariant).putString("gw_net", currentTransport()).apply();
         // Telegram relay TLS through the final chain (96086):
@@ -969,7 +975,7 @@ import hev.htproxy.TProxyService;
         // Only the YouTube keys are invalidated (96090): a flaky
         // page probe must not wipe the repaired TG/gateway shapes.
         if (!yPage) getSharedPreferences("adaptive_choice", MODE_PRIVATE).edit().remove("youtube").remove("youtubei").remove("at").remove("net").apply();
-        audit("Проверка итоговой пары через SOCKS Xray: YouTube " + (r.youtube < 0 ? "не выбран" : "#" + (r.youtube + 1) + " " + (yPage ? "страница отвечает" : "не подтверждён")) + " (youtubei " + (yiOk ? "отвечает" : "не подтверждён") + "), Discord " + (dPage ? "страница отвечает" : "не подтверждён") + " (Gateway WS " + (gwOk ? "101, вариант " + (ServicePlanner.gatewayVariant + 1) + ", устойчивый WS=" + gwWs + ", страница48КБ=" + dSus : "не подтверждён") + "); испытано пар: " + r.installs + ", максимум 6; видео YouTube: " + videoStatus[0] + "; голос не проверен");
+        audit("Проверка итоговой пары через SOCKS Xray: YouTube " + (r.youtube < 0 ? "не выбран" : "#" + (r.youtube + 1) + " " + (yPage ? "страница отвечает" : "не подтверждён")) + " (youtubei " + (yiOk ? "отвечает" : "не подтверждён") + "), Discord " + (dPage ? "страница отвечает" : "не подтверждён") + " (Gateway WS " + (gwOk ? "101, вариант " + (ServicePlanner.gatewayVariant + 1) + ", устойчивый WS=" + gwWs + ", страница40КБ=" + dSus : "не подтверждён") + "); испытано пар: " + r.installs + ", максимум 6; видео YouTube: " + videoStatus[0] + "; голос не проверен");
         if (r.youtube >= 0 && videoCache[0] != null && !videoCache[0].checked) audit("YouTube: страница по финальной цепочке отвечает, но видео не проверено (" + videoCache[0].stage + "); приложение YouTube не подтверждено");
         String control = ChainDiagnostics.check("https://www.gstatic.com/generate_204", 204, false, 19992, 0);
         checkStopped();

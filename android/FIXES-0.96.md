@@ -568,6 +568,21 @@ guard for the scheme), and `securityLevel()` compares `security` and
   selection aborts after 8 completions with zero passes
   (bad-window startup trim). A failed YouTube page probe no
   longer wipes tg/gw cached variants - only its own keys.
+- 96091 (from the 96090 journal: startup ballooned to 132s,
+  TG still dead on mobile with CF counters showing TLS-stage
+  deaths, Discord variant 2 passed sustained WS once while
+  the 48 KB page probe never did): RawWebSocket now connects
+  with an UNRESOLVED address for names, so the SOCKS request
+  carries the hostname and Xray's DoH resolves it - the exact
+  path the passing startup probe takes. Previously
+  InetSocketAddress(host, ..) resolved eagerly via Android
+  DNS, and our own package bypasses the TUN, so carrier DNS
+  IPs were dialed and died at the TLS first flight. CF
+  fallback failures now feed the stage counters (socks/tls/ws)
+  like the pool's. Discord walk trimmed: no re-probe after
+  reinstalling the best variant (flags kept from the walk),
+  sustained page probe is one 40 KB / 15s attempt, walk budget
+  35s.
 - `../test-app/`: separate-application TUN/DNS/TCP/TLS/HTTPS stage checker
   for the real third-party path. See `TESTING.md` for what it proves and
   what still needs a device on a carrier network (real apps, playback,
