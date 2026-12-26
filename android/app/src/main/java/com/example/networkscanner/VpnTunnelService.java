@@ -867,7 +867,7 @@ import hev.htproxy.TProxyService;
         // journal - the user-visible video-start delay). Trial
         // the clean hostfake shape in the real grouped config and
         // keep whichever answers faster; #9 stays the fallback.
-        if ((!yiOk || yiMs > 5000) && !stopping) {
+        if ((!yiOk || yiMs > 3000) && !stopping) {
             boolean hfKept = false;
             if (ServicePlanner.youtubeiMethod != 9 && TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - verifyStart) < 60000) {
                 ServicePlanner.youtubeiMethod = 9;
@@ -916,7 +916,7 @@ import hev.htproxy.TProxyService;
         long gwWalkStart = System.nanoTime();
         for (int gwStep = 0; gwStep < 4 && !stopping; gwStep++) {
             if (gwStep > 0) {
-                if (TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - gwWalkStart) > 35000
+                if (TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - gwWalkStart) > 50000
                         || TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - verifyStart) > 75000) break;
                 int next = nextGatewayVariant(ServicePlanner.gatewayVariant);
                 if (next < 0) break;

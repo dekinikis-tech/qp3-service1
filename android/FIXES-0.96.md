@@ -593,6 +593,19 @@ guard for the scheme), and `securityLevel()` compares `security` and
   seconds-long dead window while app flows completed minutes
   later). Bridge CF attempts get a 10s handshake window for
   the slow-round carrier windows (rounds of 2-5s observed).
+- 96093 (hostfake TTL): the clean hostfake group's fake TTL
+  drops 8 -> 4. Evidence: in the 96090 final-chain walk the
+  hostfake gateway variant scored 101=false within seconds
+  while the plain disoob variant passed 101 + sustained WS in
+  the same window - with TTL 8 the decoy packet reaches the
+  nearby Cloudflare PoP (few hops from a mobile device) and
+  pollutes the server stream; TTL 4 still passes the
+  carrier-edge DPI but dies before the server. Discord walk
+  budget back to 50s (the extra variant must get its turn;
+  the 75s global cap from 96092 still bounds startup), and
+  the youtubei hostfake trial triggers from a 3s first-answer
+  (player rounds crawl at 2-8s even when the first byte is
+  merely slow, not dead).
 - `../test-app/`: separate-application TUN/DNS/TCP/TLS/HTTPS stage checker
   for the real third-party path. See `TESTING.md` for what it proves and
   what still needs a device on a carrier network (real apps, playback,

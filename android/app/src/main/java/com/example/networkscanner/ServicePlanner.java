@@ -66,8 +66,14 @@ import java.util.*;
     // ClientHello with decoy SNI spans the real SNI at the DPI
     // while its low TTL keeps it from the server, which then
     // reassembles the untouched real ClientHello.
+    // TTL is 4 (96093, was 8): with 8 the fake reached the
+    // carrier-nearby Cloudflare PoP on device and corrupted the
+    // handshake (hostfake scored 101=false in the 96090 walk
+    // while the plain disoob variant passed). DPI sits at the
+    // carrier edge (first hops); the server is farther - the
+    // fake must die between the two.
     static void addHostfakeGroup(ArrayList < String > out, String[] hosts) {
-        addGroupRaw(out, hosts, "--split", "0+h", "--fake", "0+he", "--fake-offset", "0+h", "--ttl", "8", "--fake-sni", "www.google.com", "--fake-tls-mod", "orig");
+        addGroupRaw(out, hosts, "--split", "0+h", "--fake", "0+he", "--fake-offset", "0+h", "--ttl", "4", "--fake-sni", "www.google.com", "--fake-tls-mod", "orig");
         }
     // One desync shape per gateway variant (96090): applied to the
     // gateway hosts AND the whole DISCORD array. The 96089 journal
