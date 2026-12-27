@@ -1312,7 +1312,13 @@ import hev.htproxy.TProxyService;
             videoPair[1] = r.discord;
             boolean gvOk = vo.checked && (vo.ok || vo.code >= 400);
             audit("Проверка видео (googlevideo: " + gvName.get() + "): " + vo.describe());
-            if (vo.checked && !gvOk) {
+            // Battery runs unless the initial probe is a checked
+            // pass (96111): the old `vo.checked && !gvOk` guard let
+            // one transient SocketException window (96110 journal:
+            // the whole 19992 leg resetting for ~45 s) skip every
+            // candidate - the rcvbuf shape went unmeasured for the
+            // third time, behind a different guard each time.
+            if (!gvOk) {
                 for (int cand : new int[] { 4, 2, 1, 3 }) {
                     if (cand == gvShape[0] || stopping) continue;
                     if (TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - verifyStart) > 150000) break;
