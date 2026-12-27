@@ -692,6 +692,19 @@ import hev.htproxy.TProxyService;
             return false;
             }
         }
+    // Media sustained transfer (96107 audit): the walk scored
+    // 101 + WS + 40 KB page, but the 96105 final-chain diagnostic
+    // timed out reading the sticker GIF body while the walk
+    // reported 3/3 - media.discordapp.net shares the variant
+    // group, so the walk must measure it too.
+    private boolean discordMediaOk() {
+        if (stopping) return false;
+        try(FastProbe.Group group = new FastProbe.Group()) {
+            return QuickStrategy.checkSustained(19991, "media.discordapp.net", "/stickers/1216467563744198836.gif", group, 65536, 5000);
+            } catch (Exception e) {
+            return false;
+            }
+        }
     private boolean tgRelayFinalOk() {
         // Two relay bases per variant (96086): a single dead base
         // must not condemn a working desync shape.
@@ -838,6 +851,16 @@ import hev.htproxy.TProxyService;
                 activePair[ 0] = y;
                 activePair[ 1] = d;
                 installedKey[0] = key;
+                // Video verdicts are per installed config (96107
+                // audit): the check() cache key is only the (y,d)
+                // pair, so reinstalling under a changed variant
+                // holder (yi/gw/tg/gv) must invalidate it, or the
+                // final recheck replays a verdict measured under
+                // a different engine config (A/B winner contradicted
+                // by the stale selector-phase cache).
+                videoCache[0] = null;
+                videoPair[0] = -2;
+                videoPair[1] = -2;
                 }
             public boolean check(ServiceSelector.Service service) throws Exception {
                 checkStopped();
@@ -951,7 +974,7 @@ import hev.htproxy.TProxyService;
         // planner. Walk within a 45s budget, keep the best score.
         boolean gwOk = false, gwWs = false, dSus = false;
         int gwBestVariant = ServicePlanner.gatewayVariant, gwBestScore = -1;
-        boolean gwBestOk = false, gwBestWs = false, gwBestSus = false;
+        boolean gwBestOk = false, gwBestWs = false, gwBestSus = false, gwBestMedia = false;
         long gwWalkStart = System.nanoTime();
         for (int gwStep = 0; gwStep < 3 && !stopping; gwStep++) {
             if (gwStep > 0) {
@@ -975,16 +998,18 @@ import hev.htproxy.TProxyService;
             // ~200 ms (64 KB page probe), so the 8s cap only burns
             // on dead variants.
             boolean gwSus = gwOk && discordSustainedOk(5000);
-            int gwScore = (gwOk ? 1 : 0) + (gwWs ? 1 : 0) + (gwSus ? 1 : 0);
-            audit("Discord Gateway: вариант " + (ServicePlanner.gatewayVariant + 1) + ": 101=" + gwOk + ", устойчивый WS=" + gwWs + ", страница40КБ=" + gwSus);
+            boolean gwMedia = gwOk && discordMediaOk();
+            int gwScore = (gwOk ? 1 : 0) + (gwWs ? 1 : 0) + (gwSus ? 1 : 0) + (gwMedia ? 1 : 0);
+            audit("Discord Gateway: вариант " + (ServicePlanner.gatewayVariant + 1) + ": 101=" + gwOk + ", устойчивый WS=" + gwWs + ", страница40КБ=" + gwSus + ", медиа64КБ=" + gwMedia);
             if (gwScore > gwBestScore) {
                 gwBestScore = gwScore;
                 gwBestVariant = ServicePlanner.gatewayVariant;
                 gwBestOk = gwOk;
                 gwBestWs = gwWs;
                 gwBestSus = gwSus;
+                gwBestMedia = gwMedia;
                 }
-            if (gwScore == 3) break;
+            if (gwScore == 4) break;
             }
         if (!stopping && ServicePlanner.gatewayVariant != gwBestVariant) {
             ServicePlanner.gatewayVariant = gwBestVariant;
@@ -998,10 +1023,11 @@ import hev.htproxy.TProxyService;
             gwOk = gwBestOk;
             gwWs = gwBestWs;
             dSus = gwBestSus;
-            audit("Discord Gateway: оставлен вариант " + (gwBestVariant + 1) + " как лучший по сумме проверок (" + gwBestScore + "/3)");
+            audit("Discord Gateway: оставлен вариант " + (gwBestVariant + 1) + " как лучший по сумме проверок (" + gwBestScore + "/4)");
             }
         dSus = gwBestSus;
         audit("Discord Gateway: страница 40 КБ по выбранному варианту: " + dSus);
+        audit("Discord Gateway: медиа 64 КБ по выбранному варианту: " + gwBestMedia);
         if (gwOk) getSharedPreferences("adaptive_choice", MODE_PRIVATE).edit().putInt("gw_variant", ServicePlanner.gatewayVariant).putString("gw_net", currentTransport()).apply();
         // Telegram relay TLS through the final chain (96086):
         // every shape died at recv=517 in the 96085 journal, so
@@ -1009,8 +1035,15 @@ import hev.htproxy.TProxyService;
         // config and remember the winner for this network type.
         boolean tgOk = tgRelayFinalOk();
         int tgTry = 0;
-        while (!tgOk && !stopping && tgTry < 2 && TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - verifyStart) < 110000) {
-            int next = ServicePlanner.tgVariant == 1 ? 0 : ServicePlanner.tgVariant == 0 ? 2 : -1;
+        // Order 0 -> 2 -> 1 (96107 audit): the old ternary
+        // (1->0, 0->2, else stop) never reached variant 1 from
+        // the default 0, so the disoob relay shape went untried
+        // on every fresh install.
+        int[] tgOrder = { 0, 2, 1 };
+        while (!tgOk && !stopping && tgTry < 3 && TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - verifyStart) < 110000) {
+            int tgIdx = -1;
+            for (int i = 0; i < tgOrder.length; i++) if (tgOrder[i] == ServicePlanner.tgVariant) tgIdx = i;
+            int next = tgIdx >= 0 && tgIdx + 1 < tgOrder.length ? tgOrder[tgIdx + 1] : -1;
             if (next < 0) break;
             ServicePlanner.tgVariant = next;
             tgVariant[0] = next;
@@ -1052,6 +1085,12 @@ import hev.htproxy.TProxyService;
                     vo = VideoFragmentProbe.probe(19992);
                     }
                 }
+            // Seed the check() cache with the verdict measured
+            // under the shape installed right now (96107): the
+            // final recheck must replay this shape's result.
+            videoCache[0] = vo;
+            videoPair[0] = r.youtube;
+            videoPair[1] = r.discord;
             boolean gvOk = vo.checked && (vo.ok || vo.code >= 400);
             audit("Проверка видео (googlevideo: " + gvName.get() + "): " + vo.describe());
             if (vo.checked && !gvOk) {
@@ -1075,6 +1114,9 @@ import hev.htproxy.TProxyService;
                         vo = VideoFragmentProbe.probe(19992);
                         }
                     audit("Проверка видео (googlevideo: " + gvName.get() + "): " + vo.describe());
+                    videoCache[0] = vo;
+                    videoPair[0] = r.youtube;
+                    videoPair[1] = r.discord;
                     if (vo.checked && (vo.ok || vo.code >= 400)) { gvOk = true; break; }
                     // Unchecked (probe error): keep trying the
                     // other shapes - one bad install must not end

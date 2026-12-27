@@ -107,11 +107,15 @@ final class VideoFragmentProbe {
     private static final String MOBILE_WATCH_URL = "https://m.youtube.com/watch?v=dQw4w9WgXcQ";
     private static final String TV_UA = "Mozilla/5.0 (SMART-TV; Linux; Tizen 5.0) AppleWebkit/605.1.15 (KHTML, like Gecko) SamsungBrowser/4.0 TV Safari/605.1.15";
     private static final String ANDROID_UA = "com.google.android.youtube/19.47.53 (Linux; U; Android 11) gzip";
-    // Extra probe attempts (mobile-client page, TV-client page) are spent at
-    // most twice per app process: pair verification re-probes per candidate
-    // pair, and the multi-attempt fallback must not multiply worst-case
-    // startup latency. Later probes use the single desktop attempt only.
-    private static int extraAttemptsLeft = 2;
+    // Extra probe attempts (mobile-client page, TV-client page) share
+    // one per-process budget so multi-attempt fallbacks cannot multiply
+    // worst-case startup latency without bound. 96107 audit: the old
+    // budget of 2 was spent by the selector-phase probes, leaving every
+    // googlevideo A/B candidate desktop-only - i.e. judged on the SABR
+    // 403 artifact instead of a real fragment. 6 covers the selector
+    // (<=2 probes) plus the A/B initial and candidate probes; extras
+    // only run when the desktop attempt already failed.
+    private static int extraAttemptsLeft = 6;
 
     private static FragmentResult fetchFragment(String url, Proxy proxy, String cookie, boolean ranged, String ua, String referer) throws IOException {
         HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection(proxy);
