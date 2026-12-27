@@ -61,8 +61,9 @@ public class ServicePlannerTest {
         int yi = indexOfToken(tokens, "youtubei.googleapis.com");
         assertTrue(yi > 0);
         assertTrue(tokens.indexOf("-Ku") >= 0 && tokens.indexOf("-Ku") < yi);
-        int qu = tokens.indexOf("--quic-upgrade");
+        int qu = tokens.indexOf("-Kq");
         assertTrue(qu >= 0 && qu < yi);
+        assertFalse(tokens.contains("--quic-upgrade"));
         // Both voice ranges present before the youtubei group.
         assertTrue(tokens.contains("19294-19344"));
         assertTrue(tokens.contains("50000-60000"));
@@ -212,9 +213,13 @@ public class ServicePlannerTest {
         assertTrue(segment(build(), "web.telegram.org").contains("--fake 0+ne"));
     }
 
-    @Test public void catchAllKeepsQuicUpgrade() {
+    @Test public void catchAllRelaysQuicPlain() {
+        // 96114: QUIC to 443 relays plain through the -Kq group; the
+        // v2 upgrade decoy is gone (carrier QUIC passage untested
+        // before because the local Xray decoy intercepted first).
         ArrayList<String> tokens = build();
-        assertTrue(tokens.contains("--quic-upgrade"));
+        assertTrue(tokens.contains("-Kq"));
+        assertFalse(tokens.contains("--quic-upgrade"));
         assertTrue(tokens.lastIndexOf("--tlsrec") > tokens.indexOf("--ipset"));
     }
 }

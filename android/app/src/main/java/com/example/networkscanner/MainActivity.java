@@ -2030,19 +2030,19 @@ public class MainActivity extends Activity {
                 cfg = new JSONObject(data.toString("UTF-8"));
                 }
             if (prefs.getBoolean("dpi_ipv4_only", true)) cfg.getJSONObject("dns").put("queryStrategy", "UseIPv4");
-            // UDP/443 is redirected to a tiny local responder (tools
-            // thread in VpnTunnelService) that instantly answers with
-            // junk, so QUIC-preferring apps fail the handshake fast and
-            // fall back to TCP instead of waiting out carrier timeouts
-            // (96069 journal: YouTube app works but every video start
-            // stalls ~5s). ByeDPI's --quic-upgrade group stays as the
-            // second layer for anything the local rule misses.
-            cfg.getJSONArray("outbounds").put(new JSONObject().put("tag", "quic-decoy").put("protocol", "freedom").put("settings", new JSONObject().put("redirect", "127.0.0.1:14444")));
-            JSONObject route = cfg.getJSONObject("routing");
-            JSONArray prior = route.getJSONArray("rules"), rules = new JSONArray();
-            rules.put(new JSONObject().put("type", "field").put("inboundTag", new JSONArray().put("tun-socks")).put("network", "udp").put("port", "443").put("outboundTag", "quic-decoy"));
-            for (int i = 0; i < prior.length(); i ++) rules.put(prior.get(i));
-            route.put("rules", rules);
+            // 96114: QUIC is NOT decoyed anymore. The old local rule
+            // redirected every UDP/443 packet to a junk responder so
+            // QUIC-preferring apps fell back to TCP fast - but on this
+            // carrier the TCP/TLS path itself is dead (server flight
+            // truncated at ~1.5 KB on googlevideo/discord media under
+            // every desync shape, 96109-96113 journals), while whether
+            // the carrier passes QUIC Initials at all was never tested
+            // (the local rule intercepted them first; the 96069-era
+            // "QUIC stalls" were this same local decoy). UDP/443 now
+            // relays plain through the engine's -Kq group
+            // (ServicePlanner). If the carrier blackholes UDP/443 the
+            // apps fall back to TCP on their own after QUIC timeout -
+            // no worse than the dead TCP-only status quo.
             try(FileOutputStream out = new FileOutputStream(f)) {
                 out.write(cfg.toString().getBytes(StandardCharsets.UTF_8));
                 out.getFD().sync();
@@ -2056,7 +2056,7 @@ public class MainActivity extends Activity {
                 vpnRequestPending = false; if (!VpnTunnelService.active && VpnTunnelService.state.equals("Подключение…") && "LOCAL_DPI".equals(VpnTunnelService.selectedKey)) {
                     VpnTunnelService.state = "Ошибка VPN"; VpnTunnelService.selectedKey = ""; VpnTunnelService.detail = "Экстренный режим не запустился"; new File(getCacheDir(), "vpn-config.json").delete(); }
                 }, 3000);
-            journal("Экстренный режим: " + (selectedEmergencyProfile < 0 ? "умный подбор" : "вариант " + (selectedEmergencyProfile + 1) + " · " + ScoutProfiles.NAMES[ selectedEmergencyProfile]) + "; UDP 443: локальный decoy-ответ, DNS " + (prefs.getBoolean("dpi_ipv4_only", true) ? "IPv4" : "режим по умолчанию") + ", удалённого VPN-сервера нет");
+            journal("Экстренный режим: " + (selectedEmergencyProfile < 0 ? "умный подбор" : "вариант " + (selectedEmergencyProfile + 1) + " · " + ScoutProfiles.NAMES[ selectedEmergencyProfile]) + "; UDP 443: QUIC через движок, DNS " + (prefs.getBoolean("dpi_ipv4_only", true) ? "IPv4" : "режим по умолчанию") + ", удалённого VPN-сервера нет");
             } catch (Exception e) {
             vpnRequestPending = false;
             VpnTunnelService.selectedKey = "";

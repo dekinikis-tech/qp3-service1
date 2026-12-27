@@ -1254,16 +1254,20 @@ import hev.htproxy.TProxyService;
         // was tried". 60s bounds the saved-variant retest plus up
         // to two installs at full handshake timeouts.
         long tgWalkStart = System.nanoTime();
-        // Order 0 -> 2 -> 1 (96107 audit): the old ternary
-        // (1->0, 0->2, else stop) never reached variant 1 from
-        // the default 0, so the disoob relay shape went untried
-        // on every fresh install.
-        int[] tgOrder = { 0, 2, 1 };
+        // Full order rebuilt from the current variant (96114): the
+        // old fixed {0,2,1} walk trapped at variant 1 (next=-1 =>
+        // break) and never tried variant 3 - the 96113 journal ran
+        // zero TG trials despite the own-budget gate. Current first
+        // (already probed above as tgOk), then 0,2,1,3 preference;
+        // tgTry<3 bounds installs to the three untried variants.
+        java.util.ArrayList < Integer > tgOrder = new java.util.ArrayList < > ();
+        tgOrder.add(ServicePlanner.tgVariant);
+        for (int v : new int[] { 0, 2, 1, 3 }) if (v != ServicePlanner.tgVariant) tgOrder.add(v);
+        int tgStep = 0;
         while (!tgOk && !stopping && tgTry < 3 && TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - tgWalkStart) < 60000) {
-            int tgIdx = -1;
-            for (int i = 0; i < tgOrder.length; i++) if (tgOrder[i] == ServicePlanner.tgVariant) tgIdx = i;
-            int next = tgIdx >= 0 && tgIdx + 1 < tgOrder.length ? tgOrder[tgIdx + 1] : -1;
-            if (next < 0) break;
+            tgStep++;
+            if (tgStep >= tgOrder.size()) break;
+            int next = tgOrder.get(tgStep);
             ServicePlanner.tgVariant = next;
             tgVariant[0] = next;
             tgTry++;

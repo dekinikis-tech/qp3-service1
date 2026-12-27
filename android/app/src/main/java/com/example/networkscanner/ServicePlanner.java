@@ -180,7 +180,11 @@ import java.util.*;
         // is unaffected.
         out.add("-Ku"); out.add("-V"); out.add("19294-19344"); out.add("-a"); out.add("6"); out.add("--auto"); out.add("none");
         out.add("-Ku"); out.add("-V"); out.add("50000-60000"); out.add("-a"); out.add("6"); out.add("--auto"); out.add("none");
-        out.add("-Kq"); out.add("--quic-upgrade"); out.add("--auto"); out.add("none");
+        // 96114: plain QUIC relay (see MainActivity): QUIC Initials
+        // to port 443 pass through unmodified instead of the v2
+        // upgrade decoy. The 96069-era local Xray rule + this decoy
+        // meant carrier QUIC passage was never actually tested.
+        out.add("-Kq"); out.add("-V"); out.add("443"); out.add("--auto"); out.add("none");
         // Evidence 2026-12-26 00:29 (96067 journal): when Discord stayed
         // unconfirmed, its hosts fell through to ByeDPI's catch-all group
         // with no desync at all; the carrier let TCP and the first server
