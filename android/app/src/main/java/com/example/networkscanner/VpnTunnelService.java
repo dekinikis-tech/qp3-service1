@@ -1002,7 +1002,7 @@ import hev.htproxy.TProxyService;
         boolean tgOk = tgRelayFinalOk();
         int tgTry = 0;
         while (!tgOk && !stopping && tgTry < 2 && TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - verifyStart) < 110000) {
-            int next = ServicePlanner.tgVariant == 0 ? 1 : ServicePlanner.tgVariant == 1 ? 2 : -1;
+            int next = ServicePlanner.tgVariant == 1 ? 0 : ServicePlanner.tgVariant == 0 ? 2 : -1;
             if (next < 0) break;
             ServicePlanner.tgVariant = next;
             tgVariant[0] = next;
@@ -1021,7 +1021,7 @@ import hev.htproxy.TProxyService;
         // empirically (cascade, then disoob) and remembers the
         // winner per network type. Only a checked probe flips.
         if (!stopping && r.youtube >= 0) {
-            java.util.function.Supplier<String> gvName = () -> gvShape[0] == 1 ? "disoob#9" : gvShape[0] == 2 ? "каскад" : gvShape[0] == 3 ? "хостфейк" : "темплейт";
+            java.util.function.Supplier<String> gvName = () -> gvShape[0] == 1 ? "disoob#9" : gvShape[0] == 2 ? "каскад" : gvShape[0] == 3 ? "хостфейк" : "fakedsplit";
             VideoFragmentProbe.Outcome vo;
             if (videoCache[0] != null && videoPair[0] == r.youtube && videoPair[1] == r.discord) {
                 vo = videoCache[0];
@@ -1040,7 +1040,10 @@ import hev.htproxy.TProxyService;
                     vo = VideoFragmentProbe.probe(19992);
                     audit("Проверка видео (googlevideo: " + gvName.get() + "): " + vo.describe());
                     if (vo.checked && (vo.ok || vo.code >= 400)) { gvOk = true; break; }
-                    if (!vo.checked) break;
+                    // Unchecked (probe error): keep trying the
+                    // other shapes - one bad install must not end
+                    // the A/B (96102 journal: SocketException on
+                    // the segment shape skipped cascade/disoob).
                     }
                 if (!gvOk && gvShape[0] != 3) {
                     gvShape[0] = 3;
