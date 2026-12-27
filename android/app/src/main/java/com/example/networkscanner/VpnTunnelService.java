@@ -1013,6 +1013,16 @@ import hev.htproxy.TProxyService;
             tgOk = tgRelayFinalOk();
             audit("Telegram relay: вариант " + (next + 1) + ": " + (tgOk ? "TLS отвечает" : "не подтверждён"));
             }
+        if (!tgOk && ServicePlanner.tgVariant != 0) {
+            // All gate probes failed: leave fakedsplit (variant 0)
+            // installed for the bridge anyway (96104 journal:
+            // relay flows moved more bytes under it than under
+            // the segment shapes the walk ends on).
+            ServicePlanner.tgVariant = 0;
+            tgVariant[0] = 0;
+            ops.install(r.youtube, r.discord);
+            checkStopped();
+            }
         if (tgOk) getSharedPreferences("adaptive_choice", MODE_PRIVATE).edit().putInt("tg_variant", ServicePlanner.tgVariant).putString("tg_net", currentTransport()).apply();
         audit("Telegram relay по финальной цепочке: " + (tgOk ? "отвечает (вариант " + (ServicePlanner.tgVariant + 1) + ")" : "ни один вариант не ответил; мост Telegram, вероятно, не подключится"));
         // Googlevideo shape A/B on the device (96098): the two
@@ -1021,7 +1031,7 @@ import hev.htproxy.TProxyService;
         // empirically (cascade, then disoob) and remembers the
         // winner per network type. Only a checked probe flips.
         if (!stopping && r.youtube >= 0) {
-            java.util.function.Supplier<String> gvName = () -> gvShape[0] == 1 ? "disoob#9" : gvShape[0] == 2 ? "каскад" : gvShape[0] == 3 ? "хостфейк" : "fakedsplit";
+            java.util.function.Supplier<String> gvName = () -> gvShape[0] == 1 ? "disoob#9" : gvShape[0] == 2 ? "каскад" : gvShape[0] == 3 ? "fakedsplit" : "хостфейк";
             VideoFragmentProbe.Outcome vo;
             if (videoCache[0] != null && videoPair[0] == r.youtube && videoPair[1] == r.discord) {
                 vo = videoCache[0];
@@ -1031,7 +1041,7 @@ import hev.htproxy.TProxyService;
             boolean gvOk = vo.checked && (vo.ok || vo.code >= 400);
             audit("Проверка видео (googlevideo: " + gvName.get() + "): " + vo.describe());
             if (vo.checked && !gvOk) {
-                for (int cand : new int[] { 3, 2, 1 }) {
+                for (int cand : new int[] { 2, 1, 3 }) {
                     if (cand == gvShape[0] || stopping) continue;
                     if (TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - verifyStart) > 150000) break;
                     gvShape[0] = cand;
@@ -1045,8 +1055,8 @@ import hev.htproxy.TProxyService;
                     // the A/B (96102 journal: SocketException on
                     // the segment shape skipped cascade/disoob).
                     }
-                if (!gvOk && gvShape[0] != 3) {
-                    gvShape[0] = 3;
+                if (!gvOk && gvShape[0] != 0) {
+                    gvShape[0] = 0;
                     ops.install(r.youtube, r.discord);
                     checkStopped();
                     audit("googlevideo: alternate-формы не прошли; оставлен сегментный хостфейк");

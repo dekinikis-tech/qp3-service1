@@ -36,7 +36,9 @@ import java.util.*;
     // hello follows untouched.
     static volatile int gatewayVariant = 2;
     // googlevideo desync shape, A/B-tested on the device at
-    // startup (96098): 0=fakedsplit+md5sig delta1 (96103),
+    // startup (96098): 0=segment hostfake delta1 (default,
+    // 96105: fakedsplit broke googlevideo even on Wi-Fi - TLS
+    // error probe - while scoring Discord gateway 3/3),
     // 1=METHODS[8] disoob, 2=clean cascade, 3=segment hostfake
     // delta1. All shipped shapes stalled the fragment
     // probe at HTTP 200/0 bytes on different days; the phone
@@ -221,8 +223,8 @@ import java.util.*;
         // the specific hosts win first match.
         if (googlevideoShape == 1) addGroup(out, new String[] { "googlevideo.com" }, 8);
         else if (googlevideoShape == 2) addGroupRaw(out, new String[] { "googlevideo.com" }, CASCADE_CLEAN);
-        else if (googlevideoShape == 3) addHostfakeGroup(out, new String[] { "googlevideo.com" }, "1:3-12");
-        else addFakedsplitGroup(out, new String[] { "googlevideo.com" }, "1:3-12");
+        else if (googlevideoShape == 3) addFakedsplitGroup(out, new String[] { "googlevideo.com" }, "1:3-12");
+        else addHostfakeGroup(out, new String[] { "googlevideo.com" }, "1:3-12");
         addGroup(out, YOUTUBE, youtube < 0 ? 1 : youtube);
         addVariantGroup(out, DISCORD, gatewayVariant);
         // Telegram relay hosts (bridge pool SNI *.web.telegram.org

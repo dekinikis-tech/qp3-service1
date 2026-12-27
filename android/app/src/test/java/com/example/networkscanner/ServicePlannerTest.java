@@ -121,10 +121,10 @@ public class ServicePlannerTest {
     }
 
     @Test public void googlevideoGroupUsesHostfake() {
-        // 96103: default shape 0 is fakedsplit+md5sig delta 1
-        // (segment hostfake is shape 3).
+        // 96105: default shape 0 is the segment hostfake again
+        // (fakedsplit is shape 3; it broke googlevideo/TLS).
         String seg = segment(build(), "googlevideo.com");
-        assertTrue(seg.contains("--fake 0+ne"));
+        assertTrue(seg.contains("--split 0+h"));
         assertTrue(seg.contains("--fake-sni"));
         assertTrue(seg.contains("--autottl 1:3-12"));
     }
@@ -139,13 +139,13 @@ public class ServicePlannerTest {
         assertTrue(seg.contains("-d35+s"));
         assertFalse(seg.contains("--fake-sni"));
         ServicePlanner.googlevideoShape = 0;
-        assertTrue(segment(build(), "googlevideo.com").contains("--fake 0+ne"));
+        assertTrue(segment(build(), "googlevideo.com").contains("--split 0+h"));
         assertTrue(segment(build(), "googlevideo.com").contains("--fake-sni"));
-        // 96102: shape 3 is the segment hostfake fallback.
+        // 96105: shape 3 is fakedsplit (kept for Discord/TG).
         ServicePlanner.googlevideoShape = 3;
         String ff = segment(build(), "googlevideo.com");
-        assertTrue(ff.contains("--split 0+h"));
-        assertTrue(ff.contains("--fake-sni"));
+        assertTrue(ff.contains("--fake 0+ne"));
+        assertTrue(ff.contains("hostfake"));
     }
 
     @Test public void gatewayVariantsProduceDistinctGroups() {
