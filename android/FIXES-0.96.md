@@ -824,3 +824,21 @@ One journal item worth keeping: the preliminary selection worked this time (YouT
 96110 journal: startup now survives bad installs (the tunnel came up and stayed up; gateway variant 3 = disoob+rcvbuf installed and evaluated 1/4 - 101 only - in a bad window, disoob kept at 2/4). But the googlevideo shape battery STILL never ran: the selector's page probe transient-failed so no video cache existed, the A/B initial probe then hit a ~45 s window where the whole Xray HTTP leg (19992) reset connections (control/page/video diagnostics all SocketException in the same window, Gateway API 206 mid-window, traffic flowing again minutes later - a carrier bad window, not an engine death), returned unchecked, and the `vo.checked && !gvOk` guard skipped all four candidates. The rcvbuf shape has now been blocked three times by three different guards (page-method requirement, b=1 parse error, unchecked-initial skip). In-session app traffic under the installed fallback disoob youtubei did flow (BYEDPI-DEBUG: 173 KB slow-reply rounds, ytimg 211 KB) - previews/feed path alive but slow; googlevideo unchanged (21 flows dead at recv=1554/1567).
 
 Fix: the candidate loop runs whenever the initial verdict is not a checked pass (`if (!gvOk)`), bounded by the existing 150 s verify budget and per-candidate settle-retry. Unchecked candidates simply don't break the loop; restore-to-shape-0 and cache seeding (96107) are unchanged. A transient reset window can degrade verdicts but can no longer skip the battery.
+
+### 96112 — googlevideo: пропущенная пара wssize (shape 5)
+Разбор ZapretDroid (MIT, ezxidze) показал: **seqovl у него — фейк.**
+`sendSplitWithSeqovl` на обычном `java.net.Socket` пишет тестовый
+сегмент с низким TTL и просто split'ит реальный hello — то же, что
+наш fork умеет из коробки. Настоящий seqovl описан только в
+bol-van/zapret (NFQUEUE, root) — не наш класс. Зато подтвердился
+второй механизм из workspace-режима Flowseal: `wssize` = маленькое
+окно приёма на момент ClientHello, чтобы серверный флайт обрезался
+и DPI не успевал его заблокировать; после первого полезного байта
+окно восстанавливается. Наш fork делает ровно это через
+`--rcvbuf 256:131072` (проверено дизассемблером), но shape 4 ставил
+rcvbuf на `METHODS[8]` (хостфейк), а не на чистый каскад — upstream
+пара это `wssize_fixer` + multidisorder. Добавил shape 5: чистый
+каскад (как shape 2) + rcvbuf; включён вторым в A/B (4,5,2,1,3).
+На устройстве 96110 shape 4 уже не «дохнет» (восстановление конфига
+работает), rcvbuf теперь измеряется. Discord-гейтвей пока без
+изменений.

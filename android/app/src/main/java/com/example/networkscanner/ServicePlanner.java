@@ -43,7 +43,10 @@ import java.util.*;
     // 96105: fakedsplit broke googlevideo even on Wi-Fi - TLS
     // error probe - while scoring Discord gateway 3/3),
     // 1=METHODS[8] disoob, 2=clean cascade, 3=fakedsplit,
-    // 4=segment hostfake + --rcvbuf (userspace wssize, 96108:
+    // 4=segment hostfake + --rcvbuf, 5=clean cascade + --rcvbuf
+    // (userspace wssize pair, 96108/96112: upstream youtube-ws
+    // is wssize_fixer + multidisorder; shapes 4/5 are its two
+    // fork-translatable halves):
     // upstream zapret-discord-youtube youtube-ws profile splits
     // the server flight so the DPI never sees a whole TLS record
     // on the return path; the fork's rcvbuf sets an initial
@@ -149,6 +152,15 @@ import java.util.*;
         else if (variant == 3) addGroupRaw(out, hosts, "-q1+s", "-s25+s", "-o5+s", "--rcvbuf", "256:131072");
         else addGroupRaw(out, hosts, CASCADE_CLEAN);
         }
+    // Flags + userspace-wssize rcvbuf appended (96112): the fork
+    // validates the initial window b in [256, 1048576] and the
+    // restore value <= 4194304 (handler disassembly, 96110).
+    static String[] withRcvbuf(String[] flags) {
+        String[] out = java.util.Arrays.copyOf(flags, flags.length + 2);
+        out[flags.length] = "--rcvbuf";
+        out[flags.length + 1] = "256:131072";
+        return out;
+        }
     static void addGroupRaw(ArrayList < String > out, String[] hosts, String... flags) {
         out.add("--hosts");
         out.add(":" + String.join(" ", hosts));
@@ -233,6 +245,7 @@ import java.util.*;
         if (googlevideoShape == 1) addGroup(out, new String[] { "googlevideo.com" }, 8);
         else if (googlevideoShape == 2) addGroupRaw(out, new String[] { "googlevideo.com" }, CASCADE_CLEAN);
         else if (googlevideoShape == 3) addFakedsplitGroup(out, new String[] { "googlevideo.com" }, "1:3-12");
+        else if (googlevideoShape == 5) addGroupRaw(out, new String[] { "googlevideo.com" }, withRcvbuf(CASCADE_CLEAN));
         else if (googlevideoShape == 4) addGroupRaw(out, new String[] { "googlevideo.com" },
             "--split", "0+h", "--fake", "0+he", "--fake-offset", "0+h", "--ttl", "3", "--fake-sni", "www.google.com", "--fake-tls-mod", "orig", "--autottl", "1:3-12", "--rcvbuf", "256:131072");
         else addHostfakeGroup(out, new String[] { "googlevideo.com" }, "1:3-12");

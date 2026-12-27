@@ -1289,7 +1289,7 @@ import hev.htproxy.TProxyService;
         // method, and the 96108 journal's sweep found no page
         // winner - which must not skip the shape battery again.
         if (!stopping) {
-            java.util.function.Supplier<String> gvName = () -> gvShape[0] == 1 ? "disoob#9" : gvShape[0] == 2 ? "каскад" : gvShape[0] == 3 ? "fakedsplit" : gvShape[0] == 4 ? "хостфейк+rcvbuf" : "хостфейк";
+            java.util.function.Supplier<String> gvName = () -> gvShape[0] == 1 ? "disoob#9" : gvShape[0] == 2 ? "каскад" : gvShape[0] == 3 ? "fakedsplit" : gvShape[0] == 4 ? "хостфейк+rcvbuf" : gvShape[0] == 5 ? "каскад+rcvbuf" : "хостфейк";
             VideoFragmentProbe.Outcome vo;
             if (videoCache[0] != null && videoCache[0].checked && videoPair[0] == r.youtube && videoPair[1] == r.discord) {
                 vo = videoCache[0];
@@ -1319,7 +1319,7 @@ import hev.htproxy.TProxyService;
             // candidate - the rcvbuf shape went unmeasured for the
             // third time, behind a different guard each time.
             if (!gvOk) {
-                for (int cand : new int[] { 4, 2, 1, 3 }) {
+                for (int cand : new int[] { 4, 5, 2, 1, 3 }) {
                     if (cand == gvShape[0] || stopping) continue;
                     if (TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - verifyStart) > 150000) break;
                     gvShape[0] = cand;
@@ -1479,7 +1479,7 @@ import hev.htproxy.TProxyService;
                         int savedGw = currentTransport().equals(tgChoice.getString("gw_net", "")) ? tgChoice.getInt("gw_variant", 2) : 2;
                         ServicePlanner.gatewayVariant = savedGw >= 0 && savedGw <= 3 ? savedGw : 0;
                         int savedGv = currentTransport().equals(tgChoice.getString("gv_net", "")) ? tgChoice.getInt("gv_shape", 0) : 0;
-                        ServicePlanner.googlevideoShape = savedGv >= 0 && savedGv <= 4 ? savedGv : 0;
+                        ServicePlanner.googlevideoShape = savedGv >= 0 && savedGv <= 5 ? savedGv : 0;
                         }
                     cmd = ServicePlanner.build(dpi.getAbsolutePath(), 19993, v.youtube, v.discord);
                     detail = "Раздельный обход · проверяются страницы";

@@ -154,6 +154,12 @@ public class ServicePlannerTest {
         assertTrue(rc.contains("--rcvbuf"));
         assertTrue(rc.contains("256:131072"));
         assertTrue(rc.contains("--fake-sni"));
+        // 96112: shape 5 = clean cascade (multidisorder half of
+        // upstream ws-disorder2) + rcvbuf (wssize half).
+        ServicePlanner.googlevideoShape = 5;
+        String rc5 = segment(build(), "googlevideo.com");
+        assertTrue(rc5.contains("--rcvbuf"));
+        assertTrue(rc5.contains("-d35+s"));
     }
 
     @Test public void gatewayVariantsProduceDistinctGroups() {
