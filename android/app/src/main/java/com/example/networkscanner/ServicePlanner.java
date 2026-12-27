@@ -39,8 +39,13 @@ import java.util.*;
     // startup (96098): 0=segment hostfake delta1 (default,
     // 96105: fakedsplit broke googlevideo even on Wi-Fi - TLS
     // error probe - while scoring Discord gateway 3/3),
-    // 1=METHODS[8] disoob, 2=clean cascade, 3=segment hostfake
-    // delta1. All shipped shapes stalled the fragment
+    // 1=METHODS[8] disoob, 2=clean cascade, 3=fakedsplit,
+    // 4=segment hostfake + --rcvbuf (userspace wssize, 96108:
+    // upstream zapret-discord-youtube youtube-ws profile splits
+    // the server flight so the DPI never sees a whole TLS record
+    // on the return path; the fork's rcvbuf sets an initial
+    // SO_RCVBUF and restores the rest value after ~2 KB).
+    // All ClientHello-only shapes stalled the fragment
     // probe at HTTP 200/0 bytes on different days; the phone
     // picks empirically and remembers per network type.
     static volatile int googlevideoShape = 0;
@@ -224,6 +229,8 @@ import java.util.*;
         if (googlevideoShape == 1) addGroup(out, new String[] { "googlevideo.com" }, 8);
         else if (googlevideoShape == 2) addGroupRaw(out, new String[] { "googlevideo.com" }, CASCADE_CLEAN);
         else if (googlevideoShape == 3) addFakedsplitGroup(out, new String[] { "googlevideo.com" }, "1:3-12");
+        else if (googlevideoShape == 4) addGroupRaw(out, new String[] { "googlevideo.com" },
+            "--split", "0+h", "--fake", "0+he", "--fake-offset", "0+h", "--ttl", "3", "--fake-sni", "www.google.com", "--fake-tls-mod", "orig", "--autottl", "1:3-12", "--rcvbuf", "1:131072");
         else addHostfakeGroup(out, new String[] { "googlevideo.com" }, "1:3-12");
         addGroup(out, YOUTUBE, youtube < 0 ? 1 : youtube);
         addVariantGroup(out, DISCORD, gatewayVariant);

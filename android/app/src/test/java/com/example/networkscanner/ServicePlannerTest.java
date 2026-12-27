@@ -146,6 +146,14 @@ public class ServicePlannerTest {
         String ff = segment(build(), "googlevideo.com");
         assertTrue(ff.contains("--fake 0+ne"));
         assertTrue(ff.contains("hostfake"));
+        // 96108: shape 4 = segment hostfake + userspace wssize
+        // (--rcvbuf b:rest), the upstream youtube-ws return-path
+        // segmentation mechanism for googlevideo.
+        ServicePlanner.googlevideoShape = 4;
+        String rc = segment(build(), "googlevideo.com");
+        assertTrue(rc.contains("--rcvbuf"));
+        assertTrue(rc.contains("1:131072"));
+        assertTrue(rc.contains("--fake-sni"));
     }
 
     @Test public void gatewayVariantsProduceDistinctGroups() {

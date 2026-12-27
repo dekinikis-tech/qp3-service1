@@ -918,6 +918,59 @@ import hev.htproxy.TProxyService;
             ops.install(r.youtube, r.discord);
             checkStopped();
             }
+        // Chain sweep (96108): the preliminary selection sometimes
+        // collapses entirely (96107 journal: every ephemeral direct
+        // probe timed out at the SOCKS-connect stage - the direct
+        // children resolve via the carrier DNS while the final
+        // chain resolves via Xray DoH and answered minutes later).
+        // Instead of one unverified fallback method, sweep methods
+        // through the final chain: page probe first, video gate
+        // only on a page pass, first full pass wins. This also
+        // revives the googlevideo A/B below, which needs r.youtube.
+        if (r.youtube < 0 && !stopping) {
+            int firstPageY = -1, winY = -1, sweptInstalls = 0;
+            for (int cand : new int[] { 1, 5, 2, 6, 0, 3, 4, 7, 8 }) {
+                if (stopping || TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - verifyStart) > 100000) break;
+                ops.install(cand, r.discord);
+                sweptInstalls++;
+                checkStopped();
+                boolean pageOk = false;
+                try (FastProbe.Group group = new FastProbe.Group()) {
+                    pageOk = QuickStrategy.check(19991, "www.youtube.com", group, 3500);
+                    } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw e;
+                    } catch (Exception e) {
+                    pageOk = false;
+                    }
+                checkStopped();
+                if (!pageOk) continue;
+                if (firstPageY < 0) firstPageY = cand;
+                VideoFragmentProbe.Outcome svo = VideoFragmentProbe.probe(19992);
+                if (!svo.checked) {
+                    Thread.sleep(600);
+                    checkStopped();
+                    if (bypass == null || !bypass.isAlive()) ops.install(cand, r.discord);
+                    svo = VideoFragmentProbe.probe(19992);
+                    }
+                checkStopped();
+                audit("Подбор по финальной цепочке: способ YouTube #" + (cand + 1) + " страницу подтверждает; видео: " + svo.describe());
+                videoCache[0] = svo;
+                videoPair[0] = cand;
+                videoPair[1] = r.discord;
+                if (svo.checked && (svo.ok || svo.code >= 400)) { winY = cand; break; }
+                }
+            int chosenY = winY >= 0 ? winY : firstPageY;
+            if (chosenY >= 0) {
+                if (activePair[0] != chosenY) {
+                    ops.install(chosenY, r.discord);
+                    checkStopped();
+                    }
+                r = new FinalChainSelector.Result(chosenY, r.discord, FinalChainSelector.Verdict.PASS, r.discordStatus, r.installs + sweptInstalls);
+                audit("Подбор по финальной цепочке: выбран способ YouTube #" + (chosenY + 1) + (winY >= 0 ? " (видео отвечает)" : " (страница отвечает; видео не подтвердилось ни у одного способа)"));
+                }
+            else audit("Подбор по финальной цепочке: ни один способ не подтвердил страницу YouTube");
+            }
         // youtubei through the FINAL chain (96085). On failure fall
         // back to method 9 in the real grouped config and forget
         // any cached selection for this network type.
@@ -976,15 +1029,22 @@ import hev.htproxy.TProxyService;
         int gwBestVariant = ServicePlanner.gatewayVariant, gwBestScore = -1;
         boolean gwBestOk = false, gwBestWs = false, gwBestSus = false, gwBestMedia = false;
         long gwWalkStart = System.nanoTime();
-        for (int gwStep = 0; gwStep < 3 && !stopping; gwStep++) {
+        // Full order, saved variant first, then 2/1/0/3 (96108):
+        // the old next-variant walk with a 3-step cap could skip
+        // fakedsplit entirely depending on the saved start (96107
+        // journal: saved 1 -> tried 1, 0, 3; variant 2 never ran).
+        // The time budgets below still bound the walk.
+        java.util.ArrayList < Integer > gwOrder = new java.util.ArrayList < > ();
+        gwOrder.add(ServicePlanner.gatewayVariant);
+        for (int v : new int[] { 2, 1, 0, 3 }) if (v != ServicePlanner.gatewayVariant) gwOrder.add(v);
+        for (int gwStep = 0; gwStep < gwOrder.size() && !stopping; gwStep++) {
             if (gwStep > 0) {
                 if (TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - gwWalkStart) > 35000
                         || TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - verifyStart) > 65000) break;
-                int next = nextGatewayVariant(ServicePlanner.gatewayVariant);
-                if (next < 0) break;
+                int next = gwOrder.get(gwStep);
                 ServicePlanner.gatewayVariant = next;
                 gwVariant[0] = next;
-                audit("Discord Gateway: пробую вариант шлюза " + (next + 1) + " в финальной цепочке (101 + устойчивый WS и трафик)");
+                audit("Discord Gateway: пробую вариант шлюза " + (next + 1) + " в финальной цепочке (101 + устойчивый WS, страница и медиа)");
                 ops.install(r.youtube, r.discord);
                 checkStopped();
                 }
@@ -1069,10 +1129,12 @@ import hev.htproxy.TProxyService;
         // Googlevideo shape A/B on the device (96098): the two
         // shipped shapes each stalled the fragment probe at
         // HTTP 200/0 bytes on different days, so the phone picks
-        // empirically (cascade, then disoob) and remembers the
+        // empirically (rcvbuf-hostfake first - the upstream
+        // youtube-ws return-path mechanism - then cascade, disoob,
+        // fakedsplit) and remembers the
         // winner per network type. Only a checked probe flips.
         if (!stopping && r.youtube >= 0) {
-            java.util.function.Supplier<String> gvName = () -> gvShape[0] == 1 ? "disoob#9" : gvShape[0] == 2 ? "каскад" : gvShape[0] == 3 ? "fakedsplit" : "хостфейк";
+            java.util.function.Supplier<String> gvName = () -> gvShape[0] == 1 ? "disoob#9" : gvShape[0] == 2 ? "каскад" : gvShape[0] == 3 ? "fakedsplit" : gvShape[0] == 4 ? "хостфейк+rcvbuf" : "хостфейк";
             VideoFragmentProbe.Outcome vo;
             if (videoCache[0] != null && videoCache[0].checked && videoPair[0] == r.youtube && videoPair[1] == r.discord) {
                 vo = videoCache[0];
@@ -1094,7 +1156,7 @@ import hev.htproxy.TProxyService;
             boolean gvOk = vo.checked && (vo.ok || vo.code >= 400);
             audit("Проверка видео (googlevideo: " + gvName.get() + "): " + vo.describe());
             if (vo.checked && !gvOk) {
-                for (int cand : new int[] { 2, 1, 3 }) {
+                for (int cand : new int[] { 4, 2, 1, 3 }) {
                     if (cand == gvShape[0] || stopping) continue;
                     if (TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - verifyStart) > 150000) break;
                     gvShape[0] = cand;
@@ -1235,7 +1297,7 @@ import hev.htproxy.TProxyService;
                         int savedGw = currentTransport().equals(tgChoice.getString("gw_net", "")) ? tgChoice.getInt("gw_variant", 2) : 2;
                         ServicePlanner.gatewayVariant = savedGw >= 0 && savedGw <= 3 ? savedGw : 0;
                         int savedGv = currentTransport().equals(tgChoice.getString("gv_net", "")) ? tgChoice.getInt("gv_shape", 0) : 0;
-                        ServicePlanner.googlevideoShape = savedGv >= 0 && savedGv <= 3 ? savedGv : 0;
+                        ServicePlanner.googlevideoShape = savedGv >= 0 && savedGv <= 4 ? savedGv : 0;
                         }
                     cmd = ServicePlanner.build(dpi.getAbsolutePath(), 19993, v.youtube, v.discord);
                     detail = "Раздельный обход · проверяются страницы";
