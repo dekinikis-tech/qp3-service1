@@ -148,13 +148,22 @@ final class VideoFragmentProbe {
         long started = System.nanoTime();
         if (lastFragmentUrl == null) return new Outcome(false, false, 0, -1, 0, "нет закэшированной ссылки на видео");
         Proxy proxy = new Proxy(Proxy.Type.HTTP, new InetSocketAddress("127.0.0.1", proxyPort));
-        FragmentResult r = fetchFragment(lastFragmentUrl, proxy, lastFragmentCookie, true, lastFragmentUa, lastFragmentReferer);
+        FragmentResult r;
+        try {
+            r = fetchFragment(lastFragmentUrl, proxy, lastFragmentCookie, true, lastFragmentUa, lastFragmentReferer);
+            } catch (IOException e) {
+            return new Outcome(true, false, 0, -1, elapsed(started), "запрос фрагмента видео (по закэшированной ссылке): ошибка " + e.getClass().getSimpleName());
+            }
         int code = r.code;
         long bytes = r.bytes;
         String stage = "запрос фрагмента видео (по закэшированной ссылке)" + (r.timedOut ? " (тайм-аут чтения)" : r.failed ? " (ошибка чтения)" : "");
         if (plainRetry && !videoOk(code, bytes)) {
-            FragmentResult plain = fetchFragment(lastFragmentUrl, proxy, lastFragmentCookie, false, lastFragmentUa, lastFragmentReferer);
-            if (plain.bytes > bytes || (plain.bytes == bytes && code < 0 && (plain.code == 200 || plain.code == 206))) {
+            FragmentResult plain = null;
+            try {
+                plain = fetchFragment(lastFragmentUrl, proxy, lastFragmentCookie, false, lastFragmentUa, lastFragmentReferer);
+                } catch (IOException ignored) {
+                }
+            if (plain != null && (plain.bytes > bytes || (plain.bytes == bytes && code < 0 && (plain.code == 200 || plain.code == 206)))) {
                 code = plain.code;
                 bytes = plain.bytes;
                 stage = "запрос фрагмента видео без диапазона (по закэшированной ссылке)" + (plain.timedOut ? " (тайм-аут чтения)" : plain.failed ? " (ошибка чтения)" : "");
