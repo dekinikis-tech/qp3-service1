@@ -906,3 +906,22 @@ TG-обход после фикса порядка выполнил пробы �
 SSLSocket с `protect()`), QUIC Version-Negotiation пакет напрямую
 и через цепочку. Следующий фикс выбирается по этим строкам, а не
 перебором форм.
+
+### 96116 — QUIC fake Initials + googlevideo shape 6 (hostfakesplit)
+Интернет-разбор под симптом «TLS-флайт обрезан на ~1561Б, QUIC не
+доходит»: 1) TSPU рвёт QUIC к googlevideo на серверном Initial
+(ServerHello) — клиентский Initial и ACK проходят, SH нет; plain
+QUIC relay мёртв по той же причине, что подтвердилось журналом
+96114. Рабочая схема сообщества: fake QUIC Initials перед
+настоящим (ByeDPIAndroid #267: `--proto=udp --pf=443 --udp-fake=10`
+на мобильных операторах; Zapret-Zen 3.1b7: quic_google fake
+repeats=10 autottl + quic_upgrade v2). Форк умеет ровно это:
+`-Kq -V 443 -a 10 --quic-rand` (randomize_quic_initial: рандомные
+CID и хвост каждого фейка). 2) Flowseal #17781 (МГТС): DPI
+научился распознавать fake,multisplit для googlevideo и режет
+видеопоток; лечение — отдельный hostfakesplit (фейк с чужим SNI).
+Наш shape 3 — тот же приём, но с md5sig, и на googlevideo давал
+быстрый TLS-ошибка; добавлен shape 6: полный hostfake-фейк
+без -S. Порядок A/B: 5,6,4,2,1,3. wssize=1 из zapret форком не
+воспроизводим (SO_RCVBUF клампится ядром ~2048, флайт 1561Б не
+режется) — поэтому ставка на QUIC-фейки и hostfakesplit.

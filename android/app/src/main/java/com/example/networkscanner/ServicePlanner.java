@@ -43,7 +43,9 @@ import java.util.*;
     // 96105: fakedsplit broke googlevideo even on Wi-Fi - TLS
     // error probe - while scoring Discord gateway 3/3),
     // 1=METHODS[8] disoob, 2=clean cascade, 3=fakedsplit,
-    // 4=segment hostfake + --rcvbuf, 5=clean cascade + --rcvbuf
+    // 4=segment hostfake + --rcvbuf, 5=clean cascade + --rcvbuf,
+    // 6=full-hello hostfake without md5sig (96116, Flowseal
+    // #17781 hostfakesplit analogue for googlevideo)
     // (userspace wssize pair, 96108/96112: upstream youtube-ws
     // is wssize_fixer + multidisorder; shapes 4/5 are its two
     // fork-translatable halves):
@@ -180,11 +182,16 @@ import java.util.*;
         // is unaffected.
         out.add("-Ku"); out.add("-V"); out.add("19294-19344"); out.add("-a"); out.add("6"); out.add("--auto"); out.add("none");
         out.add("-Ku"); out.add("-V"); out.add("50000-60000"); out.add("-a"); out.add("6"); out.add("--auto"); out.add("none");
-        // 96114: plain QUIC relay (see MainActivity): QUIC Initials
-        // to port 443 pass through unmodified instead of the v2
-        // upgrade decoy. The 96069-era local Xray rule + this decoy
-        // meant carrier QUIC passage was never actually tested.
-        out.add("-Kq"); out.add("-V"); out.add("443"); out.add("--auto"); out.add("none");
+        // 96116: QUIC fake Initials before the real packet (the
+        // 96114 plain relay went nowhere: TSPU tears QUIC at the
+        // server Initial/ServerHello for googlevideo - Flowseal
+        // #19083, prostoy23rus report - so plain QUIC dies too).
+        // Community-proven fork syntax (ByeDPIAndroid #267 Yota/MTS
+        // reports, Zapret-Zen QUIC scheme): 10 fake UDP packets
+        // with randomized QUIC CIDs/tails (--quic-rand, fork's
+        // randomize_quic_initial) desync the DPI's QUIC tracking;
+        // the real Initial follows untouched.
+        out.add("-Kq"); out.add("-V"); out.add("443"); out.add("-a"); out.add("10"); out.add("--quic-rand"); out.add("--auto"); out.add("none");
         // Evidence 2026-12-26 00:29 (96067 journal): when Discord stayed
         // unconfirmed, its hosts fell through to ByeDPI's catch-all group
         // with no desync at all; the carrier let TCP and the first server
@@ -249,6 +256,8 @@ import java.util.*;
         if (googlevideoShape == 1) addGroup(out, new String[] { "googlevideo.com" }, 8);
         else if (googlevideoShape == 2) addGroupRaw(out, new String[] { "googlevideo.com" }, CASCADE_CLEAN);
         else if (googlevideoShape == 3) addFakedsplitGroup(out, new String[] { "googlevideo.com" }, "1:3-12");
+        else if (googlevideoShape == 6) addGroupRaw(out, new String[] { "googlevideo.com" },
+            "--fake", "0+ne", "--fake-offset", "0", "--fake-sni", "www.google.com", "--fake-tls-mod", "hostfake", "--ttl", "4", "--autottl", "1:3-12");
         else if (googlevideoShape == 5) addGroupRaw(out, new String[] { "googlevideo.com" }, withRcvbuf(CASCADE_CLEAN));
         else if (googlevideoShape == 4) addGroupRaw(out, new String[] { "googlevideo.com" },
             "--split", "0+h", "--fake", "0+he", "--fake-offset", "0+h", "--ttl", "3", "--fake-sni", "www.google.com", "--fake-tls-mod", "orig", "--autottl", "1:3-12", "--rcvbuf", "256:131072");

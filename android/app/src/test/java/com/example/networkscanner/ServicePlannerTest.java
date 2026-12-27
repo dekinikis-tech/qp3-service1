@@ -161,6 +161,12 @@ public class ServicePlannerTest {
         String rc5 = segment(build(), "googlevideo.com");
         assertTrue(rc5.contains("--rcvbuf"));
         assertTrue(rc5.contains("-d35+s"));
+        // 96116: shape 6 = full-hello hostfake without md5sig.
+        ServicePlanner.googlevideoShape = 6;
+        String rc6 = segment(build(), "googlevideo.com");
+        assertTrue(rc6.contains("--fake 0+ne"));
+        assertTrue(rc6.contains("hostfake"));
+        assertTrue(rc6.contains("--autottl"));
     }
 
     @Test public void gatewayVariantsProduceDistinctGroups() {
@@ -219,6 +225,7 @@ public class ServicePlannerTest {
         // before because the local Xray decoy intercepted first).
         ArrayList<String> tokens = build();
         assertTrue(tokens.contains("-Kq"));
+        assertTrue(tokens.contains("--quic-rand"));
         assertFalse(tokens.contains("--quic-upgrade"));
         assertTrue(tokens.lastIndexOf("--tlsrec") > tokens.indexOf("--ipset"));
     }

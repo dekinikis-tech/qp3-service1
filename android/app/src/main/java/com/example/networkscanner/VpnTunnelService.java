@@ -1466,7 +1466,7 @@ import hev.htproxy.TProxyService;
         // method, and the 96108 journal's sweep found no page
         // winner - which must not skip the shape battery again.
         if (!stopping) {
-            java.util.function.Supplier<String> gvName = () -> gvShape[0] == 1 ? "disoob#9" : gvShape[0] == 3 ? "fakedsplit" : gvShape[0] == 4 ? "хостфейк+rcvbuf" : gvShape[0] == 5 ? "каскад+rcvbuf" : gvShape[0] == 2 ? "каскад" : "хостфейк";
+            java.util.function.Supplier<String> gvName = () -> gvShape[0] == 1 ? "disoob#9" : gvShape[0] == 3 ? "fakedsplit" : gvShape[0] == 4 ? "хостфейк+rcvbuf" : gvShape[0] == 5 ? "каскад+rcvbuf" : gvShape[0] == 6 ? "хостфейк-полный" : gvShape[0] == 2 ? "каскад" : "хостфейк";
             // Fresh mobile/TV probe attempts for the battery (96113):
             // the selector phase had spent the shared per-process
             // budget, so candidates were judged desktop-only.
@@ -1510,7 +1510,7 @@ import hev.htproxy.TProxyService;
                 // (4 measured dead on device in 96112), then the
                 // already-falsified shapes as time permits.
                 final long gvBatteryStart = System.nanoTime();
-                for (int cand : new int[] { 5, 4, 2, 1, 3 }) {
+                for (int cand : new int[] { 5, 6, 4, 2, 1, 3 }) {
                     if (cand == gvShape[0] || stopping) continue;
                     if (TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - gvBatteryStart) > 240000) break;
                     gvShape[0] = cand;
@@ -1670,7 +1670,7 @@ import hev.htproxy.TProxyService;
                         int savedGw = currentTransport().equals(tgChoice.getString("gw_net", "")) ? tgChoice.getInt("gw_variant", 2) : 2;
                         ServicePlanner.gatewayVariant = savedGw >= 0 && savedGw <= 3 ? savedGw : 0;
                         int savedGv = currentTransport().equals(tgChoice.getString("gv_net", "")) ? tgChoice.getInt("gv_shape", 0) : 0;
-                        ServicePlanner.googlevideoShape = savedGv >= 0 && savedGv <= 5 ? savedGv : 0;
+                        ServicePlanner.googlevideoShape = savedGv >= 0 && savedGv <= 6 ? savedGv : 0;
                         }
                     cmd = ServicePlanner.build(dpi.getAbsolutePath(), 19993, v.youtube, v.discord);
                     detail = "Раздельный обход · проверяются страницы";
