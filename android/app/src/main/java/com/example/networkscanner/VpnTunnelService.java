@@ -765,8 +765,9 @@ import hev.htproxy.TProxyService;
         Socket raw = new Socket();
         javax.net.ssl.SSLSocket ssl = null;
         try {
-            if (!protect(raw)) throw new IOException("protect failed");
-            raw.connect(new InetSocketAddress(InetAddress.getByName(host), 443), 8000);
+            InetAddress ip = InetAddress.getByName(host);
+            if (!protect(raw)) throw new IOException("protect отклонён");
+            raw.connect(new InetSocketAddress(ip, 443), 8000);
             ssl = (javax.net.ssl.SSLSocket) ((javax.net.ssl.SSLSocketFactory) javax.net.ssl.SSLSocketFactory.getDefault()).createSocket(raw, host, 443, false);
             ssl.setSoTimeout(10000);
             ssl.startHandshake();
@@ -840,7 +841,7 @@ import hev.htproxy.TProxyService;
             } catch (SocketTimeoutException e) {
             return "тайм-аут: " + stage + " за " + baselineMs(started) + " мс";
             } catch (Exception e) {
-            return "ошибка " + e.getClass().getSimpleName() + ": " + stage + " за " + baselineMs(started) + " мс";
+            return "ошибка " + e.getClass().getSimpleName() + (e.getMessage() != null ? " (" + e.getMessage() + ")" : "") + ": " + stage + " за " + baselineMs(started) + " мс";
             }
         }
     private String quicProbeReport(boolean direct) {
@@ -851,16 +852,23 @@ import hev.htproxy.TProxyService;
             socket = new DatagramSocket();
             if (direct && !protect(socket)) return "protect отклонён";
             socket.setSoTimeout(4000);
-            // Long-header packet with an unsupported version: any
-            // RFC-compliant QUIC server answers Version Negotiation.
-            // A response proves UDP/443 reachability end to end; a
-            // timeout localizes the drop to carrier or our chain.
-            byte[] pkt = new byte[32];
+            // Structurally complete 1200-byte Initial with an
+            // unsupported version (2): a compliant server answers
+            // Version Negotiation. The 96116 32-byte malformed
+            // packet was silently dropped - its timeouts proved
+            // nothing. A response now proves UDP/443 reachability
+            // end to end; a timeout localizes the drop.
+            byte[] pkt = new byte[1200];
             pkt[0] = (byte) 0xC0;
-            pkt[1] = 0x11; pkt[2] = 0x11; pkt[3] = 0x11; pkt[4] = 0x11;
+            pkt[1] = 0; pkt[2] = 0; pkt[3] = 0; pkt[4] = 2;
             pkt[5] = 8;
             for (int i = 0; i < 8; i++) pkt[6 + i] = (byte) (0xA0 + i);
-            pkt[14] = 0;
+            pkt[14] = 0; // SCID length
+            pkt[15] = 0; // token length varint
+            int lengthValue = pkt.length - 18 + 2;
+            pkt[16] = (byte) (0x40 | ((lengthValue >> 8) & 0x3F));
+            pkt[17] = (byte) (lengthValue & 0xFF);
+            // Packet number (2 bytes) and payload stay zero.
             socket.send(new DatagramPacket(pkt, pkt.length, ip, 443));
             byte[] resp = new byte[2048];
             DatagramPacket rp = new DatagramPacket(resp, resp.length);
@@ -966,10 +974,11 @@ import hev.htproxy.TProxyService;
         final String[] videoStatus = { "не проверялось" };
         detail = "Проверяю выбранные способы через Xray";
         updateNotification();
-        // Carrier-truth baseline before any chain trials (96115):
-        // protected sockets bypass the TUN, so these lines separate
-        // carrier blocking from our own chain breakage.
-        directBaselineAudit();
+        // Carrier-truth baseline (96115, moved 96117): runs before
+        // the googlevideo section below, when the TUN and protect()
+        // are established (at verifyAdaptiveFinal entry protect()
+        // still failed instantly - 96116 journal: direct fragment
+        // died with IOException after 2 ms).
         FinalChainSelector.Ops ops = new FinalChainSelector.Ops() {
             public boolean cancelled() {
                 return stopping || Thread.currentThread().isInterrupted();
@@ -1465,6 +1474,7 @@ import hev.htproxy.TProxyService;
         // the googlevideo group is independent of the YouTube page
         // method, and the 96108 journal's sweep found no page
         // winner - which must not skip the shape battery again.
+        directBaselineAudit();
         if (!stopping) {
             java.util.function.Supplier<String> gvName = () -> gvShape[0] == 1 ? "disoob#9" : gvShape[0] == 3 ? "fakedsplit" : gvShape[0] == 4 ? "хостфейк+rcvbuf" : gvShape[0] == 5 ? "каскад+rcvbuf" : gvShape[0] == 6 ? "хостфейк-полный" : gvShape[0] == 2 ? "каскад" : "хостфейк";
             // Fresh mobile/TV probe attempts for the battery (96113):

@@ -71,7 +71,12 @@ final class VideoFragmentProbe {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         byte[] buf = new byte[65536];
         int total = 0;
+        // Wall-clock cap (96117): a drip-fed page (bytes arriving
+        // just inside the per-read timeout) otherwise stretches
+        // one probe attempt without bound.
+        long deadline = System.nanoTime() + 25000000000L;
         while (total < max) {
+            if (System.nanoTime() > deadline) break;
             int n = in.read(buf, 0, Math.min(buf.length, max - total));
             if (n < 0) break;
             if (n == 0) continue;
@@ -147,7 +152,12 @@ final class VideoFragmentProbe {
             if (result.code == 200 || result.code == 206) {
                 try (InputStream in = c.getInputStream()) {
                     byte[] buf = new byte[65536];
+                    long fragDeadline = System.nanoTime() + 30000000000L;
                     while (result.bytes < RANGE_MAX) {
+                        if (System.nanoTime() > fragDeadline) {
+                            result.timedOut = true;
+                            break;
+                            }
                         int n = in.read(buf, 0, (int) Math.min(buf.length, RANGE_MAX - result.bytes));
                         if (n < 0) break;
                         if (n == 0) continue;

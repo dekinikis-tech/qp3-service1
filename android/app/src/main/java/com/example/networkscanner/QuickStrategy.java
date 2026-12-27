@@ -3,6 +3,7 @@ import java.io.*;
 import java.net.*;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
+import java.util.concurrent.TimeUnit;
 import javax.net.ssl.*;
 /** Short, bounded selection before VPN establishment; no credentials or fixed server IPs. */ final class QuickStrategy {
     interface Reporter {
@@ -313,10 +314,18 @@ import javax.net.ssl.*;
             out.write(("GET " + path + " HTTP/1.1\r\nHost: " + host + "\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n").getBytes(StandardCharsets.US_ASCII));
             out.flush();
             InputStream in = ssl.getInputStream();
+            // Wall-clock deadline (96117): per-read timeouts alone
+            // let a drip-fed headers/body (1 byte per few seconds,
+            // inside the per-read timeout) stretch one gateway
+            // variant scoring to 7+ minutes (96116 journal:
+            // startup 1217902 ms). The whole transfer is now
+            // bounded at ~3x the per-read timeout.
+            long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(Math.max(timeout * 3L, timeout + 10000L));
             ByteArrayOutputStream headers = new ByteArrayOutputStream();
             int state = 0;
             boolean complete = false;
             while (headers.size() < 32768) {
+                if (System.nanoTime() > deadline) return -1;
                 int c = in.read();
                 if (c < 0) return -1;
                 headers.write(c);
@@ -335,6 +344,7 @@ import javax.net.ssl.*;
             int got = 0;
             try {
                 while (got < minBytes) {
+                    if (System.nanoTime() > deadline) return got;
                     int n = in.read(buf, 0, Math.min(buf.length, minBytes - got));
                     if (n < 0) return got;
                     if (n == 0) continue;
