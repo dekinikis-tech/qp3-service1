@@ -244,6 +244,13 @@ final class VideoFragmentProbe {
         }
 
     static Outcome probe(int proxyPort) {
+        return probe(proxyPort, true);
+        }
+    // allowExtras=false (96118): selector/sweep checks judge on the
+    // desktop attempt only - the mobile/TV retries tripled the
+    // dead-network cost of every check (~63s in the 96116 journal)
+    // without changing verdicts there. The A/B battery keeps extras.
+    static Outcome probe(int proxyPort, boolean allowExtras) {
         long started = System.nanoTime();
         Proxy proxy = new Proxy(Proxy.Type.HTTP, new InetSocketAddress("127.0.0.1", proxyPort));
         Outcome best = attempt(proxy, WATCH_URL, USER_AGENT, started);
@@ -258,13 +265,13 @@ final class VideoFragmentProbe {
         // another chance.
         // Any one >=1MiB fragment through the chain is the proof; the
         // checked/ok rejection semantics are unchanged for failures.
-        if (extraAttemptsLeft > 0) {
+        if (allowExtras && extraAttemptsLeft > 0) {
             extraAttemptsLeft--;
             Outcome mobile = attempt(proxy, MOBILE_WATCH_URL, ANDROID_UA, started);
             if (mobile.ok || (!best.checked && mobile.checked)) best = mobile;
             }
         if (best.ok) return best;
-        if (extraAttemptsLeft > 0) {
+        if (allowExtras && extraAttemptsLeft > 0) {
             extraAttemptsLeft--;
             Outcome alt = attempt(proxy, WATCH_URL, TV_UA, started);
             if (alt.ok || (!best.checked && alt.checked) || (best.checked && alt.checked && alt.bytes > best.bytes)) best = alt;

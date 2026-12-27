@@ -766,6 +766,11 @@ import hev.htproxy.TProxyService;
         javax.net.ssl.SSLSocket ssl = null;
         try {
             InetAddress ip = InetAddress.getByName(host);
+            // Bind before protect (96118): DatagramSocket is
+            // auto-bound at creation and protect() worked for the
+            // QUIC probes; an unbound stream Socket() got
+            // protect()==false in the 96116/96117 journals.
+            raw.bind(new InetSocketAddress("0.0.0.0", 0));
             if (!protect(raw)) throw new IOException("protect отклонён");
             raw.connect(new InetSocketAddress(ip, 443), 8000);
             ssl = (javax.net.ssl.SSLSocket) ((javax.net.ssl.SSLSocketFactory) javax.net.ssl.SSLSocketFactory.getDefault()).createSocket(raw, host, 443, false);
@@ -1074,7 +1079,7 @@ import hev.htproxy.TProxyService;
                     // the page result stands but the journal says the video
                     // was not checked.
                     if (videoCache[0] == null || videoPair[0] != activePair[0] || videoPair[1] != activePair[1]) {
-                        videoCache[0] = VideoFragmentProbe.probe(19992);
+                        videoCache[0] = VideoFragmentProbe.probe(19992, false);
                         videoPair[0] = activePair[0];
                         videoPair[1] = activePair[1];
                         videoStatus[0] = videoCache[0].describe();
@@ -1168,14 +1173,14 @@ import hev.htproxy.TProxyService;
                     continue;
                     }
                 if (firstPageY < 0) firstPageY = cand;
-                VideoFragmentProbe.Outcome svo = VideoFragmentProbe.probe(19992);
+                VideoFragmentProbe.Outcome svo = VideoFragmentProbe.probe(19992, false);
                 if (!svo.checked) {
                     Thread.sleep(600);
                     checkStopped();
                     if (bypass == null || !bypass.isAlive()) {
                         try { ops.install(cand, r.discord); } catch (Exception reinstallFailure) { checkStopped(); audit("переустановка после смерти движка не удалась: " + reinstallFailure.getMessage()); }
                         }
-                    svo = VideoFragmentProbe.probe(19992);
+                    svo = VideoFragmentProbe.probe(19992, false);
                     }
                 checkStopped();
                 audit("Подбор по финальной цепочке: способ YouTube #" + (cand + 1) + " страницу подтверждает; видео: " + svo.describe());
@@ -1520,9 +1525,10 @@ import hev.htproxy.TProxyService;
                 // (4 measured dead on device in 96112), then the
                 // already-falsified shapes as time permits.
                 final long gvBatteryStart = System.nanoTime();
+                int gvUncheckedStreak = 0;
                 for (int cand : new int[] { 5, 6, 4, 2, 1, 3 }) {
                     if (cand == gvShape[0] || stopping) continue;
-                    if (TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - gvBatteryStart) > 240000) break;
+                    if (TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - gvBatteryStart) > 180000) break;
                     gvShape[0] = cand;
                     try {
                         ops.install(r.youtube, r.discord);
@@ -1554,6 +1560,18 @@ import hev.htproxy.TProxyService;
                     videoCache[0] = vo;
                     videoPair[0] = r.youtube;
                     videoPair[1] = r.discord;
+                    // Startup-time cut (96118): two consecutive
+                    // unchecked candidates mean a dead probe window
+                    // (page fetch failing for every shape, 96114/
+                    // 96116/96117 journals) - stop burning installs
+                    // and probes on the remaining falsified shapes.
+                    if (!vo.checked) {
+                        gvUncheckedStreak++;
+                        if (gvUncheckedStreak >= 2) {
+                            audit("googlevideo: батарея остановлена после двух подряд непроверенных проб (сеть не отвечает пробам)");
+                            break;
+                            }
+                        } else gvUncheckedStreak = 0;
                     if (vo.checked && (vo.ok || vo.code >= 400)) { gvOk = true; break; }
                     // Unchecked (probe error): keep trying the
                     // other shapes - one bad install must not end
