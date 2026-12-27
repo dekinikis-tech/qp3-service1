@@ -828,6 +828,7 @@ import hev.htproxy.TProxyService;
                 // One retry (96094): a transient port-await failure
                 // here used to abort the whole verification with
                 // "Ошибка VPN" instead of reinstalling the engine.
+                java.util.ArrayList < String > prevCmd = lastDpiCmd;
                 boolean ready = false;
                 for (int attempt = 0; attempt < 2 && !ready; attempt++) {
                     synchronized (lock) {
@@ -839,7 +840,29 @@ import hev.htproxy.TProxyService;
                     ready = LocalEngine.await(bypass, 19993, 5000, () -> stopping);
                     if (!ready && attempt == 0) audit("установка способа: движок DPI не открыл порт с первой попытки, повтор");
                     }
-                if (!ready) throw new IOException("Движок DPI не открыл локальный порт");
+                if (!ready) {
+                    // Restore the previous config (96110): a bad
+                    // candidate must not leave the tunnel engineless.
+                    // 96109 journal: the rcvbuf b=1 parse error killed
+                    // both startups via this throw (the fork requires
+                    // b in [256, 1048576]; verified by disassembly).
+                    boolean restored = false;
+                    if (prevCmd != null) {
+                        try {
+                            synchronized (lock) {
+                                checkStopped();
+                                ProcessTermination.stop(bypass, 2000);
+                                checkStopped();
+                                bypass = startDpi(prevCmd);
+                                }
+                            restored = LocalEngine.await(bypass, 19993, 5000, () -> stopping);
+                            } catch (Exception restoreFailure) {
+                            restored = false;
+                            }
+                        audit("установка способа: движок DPI не открыл порт; восстановление предыдущего конфига: " + (restored ? "успешно" : "не удалось"));
+                        }
+                    throw new IOException("Движок DPI не открыл локальный порт" + (restored ? "; предыдущий конфиг восстановлен" : "; восстановить не удалось"));
+                    }
                 // Settle (96106): LocalEngine.await proves the new
                 // engine answers SOCKS greetings on 19993, but the
                 // Xray->ByeDPI leg (inbound 19992) still resets
@@ -912,10 +935,28 @@ import hev.htproxy.TProxyService;
                     }
                 }
             };
-        FinalChainSelector.Result r = FinalChainSelector.select(preliminary.youtubePassed, preliminary.discordPassed, 2, ops);
+        FinalChainSelector.Result r;
+        try {
+            r = FinalChainSelector.select(preliminary.youtubePassed, preliminary.discordPassed, 2, ops);
+            } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw e;
+            } catch (Exception selectFailure) {
+            checkStopped();
+            audit("Проверка пар по финальной цепочке прервана ошибкой установки: " + selectFailure.getMessage());
+            r = new FinalChainSelector.Result(preliminary.youtube, preliminary.discord, FinalChainSelector.Verdict.NOT_TESTED, FinalChainSelector.Verdict.NOT_TESTED, 0);
+            }
         checkStopped();
         if (activePair[ 0] != r.youtube || activePair[ 1] != r.discord) {
-            ops.install(r.youtube, r.discord);
+            try {
+                ops.install(r.youtube, r.discord);
+                } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw e;
+                } catch (Exception installFailure) {
+                checkStopped();
+                audit("Установка выбранной пары не удалась: " + installFailure.getMessage());
+                }
             checkStopped();
             }
         // Chain sweep (96108): the preliminary selection sometimes
@@ -931,7 +972,16 @@ import hev.htproxy.TProxyService;
             int firstPageY = -1, winY = -1, sweptInstalls = 0;
             for (int cand : new int[] { 1, 5, 2, 6, 0, 3, 4, 7, 8 }) {
                 if (stopping || TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - verifyStart) > 100000) break;
-                ops.install(cand, r.discord);
+                try {
+                    ops.install(cand, r.discord);
+                    } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw e;
+                    } catch (Exception installFailure) {
+                    checkStopped();
+                    audit("Подбор по финальной цепочке: установка метода #" + (cand + 1) + " не удалась (" + installFailure.getMessage() + ")");
+                    break;
+                    }
                 sweptInstalls++;
                 checkStopped();
                 boolean pageOk = false;
@@ -956,7 +1006,9 @@ import hev.htproxy.TProxyService;
                 if (!svo.checked) {
                     Thread.sleep(600);
                     checkStopped();
-                    if (bypass == null || !bypass.isAlive()) ops.install(cand, r.discord);
+                    if (bypass == null || !bypass.isAlive()) {
+                        try { ops.install(cand, r.discord); } catch (Exception reinstallFailure) { checkStopped(); audit("переустановка после смерти движка не удалась: " + reinstallFailure.getMessage()); }
+                        }
                     svo = VideoFragmentProbe.probe(19992);
                     }
                 checkStopped();
@@ -968,12 +1020,24 @@ import hev.htproxy.TProxyService;
                 }
             int chosenY = winY >= 0 ? winY : firstPageY;
             if (chosenY >= 0) {
+                boolean chosenInstalled = true;
                 if (activePair[0] != chosenY) {
-                    ops.install(chosenY, r.discord);
-                    checkStopped();
+                    try {
+                        ops.install(chosenY, r.discord);
+                        checkStopped();
+                        } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                        throw e;
+                        } catch (Exception installFailure) {
+                        checkStopped();
+                        chosenInstalled = false;
+                        audit("Подбор по финальной цепочке: установка выбранного способа #" + (chosenY + 1) + " не удалась (" + installFailure.getMessage() + ")");
+                        }
                     }
-                r = new FinalChainSelector.Result(chosenY, r.discord, FinalChainSelector.Verdict.PASS, r.discordStatus, r.installs + sweptInstalls);
-                audit("Подбор по финальной цепочке: выбран способ YouTube #" + (chosenY + 1) + (winY >= 0 ? " (видео отвечает)" : " (страница отвечает; видео не подтвердилось ни у одного способа)"));
+                if (chosenInstalled) {
+                    r = new FinalChainSelector.Result(chosenY, r.discord, FinalChainSelector.Verdict.PASS, r.discordStatus, r.installs + sweptInstalls);
+                    audit("Подбор по финальной цепочке: выбран способ YouTube #" + (chosenY + 1) + (winY >= 0 ? " (видео отвечает)" : " (страница отвечает; видео не подтвердилось ни у одного способа)"));
+                    }
                 }
             else audit("Подбор по финальной цепочке: ни один способ не подтвердил страницу YouTube");
             }
@@ -993,9 +1057,18 @@ import hev.htproxy.TProxyService;
             if (ServicePlanner.youtubeiMethod != 9 && TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - verifyStart) < 60000) {
                 ServicePlanner.youtubeiMethod = 9;
                 yiVariant[0] = 9;
-                ops.install(r.youtube, r.discord);
-                checkStopped();
-                long hfMs = youtubeiProbeMs(6000);
+                long hfMs = -1;
+                try {
+                    ops.install(r.youtube, r.discord);
+                    checkStopped();
+                    hfMs = youtubeiProbeMs(6000);
+                    } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw e;
+                    } catch (Exception installFailure) {
+                    checkStopped();
+                    audit("Проверка youtubei (хостфейк): установка не удалась (" + installFailure.getMessage() + ")");
+                    }
                 audit("Проверка youtubei (хостфейк): " + (hfMs >= 0 ? "отвечает за " + hfMs + " мс" : "нет ответа"));
                 if (hfMs >= 0 && (!yiOk || hfMs < yiMs)) {
                     yiOk = true;
@@ -1012,9 +1085,18 @@ import hev.htproxy.TProxyService;
                 // small-hello page flows pass. Kept only if answers.
                 ServicePlanner.youtubeiMethod = 10;
                 yiVariant[0] = 10;
-                ops.install(r.youtube, r.discord);
-                checkStopped();
-                long fsMs = youtubeiProbeMs(6000);
+                long fsMs = -1;
+                try {
+                    ops.install(r.youtube, r.discord);
+                    checkStopped();
+                    fsMs = youtubeiProbeMs(6000);
+                    } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw e;
+                    } catch (Exception installFailure) {
+                    checkStopped();
+                    audit("Проверка youtubei (fakedsplit): установка не удалась (" + installFailure.getMessage() + ")");
+                    }
                 audit("Проверка youtubei (fakedsplit): " + (fsMs >= 0 ? "отвечает за " + fsMs + " мс" : "нет ответа"));
                 if (fsMs >= 0 && (!yiOk || fsMs < yiMs)) {
                     yiOk = true;
@@ -1026,8 +1108,16 @@ import hev.htproxy.TProxyService;
             if (!hfKept && ServicePlanner.youtubeiMethod != 8) {
                 ServicePlanner.youtubeiMethod = 8;
                 yiVariant[0] = 8;
-                ops.install(r.youtube, r.discord);
-                checkStopped();
+                try {
+                    ops.install(r.youtube, r.discord);
+                    checkStopped();
+                    } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw e;
+                    } catch (Exception installFailure) {
+                    checkStopped();
+                    audit("Проверка youtubei: установка запасного способа не удалась (" + installFailure.getMessage() + ")");
+                    }
                 if (!yiOk) {
                     // Delayed re-probe (96092): failures often land
                     // in a seconds-long dead window (96090 journal:
@@ -1072,7 +1162,16 @@ import hev.htproxy.TProxyService;
                 ServicePlanner.gatewayVariant = next;
                 gwVariant[0] = next;
                 audit("Discord Gateway: пробую вариант шлюза " + (next + 1) + " в финальной цепочке (101 + устойчивый WS, страница и медиа)");
-                ops.install(r.youtube, r.discord);
+                try {
+                    ops.install(r.youtube, r.discord);
+                    } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw e;
+                    } catch (Exception installFailure) {
+                    checkStopped();
+                    audit("Discord Gateway: установка варианта " + (next + 1) + " не удалась (" + installFailure.getMessage() + "); обход прерван, остаётся лучший измеренный");
+                    break;
+                    }
                 checkStopped();
                 }
             gwOk = gatewayFinalOk();
@@ -1101,8 +1200,16 @@ import hev.htproxy.TProxyService;
         if (!stopping && ServicePlanner.gatewayVariant != gwBestVariant) {
             ServicePlanner.gatewayVariant = gwBestVariant;
             gwVariant[0] = gwBestVariant;
-            ops.install(r.youtube, r.discord);
-            checkStopped();
+            try {
+                ops.install(r.youtube, r.discord);
+                checkStopped();
+                } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw e;
+                } catch (Exception installFailure) {
+                checkStopped();
+                audit("Discord Gateway: переустановка лучшего варианта не удалась (" + installFailure.getMessage() + ")");
+                }
             // No re-probe after reinstalling the best variant
             // (96091): the walk already measured it; re-probing a
             // throttled path only flaked the flags and added ~30s
@@ -1136,8 +1243,17 @@ import hev.htproxy.TProxyService;
             tgVariant[0] = next;
             tgTry++;
             audit("Telegram relay: TLS по финальной цепочке не отвечает; пробую вариант релея " + (next + 1));
-            ops.install(r.youtube, r.discord);
-            checkStopped();
+            try {
+                ops.install(r.youtube, r.discord);
+                checkStopped();
+                } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw e;
+                } catch (Exception installFailure) {
+                checkStopped();
+                audit("Telegram relay: установка варианта " + (next + 1) + " не удалась (" + installFailure.getMessage() + "); обход прерван");
+                break;
+                }
             tgOk = tgRelayFinalOk();
             audit("Telegram relay: вариант " + (next + 1) + ": " + (tgOk ? "TLS отвечает" : "не подтверждён"));
             }
@@ -1148,8 +1264,16 @@ import hev.htproxy.TProxyService;
             // the segment shapes the walk ends on).
             ServicePlanner.tgVariant = 0;
             tgVariant[0] = 0;
-            ops.install(r.youtube, r.discord);
-            checkStopped();
+            try {
+                ops.install(r.youtube, r.discord);
+                checkStopped();
+                } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw e;
+                } catch (Exception installFailure) {
+                checkStopped();
+                audit("Telegram relay: переустановка базового варианта не удалась (" + installFailure.getMessage() + ")");
+                }
             }
         if (tgOk) getSharedPreferences("adaptive_choice", MODE_PRIVATE).edit().putInt("tg_variant", ServicePlanner.tgVariant).putString("tg_net", currentTransport()).apply();
         audit("Telegram relay по финальной цепочке: " + (tgOk ? "отвечает (вариант " + (ServicePlanner.tgVariant + 1) + ")" : "ни один вариант не ответил; мост Telegram, вероятно, не подключится"));
@@ -1174,7 +1298,9 @@ import hev.htproxy.TProxyService;
                 if (!vo.checked) {
                     Thread.sleep(600);
                     checkStopped();
-                    if (bypass == null || !bypass.isAlive()) ops.install(r.youtube, r.discord);
+                    if (bypass == null || !bypass.isAlive()) {
+                        try { ops.install(r.youtube, r.discord); } catch (Exception reinstallFailure) { checkStopped(); audit("переустановка после смерти движка не удалась: " + reinstallFailure.getMessage()); }
+                        }
                     vo = VideoFragmentProbe.probe(19992);
                     }
                 }
@@ -1191,8 +1317,17 @@ import hev.htproxy.TProxyService;
                     if (cand == gvShape[0] || stopping) continue;
                     if (TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - verifyStart) > 150000) break;
                     gvShape[0] = cand;
-                    ops.install(r.youtube, r.discord);
-                    checkStopped();
+                    try {
+                        ops.install(r.youtube, r.discord);
+                        checkStopped();
+                        } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                        throw e;
+                        } catch (Exception installFailure) {
+                        checkStopped();
+                        audit("Проверка видео (googlevideo: " + gvName.get() + "): установка не удалась (" + installFailure.getMessage() + "); кандидат пропущен");
+                        continue;
+                        }
                     vo = VideoFragmentProbe.probe(19992);
                     if (!vo.checked) {
                         // Settle retry (96106): a SocketException
@@ -1203,7 +1338,9 @@ import hev.htproxy.TProxyService;
                         // three immediate SocketExceptions).
                         Thread.sleep(600);
                         checkStopped();
-                        if (bypass == null || !bypass.isAlive()) ops.install(r.youtube, r.discord);
+                        if (bypass == null || !bypass.isAlive()) {
+                            try { ops.install(r.youtube, r.discord); } catch (Exception reinstallFailure) { checkStopped(); audit("переустановка после смерти движка не удалась: " + reinstallFailure.getMessage()); }
+                            }
                         vo = VideoFragmentProbe.probe(19992);
                         }
                     audit("Проверка видео (googlevideo: " + gvName.get() + "): " + vo.describe());
@@ -1218,8 +1355,16 @@ import hev.htproxy.TProxyService;
                     }
                 if (!gvOk && gvShape[0] != 0) {
                     gvShape[0] = 0;
-                    ops.install(r.youtube, r.discord);
-                    checkStopped();
+                    try {
+                        ops.install(r.youtube, r.discord);
+                        checkStopped();
+                        } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                        throw e;
+                        } catch (Exception installFailure) {
+                        checkStopped();
+                        audit("googlevideo: переустановка базовой формы не удалась (" + installFailure.getMessage() + ")");
+                        }
                     audit("googlevideo: alternate-формы не прошли; оставлен сегментный хостфейк");
                     }
                 }

@@ -152,7 +152,7 @@ public class ServicePlannerTest {
         ServicePlanner.googlevideoShape = 4;
         String rc = segment(build(), "googlevideo.com");
         assertTrue(rc.contains("--rcvbuf"));
-        assertTrue(rc.contains("1:131072"));
+        assertTrue(rc.contains("256:131072"));
         assertTrue(rc.contains("--fake-sni"));
     }
 

@@ -146,7 +146,7 @@ import java.util.*;
     static void addVariantGroup(ArrayList < String > out, String[] hosts, int variant) {
         if (variant == 1) addGroup(out, hosts, 8);
         else if (variant == 2) addFakedsplitGroup(out, hosts, "2:3-12");
-        else if (variant == 3) addGroupRaw(out, hosts, "-q1+s", "-s25+s", "-o5+s", "--rcvbuf", "1:131072");
+        else if (variant == 3) addGroupRaw(out, hosts, "-q1+s", "-s25+s", "-o5+s", "--rcvbuf", "256:131072");
         else addGroupRaw(out, hosts, CASCADE_CLEAN);
         }
     static void addGroupRaw(ArrayList < String > out, String[] hosts, String... flags) {
@@ -234,7 +234,7 @@ import java.util.*;
         else if (googlevideoShape == 2) addGroupRaw(out, new String[] { "googlevideo.com" }, CASCADE_CLEAN);
         else if (googlevideoShape == 3) addFakedsplitGroup(out, new String[] { "googlevideo.com" }, "1:3-12");
         else if (googlevideoShape == 4) addGroupRaw(out, new String[] { "googlevideo.com" },
-            "--split", "0+h", "--fake", "0+he", "--fake-offset", "0+h", "--ttl", "3", "--fake-sni", "www.google.com", "--fake-tls-mod", "orig", "--autottl", "1:3-12", "--rcvbuf", "1:131072");
+            "--split", "0+h", "--fake", "0+he", "--fake-offset", "0+h", "--ttl", "3", "--fake-sni", "www.google.com", "--fake-tls-mod", "orig", "--autottl", "1:3-12", "--rcvbuf", "256:131072");
         else addHostfakeGroup(out, new String[] { "googlevideo.com" }, "1:3-12");
         addGroup(out, YOUTUBE, youtube < 0 ? 1 : youtube);
         addVariantGroup(out, DISCORD, gatewayVariant);
