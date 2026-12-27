@@ -235,7 +235,8 @@ final class VideoFragmentProbe {
             } catch (SSLException e) {
             return new Outcome(urlObtained, false, bytes, code, elapsed(started), "ошибка TLS: " + stage);
             } catch (IOException e) {
-            return new Outcome(urlObtained, false, bytes, code, elapsed(started), "ошибка " + e.getClass().getSimpleName() + ": " + stage);
+            String msg = e.getMessage();
+            return new Outcome(urlObtained, false, bytes, code, elapsed(started), "ошибка " + e.getClass().getSimpleName() + (msg != null && !msg.isEmpty() ? " (" + (msg.length() > 60 ? msg.substring(0, 60) : msg) + ")" : "") + ": " + stage);
             } catch (Exception e) {
             return new Outcome(urlObtained, false, bytes, code, elapsed(started), "ошибка " + e.getClass().getSimpleName() + ": " + stage);
             } finally {

@@ -20,6 +20,10 @@ import java.util.*;
     // 3=disoob + --rcvbuf userspace wssize (96109: the media
     // component every variant kept failing; same return-path
     // segmentation as googlevideo shape 4).
+    // 4=clean hostfake autottl delta 2 (96120: the only gateway
+    // shape with a recorded full score - 96096 journal
+    // 101+sustained WS+64KB page - absent from the variant list
+    // since 96085; variants 0-3 kept failing page/media).
     // Default 2. Upstream mechanics (desync.c get_tcp_fake): a
     // FAKE part replaces its segment in the stream; with FM_ORIG
     // the slice is a copy of the real hello with SNI rewritten
@@ -152,6 +156,7 @@ import java.util.*;
         if (variant == 1) addGroup(out, hosts, 8);
         else if (variant == 2) addFakedsplitGroup(out, hosts, "2:3-12");
         else if (variant == 3) addGroupRaw(out, hosts, "-q1+s", "-s25+s", "-o5+s", "--rcvbuf", "256:131072");
+        else if (variant == 4) addHostfakeGroup(out, hosts, "2:3-12");
         else addGroupRaw(out, hosts, CASCADE_CLEAN);
         }
     // Flags + userspace-wssize rcvbuf appended (96112): the fork

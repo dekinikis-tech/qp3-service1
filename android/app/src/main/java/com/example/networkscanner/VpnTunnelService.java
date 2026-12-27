@@ -751,6 +751,8 @@ import hev.htproxy.TProxyService;
             }
         audit("QUIC напрямую (без туннеля): " + quicProbeReport(true));
         audit("QUIC через цепочку туннеля: " + quicProbeReport(false));
+        audit("googlevideo TLS напрямую: " + helloFlightReport("redirector.googlevideo.com", true));
+        audit("googlevideo TLS через цепочку: " + helloFlightReport("redirector.googlevideo.com", false));
         }
     private static long baselineMs(long started) {
         return TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started);
@@ -759,23 +761,27 @@ import hev.htproxy.TProxyService;
         int code = -1;
         long bytes = 0;
         String body = "";
+        String stage = "";
+        boolean timedOut = false;
+        String error = null;
         }
-    private DirectResult directHttpsGet(String host, String path, String ua, String range, int cap, boolean keepBody) throws Exception {
+    private DirectResult directHttpsGet(InetAddress ip, String host, String path, String ua, String range, int cap, boolean keepBody) {
         DirectResult result = new DirectResult();
         Socket raw = new Socket();
         javax.net.ssl.SSLSocket ssl = null;
+        result.stage = "подключение";
         try {
-            InetAddress ip = InetAddress.getByName(host);
-            // Bind before protect (96118): DatagramSocket is
-            // auto-bound at creation and protect() worked for the
-            // QUIC probes; an unbound stream Socket() got
-            // protect()==false in the 96116/96117 journals.
             raw.bind(new InetSocketAddress("0.0.0.0", 0));
-            if (!protect(raw)) throw new IOException("protect отклонён");
-            raw.connect(new InetSocketAddress(ip, 443), 8000);
+            if (!protect(raw)) {
+                result.error = "protect отклонён";
+                return result;
+                }
+            raw.connect(new InetSocketAddress(ip, 443), 4000);
+            result.stage = "TLS handshake";
             ssl = (javax.net.ssl.SSLSocket) ((javax.net.ssl.SSLSocketFactory) javax.net.ssl.SSLSocketFactory.getDefault()).createSocket(raw, host, 443, false);
-            ssl.setSoTimeout(10000);
+            ssl.setSoTimeout(6000);
             ssl.startHandshake();
+            result.stage = "заголовки страницы";
             OutputStream out = ssl.getOutputStream();
             String req = "GET " + path + " HTTP/1.1\r\nHost: " + host + "\r\nUser-Agent: " + ua + "\r\nAccept-Encoding: identity\r\nConnection: close\r\n"
                 + (range != null ? "Range: " + range + "\r\n" : "") + "\r\n";
@@ -785,17 +791,26 @@ import hev.htproxy.TProxyService;
             ByteArrayOutputStream head = new ByteArrayOutputStream();
             int state = 0;
             boolean complete = false;
-            while (head.size() < 65536) {
-                int c = in.read();
-                if (c < 0) break;
-                head.write(c);
-                if (state == 0) state = c == '\r' ? 1 : 0;
-                else if (state == 1) state = c == '\n' ? 2 : (c == '\r' ? 1 : 0);
-                else if (state == 2) state = c == '\r' ? 3 : 0;
-                else if (c == '\n') {
-                    complete = true;
-                    break;
-                    } else state = c == '\r' ? 1 : 0;
+            long headDeadline = System.nanoTime() + 8000000000L;
+            try {
+                while (head.size() < 65536) {
+                    if (System.nanoTime() > headDeadline) {
+                        result.timedOut = true;
+                        break;
+                        }
+                    int c = in.read();
+                    if (c < 0) break;
+                    head.write(c);
+                    if (state == 0) state = c == '\r' ? 1 : 0;
+                    else if (state == 1) state = c == '\n' ? 2 : (c == '\r' ? 1 : 0);
+                    else if (state == 2) state = c == '\r' ? 3 : 0;
+                    else if (c == '\n') {
+                        complete = true;
+                        break;
+                        } else state = c == '\r' ? 1 : 0;
+                    }
+                } catch (SocketTimeoutException e) {
+                result.timedOut = true;
                 }
             String headStr = head.toString("ISO-8859-1");
             int sp1 = headStr.indexOf(' ');
@@ -804,18 +819,30 @@ import hev.htproxy.TProxyService;
                 try { result.code = Integer.parseInt(headStr.substring(sp1 + 1, sp2).trim()); } catch (Exception ignored) { }
                 }
             if (!complete) return result;
+            result.stage = range != null ? "тело фрагмента" : "тело страницы";
             ByteArrayOutputStream bodyBuf = keepBody ? new ByteArrayOutputStream() : null;
             byte[] buf = new byte[65536];
             long total = 0;
-            while (total < cap) {
-                int n = in.read(buf, 0, (int) Math.min(buf.length, cap - total));
-                if (n < 0) break;
-                if (n == 0) continue;
-                total += n;
-                if (bodyBuf != null) bodyBuf.write(buf, 0, n);
+            try {
+                while (total < cap) {
+                    int n = in.read(buf, 0, (int) Math.min(buf.length, cap - total));
+                    if (n < 0) break;
+                    if (n == 0) continue;
+                    total += n;
+                    if (bodyBuf != null) bodyBuf.write(buf, 0, n);
+                    }
+                } catch (SocketTimeoutException e) {
+                result.timedOut = true;
                 }
             result.bytes = total;
             if (bodyBuf != null) result.body = new String(bodyBuf.toByteArray(), StandardCharsets.UTF_8);
+            return result;
+            } catch (SocketTimeoutException e) {
+            result.timedOut = true;
+            return result;
+            } catch (Exception e) {
+            String msg = e.getMessage();
+            result.error = e.getClass().getSimpleName() + (msg != null && !msg.isEmpty() ? " (" + (msg.length() > 60 ? msg.substring(0, 60) : msg) + ")" : "");
             return result;
             } finally {
             if (ssl != null) {
@@ -824,29 +851,151 @@ import hev.htproxy.TProxyService;
             try { raw.close(); } catch (Exception ignored) { }
             }
         }
+    private static String directAttemptDesc(DirectResult r) {
+        if (r.error != null) return r.stage + ": " + r.error;
+        if (r.timedOut) return r.stage + ": тайм-аут" + (r.bytes > 0 ? ", получено " + r.bytes + " байт" : "");
+        if (r.code < 0) return r.stage + ": нет ответа";
+        return "код " + r.code + ", " + r.bytes + " байт";
+        }
+    private static InetAddress[] ipv4All(String host) {
+        try {
+            java.util.ArrayList < InetAddress > v4 = new java.util.ArrayList < > ();
+            for (InetAddress a : InetAddress.getAllByName(host)) {
+                if (a instanceof java.net.Inet4Address && !v4.contains(a)) v4.add(a);
+                }
+            return v4.toArray(new InetAddress[0]);
+            } catch (Exception e) {
+            return new InetAddress[0];
+            }
+        }
     private String directFragmentReport() {
         long started = System.nanoTime();
-        String stage = "страница видео";
+        String ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36";
+        StringBuilder sb = new StringBuilder();
+        InetAddress[] pageIps = ipv4All("www.youtube.com");
+        sb.append("youtube.com IPv4x").append(pageIps.length).append(": ");
+        java.util.ArrayList < String > descs = new java.util.ArrayList < > ();
+        String url = null;
+        int tries = 0;
+        for (InetAddress ip : pageIps) {
+            if (tries >= 3) break;
+            tries++;
+            DirectResult r = directHttpsGet(ip, "www.youtube.com", "/watch?v=dQw4w9WgXcQ", ua, null, 8 * 1024 * 1024, true);
+            descs.add("IP" + tries + " " + directAttemptDesc(r));
+            String found = VideoFragmentProbe.extractVideoUrl(r.body);
+            if (r.code == 200 && found != null) {
+                url = found;
+                break;
+                }
+            }
+        if (descs.isEmpty()) sb.append("нет IPv4 адресов"); else sb.append(String.join("; ", descs));
+        if (url == null) {
+            sb.append(" — страница не получена за ").append(baselineMs(started)).append(" мс");
+            return sb.toString();
+            }
+        int schemeEnd = url.indexOf("://");
+        int pathStart = schemeEnd >= 0 ? url.indexOf('/', schemeEnd + 3) : -1;
+        if (pathStart < 0) {
+            sb.append("; битая ссылка за ").append(baselineMs(started)).append(" мс");
+            return sb.toString();
+            }
+        String fhost = url.substring(schemeEnd + 3, pathStart);
+        String fpath = url.substring(pathStart);
+        java.util.ArrayList < String > fdescs = new java.util.ArrayList < > ();
+        InetAddress[] fragIps = ipv4All(fhost);
+        int ftries = 0;
+        for (InetAddress ip : fragIps) {
+            if (ftries >= 2) break;
+            ftries++;
+            DirectResult r = directHttpsGet(ip, fhost, fpath, ua, "bytes=0-" + (2 * 1024 * 1024 - 1), 2 * 1024 * 1024, false);
+            fdescs.add("IP" + ftries + " " + directAttemptDesc(r));
+            }
+        if (fdescs.isEmpty()) fdescs.add("нет IPv4");
+        sb.append("; фрагмент: ").append(String.join("; ", fdescs));
+        sb.append(" за ").append(baselineMs(started)).append(" мс");
+        return sb.toString();
+        }
+    // Raw ClientHello + ServerHello flight byte count (96120):
+    // the decisive carrier-vs-chain measurement for googlevideo.
+    // App flows stall at recv=1554-1567 through the chain; if the
+    // direct flight also stalls near there, the carrier truncates
+    // the return path regardless of client desync; if direct
+    // completes while the chain stalls, our chain does it.
+    private String helloFlightReport(String host, boolean direct) {
+        long started = System.nanoTime();
+        Socket sock = new Socket();
         try {
-            DirectResult page = directHttpsGet("www.youtube.com", "/watch?v=dQw4w9WgXcQ",
-                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36",
-                null, 8 * 1024 * 1024, true);
-            String url = VideoFragmentProbe.extractVideoUrl(page.body);
-            if (url == null) return "ссылка на видео не найдена в странице за " + baselineMs(started) + " мс";
-            int schemeEnd = url.indexOf("://");
-            int pathStart = schemeEnd >= 0 ? url.indexOf('/', schemeEnd + 3) : -1;
-            if (pathStart < 0) return "битая ссылка за " + baselineMs(started) + " мс";
-            String host = url.substring(schemeEnd + 3, pathStart);
-            String path = url.substring(pathStart);
-            stage = "фрагмент видео";
-            DirectResult frag = directHttpsGet(host, path,
-                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36",
-                "bytes=0-" + (2 * 1024 * 1024 - 1), 2 * 1024 * 1024, false);
-            return "код " + frag.code + ", получено " + frag.bytes + " байт за " + baselineMs(started) + " мс (стадия: " + stage + ")";
-            } catch (SocketTimeoutException e) {
-            return "тайм-аут: " + stage + " за " + baselineMs(started) + " мс";
+            byte[] hello = AdaptiveProbe.largeClientHello(host, 1200);
+            OutputStream out;
+            InputStream in;
+            if (direct) {
+                InetAddress[] ips = ipv4All(host);
+                if (ips.length == 0) return "нет IPv4 адреса";
+                StringBuilder fails = new StringBuilder();
+                boolean connected = false;
+                for (int i = 0; i < ips.length && i < 2 && !connected; i++) {
+                    try {
+                        sock.bind(new InetSocketAddress("0.0.0.0", 0));
+                        if (!protect(sock)) return "protect отклонён";
+                        sock.connect(new InetSocketAddress(ips[i], 443), 4000);
+                        connected = true;
+                        } catch (Exception e) {
+                        fails.append("IP").append(i + 1).append(" ").append(e.getClass().getSimpleName()).append("; ");
+                        try { sock.close(); } catch (Exception ignored) { }
+                        sock = new Socket();
+                        }
+                    }
+                if (!connected) return "подключение не удалось (" + fails + "за " + baselineMs(started) + " мс)";
+                out = sock.getOutputStream();
+                in = sock.getInputStream();
+                } else {
+                sock.connect(new InetSocketAddress("127.0.0.1", 19993), 2000);
+                sock.setSoTimeout(3000);
+                out = sock.getOutputStream();
+                in = sock.getInputStream();
+                out.write(new byte[] { 5, 1, 0 });
+                out.flush();
+                if (!java.util.Arrays.equals(QuickStrategy.exact(in, 2), new byte[] { 5, 0 })) return "SOCKS приветствие не принято";
+                byte[] hb = host.getBytes(StandardCharsets.US_ASCII);
+                ByteArrayOutputStream req = new ByteArrayOutputStream();
+                req.write(new byte[] { 5, 1, 0, 3, (byte) hb.length });
+                req.write(hb);
+                req.write(new byte[] { 1, (byte) 187 });
+                out.write(req.toByteArray());
+                out.flush();
+                byte[] resp = QuickStrategy.exact(in, 4);
+                if (resp[1] != 0) return "SOCKS подключение отклонено (код " + resp[1] + ")";
+                int len = resp[3] == 1 ? 4 : resp[3] == 4 ? 16 : resp[3] == 3 ? (QuickStrategy.exact(in, 1)[0] & 255) : -1;
+                if (len < 0) return "SOCKS ответ не распознан";
+                QuickStrategy.exact(in, len + 2);
+                }
+            sock.setSoTimeout(1500);
+            out.write(hello);
+            out.flush();
+            long deadline = System.nanoTime() + 5000000000L;
+            long count = 0;
+            int first = -1;
+            byte[] buf = new byte[8192];
+            try {
+                while (System.nanoTime() < deadline) {
+                    int n;
+                    try {
+                        n = in.read(buf);
+                        } catch (SocketTimeoutException e) {
+                        break;
+                        }
+                    if (n < 0) break;
+                    if (n == 0) continue;
+                    if (first < 0) first = buf[0] & 0xFF;
+                    count += n;
+                    }
+                } catch (Exception ignored) {
+                }
+            return "ServerHello flight: " + count + " байт" + (first == 0x16 ? " (TLS)" : first >= 0 ? " (первый байт 0x" + Integer.toHexString(first) + ")" : " (пусто)") + " за " + baselineMs(started) + " мс";
             } catch (Exception e) {
-            return "ошибка " + e.getClass().getSimpleName() + (e.getMessage() != null ? " (" + e.getMessage() + ")" : "") + ": " + stage + " за " + baselineMs(started) + " мс";
+            return "ошибка " + e.getClass().getSimpleName() + " за " + baselineMs(started) + " мс";
+            } finally {
+            try { sock.close(); } catch (Exception ignored) { }
             }
         }
     private String quicProbeReport(boolean direct) {
@@ -892,7 +1041,7 @@ import hev.htproxy.TProxyService;
     private static int nextGatewayVariant(int current) {
         // Hostfake first (96096): the zapret-proven Discord shape;
         // the old 0-first order burned the walk on the cascade.
-        int[] order = { 2, 1, 0, 3 };
+        int[] order = { 2, 4, 1, 0, 3 };
         for (int i = 0; i < order.length; i++) if (order[ i] == current) return i + 1 < order.length ? order[ i + 1] : - 1;
         return 0;
         }
@@ -1097,6 +1246,10 @@ import hev.htproxy.TProxyService;
                     // the journal still prints the strict fragment verdict
                     // verbatim. A partial 2xx body still fails via ok.
                     return videoCache[0].ok || videoCache[0].code >= 400;
+                    } catch (QuickStrategy.ProbeTimeout e) {
+                    checkStopped();
+                    audit("Проверка " + host + " по цепочке: тайм-аут на этапе «" + e.phase + "»");
+                    return false;
                     } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
                     throw e;
@@ -1316,16 +1469,18 @@ import hev.htproxy.TProxyService;
         boolean gwBestOk = false, gwBestWs = false, gwBestSus = false, gwBestMedia = false;
         int gwBestSusBytes = -1, gwBestMediaBytes = -1;
         long gwWalkStart = System.nanoTime();
-        // Full order, saved variant first, then 3/2/1/0 (96109:
-        // variant 3 is now disoob+rcvbuf, tried early because
-        // media64KB is the component every variant kept failing):
+        // Full order, saved variant first, then 4/3/2/1/0 (96120:
+        // clean hostfake early - the only gateway shape with a
+        // recorded full score, 96096; 96109: variant 3
+        // disoob+rcvbuf early because media64KB is the component
+        // every variant kept failing):
         // the old next-variant walk with a 3-step cap could skip
         // fakedsplit entirely depending on the saved start (96107
         // journal: saved 1 -> tried 1, 0, 3; variant 2 never ran).
         // The time budgets below still bound the walk.
         java.util.ArrayList < Integer > gwOrder = new java.util.ArrayList < > ();
         gwOrder.add(ServicePlanner.gatewayVariant);
-        for (int v : new int[] { 3, 2, 1, 0 }) if (v != ServicePlanner.gatewayVariant) gwOrder.add(v);
+        for (int v : new int[] { 4, 3, 2, 1, 0 }) if (v != ServicePlanner.gatewayVariant) gwOrder.add(v);
         for (int gwStep = 0; gwStep < gwOrder.size() && !stopping; gwStep++) {
             if (gwStep > 0) {
                 // Own walk budget (96113): the old OR with the global
@@ -1525,7 +1680,14 @@ import hev.htproxy.TProxyService;
                 // (4 measured dead on device in 96112), then the
                 // already-falsified shapes as time permits.
                 final long gvBatteryStart = System.nanoTime();
-                int gvUncheckedStreak = 0;
+                // Seeded by the initial probe (96120): an unchecked
+                // initial probe (page stage dead under the current
+                // shape - every shape shares the same YouTube page
+                // group, so candidates cannot fix the page stage)
+                // already counts one, so the first candidate stops
+                // the battery instead of burning a second dead
+                // install+probe. Shape 5 still runs.
+                int gvUncheckedStreak = vo.checked ? 0 : 1;
                 for (int cand : new int[] { 5, 6, 4, 2, 1, 3 }) {
                     if (cand == gvShape[0] || stopping) continue;
                     if (TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - gvBatteryStart) > 180000) break;
@@ -1696,7 +1858,7 @@ import hev.htproxy.TProxyService;
                         int savedTg = currentTransport().equals(tgChoice.getString("tg_net", "")) ? tgChoice.getInt("tg_variant", 0) : 0;
                         ServicePlanner.tgVariant = savedTg >= 0 && savedTg <= 3 ? savedTg : 0;
                         int savedGw = currentTransport().equals(tgChoice.getString("gw_net", "")) ? tgChoice.getInt("gw_variant", 2) : 2;
-                        ServicePlanner.gatewayVariant = savedGw >= 0 && savedGw <= 3 ? savedGw : 0;
+                        ServicePlanner.gatewayVariant = savedGw >= 0 && savedGw <= 4 ? savedGw : 0;
                         int savedGv = currentTransport().equals(tgChoice.getString("gv_net", "")) ? tgChoice.getInt("gv_shape", 0) : 0;
                         ServicePlanner.googlevideoShape = savedGv >= 0 && savedGv <= 6 ? savedGv : 0;
                         }

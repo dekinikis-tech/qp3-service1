@@ -63,7 +63,7 @@ import java.nio.charset.StandardCharsets;
      */
     static int selectYoutubei(String binary, Reporter reporter, BooleanSupplier cancelled) {
         ServicePlanner.youtubeiMethod = 8;
-        int[] candidates = { 1, 3, 2, 0, 9, 7, 8 }; // 9=hostfake(#10), 7=heavy cascade(#8)
+        int[] candidates = { 2, 1, 3, 0, 9, 7, 8 }; // 2=tlsrec 0+sm first (96120: the old 2-failure break tried only #2/#4 in the 96119 journal and never reached the tlsrec candidate); 9=hostfake(#10), 7=heavy cascade(#8)
         // Overall 25s cap (96085): seven candidates at up to 5s per
         // read could burn ~70s before the tunnel even starts when
         // the DPI blackholes every probe. The fallback (#9) is
@@ -96,7 +96,7 @@ import java.nio.charset.StandardCharsets;
             // Two failures in a row (96094 journal: four candidates
             // burned the full 25s budget in a dead window) - the
             // final-chain probe re-measures with the fallback.
-            if (++failures >= 2) break;
+            if (++failures >= 3) break;
             }
         if (!cancelled.getAsBoolean()) reporter.log("Подбор youtubei (большой ClientHello): лёгкие методы не прошли, остаётся способ 9");
         return 8;

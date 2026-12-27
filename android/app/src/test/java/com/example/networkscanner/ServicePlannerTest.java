@@ -182,6 +182,14 @@ public class ServicePlannerTest {
         assertTrue(seg.contains("-q1+s"));
         assertTrue(seg.contains("--rcvbuf"));
         assertFalse(seg.contains("-At,r,s"));
+        ServicePlanner.gatewayVariant = 4;
+        seg = segment(build(), "gateway.discord.gg");
+        // 96120: variant 4 = clean hostfake autottl delta 2 (the
+        // 96096 full-score shape, absent from variants since 96085).
+        assertTrue(seg.contains("--fake 0+he"));
+        assertTrue(seg.contains("--autottl"));
+        assertTrue(seg.contains("2:3-12"));
+        assertFalse(seg.contains("-At,r,s"));
     }
 
     @Test public void telegramRelayHostsGetHostfakeBeforeIpset() {
