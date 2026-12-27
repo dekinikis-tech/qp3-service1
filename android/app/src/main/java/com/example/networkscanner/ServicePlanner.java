@@ -31,7 +31,7 @@ import java.util.*;
     // 96102 device verdict: template fake also died at
     // recv=1554 (HTTP 200/0 bytes). 96103: zapret ALT3 analogue
     // the fork supports natively - hostfake-mod whole-hello
-    // fake (__fake 0+e__, offset 0) + -S md5sig so the server
+    // fake (__fake 0+ne__, offset 0) + -S md5sig so the server
     // drops the fake on MD5 mismatch at any TTL; the real
     // hello follows untouched.
     static volatile int gatewayVariant = 2;
@@ -117,7 +117,7 @@ import java.util.*;
         addGroupRaw(out, hosts, "--split", "0+h", "--fake", "0+he", "--fake-offset", "0+h", "--ttl", "3", "--fake-sni", "www.google.com", "--fake-tls-mod", "orig", "--autottl", autottl);
         }
     // Fakedsplit + MD5 fooling (96103, zapret ALT3 analogue):
-    // one FAKE part spanning the whole buffer (__fake 0+e__),
+    // one FAKE part spanning the whole buffer (__fake 0+ne__),
     // fake-offset 0, --fake-tls-mod hostfake builds a complete
     // rewritten hello (decoy SNI, consistent lengths) sent as
     // its own packet; -S adds a TCP MD5 option so the server
@@ -125,7 +125,7 @@ import java.util.*;
     // only governs how deep the fake travels), and the real
     // hello follows in the stream untouched.
     static void addFakedsplitGroup(ArrayList < String > out, String[] hosts, String autottl) {
-        addGroupRaw(out, hosts, "--fake", "0+e", "--fake-offset", "0", "--fake-sni", "www.google.com", "--fake-tls-mod", "hostfake", "-S", "--ttl", "4", "--autottl", autottl);
+        addGroupRaw(out, hosts, "--fake", "0+ne", "--fake-offset", "0", "--fake-sni", "www.google.com", "--fake-tls-mod", "hostfake", "-S", "--ttl", "4", "--autottl", autottl);
         }
     // One desync shape per gateway variant (96090): applied to the
     // gateway hosts AND the whole DISCORD array. The 96089 journal

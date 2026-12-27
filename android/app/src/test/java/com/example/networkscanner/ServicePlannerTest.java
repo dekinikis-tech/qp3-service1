@@ -74,7 +74,7 @@ public class ServicePlannerTest {
         ServicePlanner.gatewayVariant = 2;
         String seg = segment(build(), "gateway.discord.gg");
         // 96103: variant 2 is fakedsplit+md5sig.
-        assertTrue(seg.contains("--fake 0+e"));
+        assertTrue(seg.contains("--fake 0+ne"));
         assertTrue(seg.contains("hostfake"));
         assertTrue(seg.contains("--fake-sni"));
         assertTrue(seg.contains("--autottl 2:3-12"));
@@ -113,7 +113,7 @@ public class ServicePlannerTest {
 
     @Test public void discordMainGroupFollowsGatewayVariant() {
         ServicePlanner.gatewayVariant = 2;
-        assertTrue(segment(build(), "discord.com").contains("--fake 0+e"));
+        assertTrue(segment(build(), "discord.com").contains("--fake 0+ne"));
         ServicePlanner.gatewayVariant = 1;
         assertTrue(segment(build(), "discord.com").contains("-q1+s"));
         ServicePlanner.gatewayVariant = 0;
@@ -124,7 +124,7 @@ public class ServicePlannerTest {
         // 96103: default shape 0 is fakedsplit+md5sig delta 1
         // (segment hostfake is shape 3).
         String seg = segment(build(), "googlevideo.com");
-        assertTrue(seg.contains("--fake 0+e"));
+        assertTrue(seg.contains("--fake 0+ne"));
         assertTrue(seg.contains("--fake-sni"));
         assertTrue(seg.contains("--autottl 1:3-12"));
     }
@@ -139,7 +139,7 @@ public class ServicePlannerTest {
         assertTrue(seg.contains("-d35+s"));
         assertFalse(seg.contains("--fake-sni"));
         ServicePlanner.googlevideoShape = 0;
-        assertTrue(segment(build(), "googlevideo.com").contains("--fake 0+e"));
+        assertTrue(segment(build(), "googlevideo.com").contains("--fake 0+ne"));
         assertTrue(segment(build(), "googlevideo.com").contains("--fake-sni"));
         // 96102: shape 3 is the segment hostfake fallback.
         ServicePlanner.googlevideoShape = 3;
@@ -154,7 +154,7 @@ public class ServicePlannerTest {
         ServicePlanner.gatewayVariant = 1;
         assertTrue(segment(build(), "gateway.discord.gg").contains("-q1+s"));
         ServicePlanner.gatewayVariant = 2;
-        assertTrue(segment(build(), "gateway.discord.gg").contains("--fake 0+e"));
+        assertTrue(segment(build(), "gateway.discord.gg").contains("--fake 0+ne"));
         ServicePlanner.gatewayVariant = 3;
         String seg = segment(build(), "gateway.discord.gg");
         assertTrue(seg.contains("-d35+s"));
@@ -167,7 +167,7 @@ public class ServicePlannerTest {
         assertTrue(tg >= 0);
         assertTrue(tokens.get(tg).contains("pclead.co.uk"));
         assertTrue(tokens.get(tg).contains("nothingthere.co.uk"));
-        assertTrue(segment(tokens, "web.telegram.org").contains("--fake 0+e"));
+        assertTrue(segment(tokens, "web.telegram.org").contains("--fake 0+ne"));
         assertTrue(tg < tokens.indexOf("--ipset"));
     }
 
@@ -184,7 +184,7 @@ public class ServicePlannerTest {
 
     @Test public void telegramRelayVariantsProduceDistinctGroups() {
         ServicePlanner.tgVariant = 0;
-        assertTrue(segment(build(), "web.telegram.org").contains("--fake 0+e"));
+        assertTrue(segment(build(), "web.telegram.org").contains("--fake 0+ne"));
         ServicePlanner.tgVariant = 1;
         assertTrue(segment(build(), "web.telegram.org").contains("-q1+s"));
         ServicePlanner.tgVariant = 2;
@@ -193,7 +193,7 @@ public class ServicePlannerTest {
         String seg = segment(build(), "web.telegram.org");
         assertTrue(seg.contains("--split 1 --fake -1"));
         ServicePlanner.tgVariant = 7;
-        assertTrue(segment(build(), "web.telegram.org").contains("--fake 0+e"));
+        assertTrue(segment(build(), "web.telegram.org").contains("--fake 0+ne"));
     }
 
     @Test public void catchAllKeepsQuicUpgrade() {
