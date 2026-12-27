@@ -99,10 +99,15 @@ final class VideoFragmentProbe {
             }
         }
 
-    private static final class FragmentResult {
+    static final class FragmentResult {
         int code = -1;
         long bytes = 0;
+        boolean timedOut = false;
+        boolean failed = false;
         }
+    // Per-read timeout for fragment bodies; package-private static
+    // so unit tests can shrink it (96113).
+    static int fragmentReadTimeoutMs = 10000;
 
     private static final String MOBILE_WATCH_URL = "https://m.youtube.com/watch?v=dQw4w9WgXcQ";
     private static final String TV_UA = "Mozilla/5.0 (SMART-TV; Linux; Tizen 5.0) AppleWebkit/605.1.15 (KHTML, like Gecko) SamsungBrowser/4.0 TV Safari/605.1.15";
@@ -116,13 +121,19 @@ final class VideoFragmentProbe {
     // (<=2 probes) plus the A/B initial and candidate probes; extras
     // only run when the desktop attempt already failed.
     private static int extraAttemptsLeft = 6;
+    // 96113: the selector phase spends the shared budget before the
+    // googlevideo A/B battery starts, leaving every candidate
+    // desktop-only. The battery refills before judging candidates.
+    static void refillExtraAttempts(int n) {
+        if (n > extraAttemptsLeft) extraAttemptsLeft = n;
+        }
 
-    private static FragmentResult fetchFragment(String url, Proxy proxy, String cookie, boolean ranged, String ua, String referer) throws IOException {
+    static FragmentResult fetchFragment(String url, Proxy proxy, String cookie, boolean ranged, String ua, String referer) throws IOException {
         HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection(proxy);
         FragmentResult result = new FragmentResult();
         try {
             c.setConnectTimeout(8000);
-            c.setReadTimeout(10000);
+            c.setReadTimeout(fragmentReadTimeoutMs);
             c.setUseCaches(false);
             // Same client identity as the page fetch that issued the URL:
             // playback URLs are issued for that client, and a bare Java UA
@@ -144,6 +155,18 @@ final class VideoFragmentProbe {
                         }
                     }
                 }
+            return result;
+            } catch (SocketTimeoutException e) {
+            // Partial transfer is the verdict (96113): the old code
+            // let the timeout escape, so attempt() reported the
+            // watch-page code (200) and 0 bytes - condemning shapes
+            // that may have delivered >= 1 MiB before stalling, and
+            // hiding the real stall point in every journal since
+            // 96096 ("HTTP 200/0 bytes" on every shape).
+            result.timedOut = true;
+            return result;
+            } catch (IOException e) {
+            result.failed = true;
             return result;
             } finally {
             c.disconnect();
@@ -181,18 +204,22 @@ final class VideoFragmentProbe {
             FragmentResult ranged = fetchFragment(url, proxy, cookie, true, ua, watchUrl);
             code = ranged.code;
             bytes = ranged.bytes;
+            String chosenStage = stage + (ranged.timedOut ? " (тайм-аут чтения)" : ranged.failed ? " (ошибка чтения)" : "");
             if (!videoOk(code, bytes)) {
                 // Some formats/endpoints reject a Range we did not ask the
                 // signature for; a plain capped download is the same proof
                 // of sustained transfer. One bounded second attempt only.
-                stage = "запрос фрагмента видео без диапазона";
+                // The better of the two results stands (96113: partial
+                // counts are real now - a ranged stall at 900 KB is
+                // reported as 900 KB with the fragment's own code).
                 FragmentResult plain = fetchFragment(url, proxy, cookie, false, ua, watchUrl);
-                if (plain.bytes > bytes) {
+                if (plain.bytes > bytes || (plain.bytes == bytes && code < 0 && (plain.code == 200 || plain.code == 206))) {
                     code = plain.code;
                     bytes = plain.bytes;
+                    chosenStage = "запрос фрагмента видео без диапазона" + (plain.timedOut ? " (тайм-аут чтения)" : plain.failed ? " (ошибка чтения)" : "");
                     }
                 }
-            return new Outcome(true, videoOk(code, bytes), bytes, code, elapsed(started), stage);
+            return new Outcome(true, videoOk(code, bytes), bytes, code, elapsed(started), chosenStage);
             } catch (SocketTimeoutException e) {
             return new Outcome(urlObtained, false, bytes, code, elapsed(started), "тайм-аут: " + stage);
             } catch (SSLException e) {

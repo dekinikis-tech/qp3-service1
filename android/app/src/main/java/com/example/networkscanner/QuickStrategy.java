@@ -293,6 +293,12 @@ import javax.net.ssl.*;
         }
     /** Sustained body transfer (96090): true once at least minBytes of body arrived. */
     static boolean checkSustained(int port, String host, String path, FastProbe.Group group, int minBytes, int timeout) throws Exception {
+        return sustainedBytes(port, host, path, group, minBytes, timeout) >= minBytes;
+        }
+    /** Body bytes that arrived before completion/EOF/timeout (96113):
+     *  the walk audit needs the stall point, not just a boolean.
+     *  -1 when headers/status never completed. */
+    static int sustainedBytes(int port, String host, String path, FastProbe.Group group, int minBytes, int timeout) throws Exception {
         Socket raw = socksTo(port, host, group, timeout);
         SSLSocket ssl = null;
         try {
@@ -312,7 +318,7 @@ import javax.net.ssl.*;
             boolean complete = false;
             while (headers.size() < 32768) {
                 int c = in.read();
-                if (c < 0) return false;
+                if (c < 0) return -1;
                 headers.write(c);
                 if (state == 0) state = c == '\r' ? 1 : 0;
                 else if (state == 1) state = c == '\n' ? 2 : (c == '\r' ? 1 : 0);
@@ -322,18 +328,23 @@ import javax.net.ssl.*;
                     break;
                     } else state = c == '\r' ? 1 : 0;
                 }
-            if (!complete) return false;
+            if (!complete) return -1;
             String head = headers.toString("ISO-8859-1");
-            if (!(head.startsWith("HTTP/1.1 200 ") || head.startsWith("HTTP/1.0 200 ") || head.startsWith("HTTP/1.1 206 ") || head.startsWith("HTTP/1.0 206 "))) return false;
+            if (!(head.startsWith("HTTP/1.1 200 ") || head.startsWith("HTTP/1.0 200 ") || head.startsWith("HTTP/1.1 206 ") || head.startsWith("HTTP/1.0 206 "))) return -1;
             byte[] buf = new byte[ 8192 ];
             int got = 0;
-            while (got < minBytes) {
-                int n = in.read(buf, 0, Math.min(buf.length, minBytes - got));
-                if (n < 0) return false;
-                if (n == 0) continue;
-                got += n;
+            try {
+                while (got < minBytes) {
+                    int n = in.read(buf, 0, Math.min(buf.length, minBytes - got));
+                    if (n < 0) return got;
+                    if (n == 0) continue;
+                    got += n;
+                    }
+                } catch (SocketTimeoutException e) {
+                // Stall point is the diagnostic (96113).
+                return got;
                 }
-            return true;
+            return got;
             } finally {
             if (ssl != null) {
                 group.remove(ssl);

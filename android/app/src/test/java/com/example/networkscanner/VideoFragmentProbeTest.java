@@ -52,4 +52,59 @@ public class VideoFragmentProbeTest {
         assertFalse(VideoFragmentProbe.videoOk(403, 2 * 1024 * 1024));
         assertFalse(VideoFragmentProbe.videoOk(404, 2 * 1024 * 1024));
     }
+
+    @Test
+    public void fragmentTimeoutPreservesPartialBytesAndCode() throws Exception {
+        // 96113: a stall mid-body must report the bytes that did
+        // arrive (and the fragment's own status code), not the old
+        // thrown-away result that surfaced as watch-page HTTP 200
+        // with 0 bytes in every device journal.
+        final int partial = 1100000;
+        final java.net.ServerSocket server = new java.net.ServerSocket(0, 1, java.net.InetAddress.getByName("127.0.0.1"));
+        Thread thread = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                java.net.Socket s = null;
+                try {
+                    s = server.accept();
+                    java.io.InputStream in = s.getInputStream();
+                    java.io.ByteArrayOutputStream acc = new java.io.ByteArrayOutputStream();
+                    byte[] chunk = new byte[4096];
+                    int n;
+                    while ((n = in.read(chunk)) >= 0) {
+                        acc.write(chunk, 0, n);
+                        if (acc.toString().contains("\r\n\r\n")) break;
+                        }
+                    java.io.OutputStream out = s.getOutputStream();
+                    out.write(("HTTP/1.1 206 Partial Content\r\nContent-Length: 2097152\r\nContent-Type: video/mp4\r\n\r\n").getBytes("ISO-8859-1"));
+                    out.write(new byte[partial]);
+                    out.flush();
+                    // Stall: hold the socket open well past the
+                    // client's read timeout.
+                    try { Thread.sleep(15000); } catch (InterruptedException ignored) { }
+                    } catch (Exception ignored) {
+                } finally {
+                    if (s != null) {
+                        try { s.close(); } catch (Exception ignored) { }
+                        }
+                    }
+                }
+            });
+        thread.setDaemon(true);
+        thread.start();
+        int savedTimeout = VideoFragmentProbe.fragmentReadTimeoutMs;
+        VideoFragmentProbe.fragmentReadTimeoutMs = 400;
+        try {
+            VideoFragmentProbe.FragmentResult r = VideoFragmentProbe.fetchFragment(
+                    "http://127.0.0.1:" + server.getLocalPort() + "/videoplayback?x=1",
+                    java.net.Proxy.NO_PROXY, null, true, "ua", "ref");
+            assertEquals(206, r.code);
+            assertTrue(r.timedOut);
+            assertTrue("partial bytes preserved, got " + r.bytes, r.bytes >= partial);
+            assertTrue(VideoFragmentProbe.videoOk(r.code, r.bytes));
+            } finally {
+            VideoFragmentProbe.fragmentReadTimeoutMs = savedTimeout;
+            server.close();
+            }
+        }
 }

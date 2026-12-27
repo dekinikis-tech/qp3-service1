@@ -685,11 +685,17 @@ import hev.htproxy.TProxyService;
     // every small-hello probe. One attempt (96091): the second
     // retry only burned startup on throttled paths.
     private boolean discordSustainedOk(int timeoutMs) {
-        if (stopping) return false;
+        return discordSustainedBytes(timeoutMs) >= 40960;
+        }
+    // Byte count behind the boolean (96113): how much body arrived
+    // before the stall discriminates a first-flight kill from a
+    // near-complete transfer in the gateway walk audit.
+    private int discordSustainedBytes(int timeoutMs) {
+        if (stopping) return -1;
         try(FastProbe.Group group = new FastProbe.Group()) {
-            return QuickStrategy.checkSustained(19991, "discord.com", "/", group, 40960, timeoutMs);
+            return QuickStrategy.sustainedBytes(19991, "discord.com", "/", group, 40960, timeoutMs);
             } catch (Exception e) {
-            return false;
+            return -1;
             }
         }
     // Media sustained transfer (96107 audit): the walk scored
@@ -698,11 +704,14 @@ import hev.htproxy.TProxyService;
     // reported 3/3 - media.discordapp.net shares the variant
     // group, so the walk must measure it too.
     private boolean discordMediaOk() {
-        if (stopping) return false;
+        return discordMediaBytes() >= 65536;
+        }
+    private int discordMediaBytes() {
+        if (stopping) return -1;
         try(FastProbe.Group group = new FastProbe.Group()) {
-            return QuickStrategy.checkSustained(19991, "media.discordapp.net", "/stickers/1216467563744198836.gif", group, 65536, 5000);
+            return QuickStrategy.sustainedBytes(19991, "media.discordapp.net", "/stickers/1216467563744198836.gif", group, 65536, 5000);
             } catch (Exception e) {
-            return false;
+            return -1;
             }
         }
     private boolean tgRelayFinalOk() {
@@ -1143,6 +1152,7 @@ import hev.htproxy.TProxyService;
         boolean gwOk = false, gwWs = false, dSus = false;
         int gwBestVariant = ServicePlanner.gatewayVariant, gwBestScore = -1;
         boolean gwBestOk = false, gwBestWs = false, gwBestSus = false, gwBestMedia = false;
+        int gwBestSusBytes = -1, gwBestMediaBytes = -1;
         long gwWalkStart = System.nanoTime();
         // Full order, saved variant first, then 3/2/1/0 (96109:
         // variant 3 is now disoob+rcvbuf, tried early because
@@ -1156,8 +1166,13 @@ import hev.htproxy.TProxyService;
         for (int v : new int[] { 3, 2, 1, 0 }) if (v != ServicePlanner.gatewayVariant) gwOrder.add(v);
         for (int gwStep = 0; gwStep < gwOrder.size() && !stopping; gwStep++) {
             if (gwStep > 0) {
-                if (TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - gwWalkStart) > 35000
-                        || TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - verifyStart) > 65000) break;
+                // Own walk budget (96113): the old OR with the global
+                // verifyStart>65s cap expired before variants 3/2/1
+                // ever ran (96112 journal: walk stopped after the
+                // saved variant and variant 4 - the same starvation
+                // class as the googlevideo A/B 150s cap). 90s bounds
+                // ~5 dead variants at full timeouts.
+                if (TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - gwWalkStart) > 90000) break;
                 int next = gwOrder.get(gwStep);
                 ServicePlanner.gatewayVariant = next;
                 gwVariant[0] = next;
@@ -1183,10 +1198,12 @@ import hev.htproxy.TProxyService;
             // discriminates. When a shape works it completes in
             // ~200 ms (64 KB page probe), so the 8s cap only burns
             // on dead variants.
-            boolean gwSus = gwOk && discordSustainedOk(5000);
-            boolean gwMedia = gwOk && discordMediaOk();
+            int gwSusBytes = gwOk ? discordSustainedBytes(5000) : -1;
+            int gwMediaBytes = gwOk ? discordMediaBytes() : -1;
+            boolean gwSus = gwSusBytes >= 40960;
+            boolean gwMedia = gwMediaBytes >= 65536;
             int gwScore = (gwOk ? 1 : 0) + (gwWs ? 1 : 0) + (gwSus ? 1 : 0) + (gwMedia ? 1 : 0);
-            audit("Discord Gateway: вариант " + (ServicePlanner.gatewayVariant + 1) + ": 101=" + gwOk + ", устойчивый WS=" + gwWs + ", страница40КБ=" + gwSus + ", медиа64КБ=" + gwMedia);
+            audit("Discord Gateway: вариант " + (ServicePlanner.gatewayVariant + 1) + ": 101=" + gwOk + ", устойчивый WS=" + gwWs + ", страница40КБ=" + gwSus + ", медиа64КБ=" + gwMedia + " [страница " + gwSusBytes + "Б, медиа " + gwMediaBytes + "Б]");
             if (gwScore > gwBestScore) {
                 gwBestScore = gwScore;
                 gwBestVariant = ServicePlanner.gatewayVariant;
@@ -1194,6 +1211,8 @@ import hev.htproxy.TProxyService;
                 gwBestWs = gwWs;
                 gwBestSus = gwSus;
                 gwBestMedia = gwMedia;
+                gwBestSusBytes = gwSusBytes;
+                gwBestMediaBytes = gwMediaBytes;
                 }
             if (gwScore == 4) break;
             }
@@ -1220,8 +1239,8 @@ import hev.htproxy.TProxyService;
             audit("Discord Gateway: оставлен вариант " + (gwBestVariant + 1) + " как лучший по сумме проверок (" + gwBestScore + "/4)");
             }
         dSus = gwBestSus;
-        audit("Discord Gateway: страница 40 КБ по выбранному варианту: " + dSus);
-        audit("Discord Gateway: медиа 64 КБ по выбранному варианту: " + gwBestMedia);
+        audit("Discord Gateway: страница 40 КБ по выбранному варианту: " + dSus + " (" + gwBestSusBytes + "Б)");
+        audit("Discord Gateway: медиа 64 КБ по выбранному варианту: " + gwBestMedia + " (" + gwBestMediaBytes + "Б)");
         if (gwOk) getSharedPreferences("adaptive_choice", MODE_PRIVATE).edit().putInt("gw_variant", ServicePlanner.gatewayVariant).putString("gw_net", currentTransport()).apply();
         // Telegram relay TLS through the final chain (96086):
         // every shape died at recv=517 in the 96085 journal, so
@@ -1229,12 +1248,18 @@ import hev.htproxy.TProxyService;
         // config and remember the winner for this network type.
         boolean tgOk = tgRelayFinalOk();
         int tgTry = 0;
+        // Own walk budget (96113): the global verifyStart<110s gate
+        // expired before the first trial in the 96112 journal -
+        // "ни один вариант не ответил" actually meant "no variant
+        // was tried". 60s bounds the saved-variant retest plus up
+        // to two installs at full handshake timeouts.
+        long tgWalkStart = System.nanoTime();
         // Order 0 -> 2 -> 1 (96107 audit): the old ternary
         // (1->0, 0->2, else stop) never reached variant 1 from
         // the default 0, so the disoob relay shape went untried
         // on every fresh install.
         int[] tgOrder = { 0, 2, 1 };
-        while (!tgOk && !stopping && tgTry < 3 && TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - verifyStart) < 110000) {
+        while (!tgOk && !stopping && tgTry < 3 && TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - tgWalkStart) < 60000) {
             int tgIdx = -1;
             for (int i = 0; i < tgOrder.length; i++) if (tgOrder[i] == ServicePlanner.tgVariant) tgIdx = i;
             int next = tgIdx >= 0 && tgIdx + 1 < tgOrder.length ? tgOrder[tgIdx + 1] : -1;
@@ -1280,16 +1305,20 @@ import hev.htproxy.TProxyService;
         // Googlevideo shape A/B on the device (96098): the two
         // shipped shapes each stalled the fragment probe at
         // HTTP 200/0 bytes on different days, so the phone picks
-        // empirically (rcvbuf-hostfake first - the upstream
-        // youtube-ws return-path mechanism - then cascade, disoob,
-        // fakedsplit) and remembers the
+        // empirically (96113: cascade+rcvbuf first - the upstream
+        // youtube-ws wssize+multidisorder pair - then hostfake+rcvbuf,
+        // cascade, disoob, fakedsplit) and remembers the
         // winner per network type. Only a checked probe flips.
         // Runs even when no page method was confirmed (96109):
         // the googlevideo group is independent of the YouTube page
         // method, and the 96108 journal's sweep found no page
         // winner - which must not skip the shape battery again.
         if (!stopping) {
-            java.util.function.Supplier<String> gvName = () -> gvShape[0] == 1 ? "disoob#9" : gvShape[0] == 2 ? "каскад" : gvShape[0] == 3 ? "fakedsplit" : gvShape[0] == 4 ? "хостфейк+rcvbuf" : gvShape[0] == 5 ? "каскад+rcvbuf" : "хостфейк";
+            java.util.function.Supplier<String> gvName = () -> gvShape[0] == 1 ? "disoob#9" : gvShape[0] == 3 ? "fakedsplit" : gvShape[0] == 4 ? "хостфейк+rcvbuf" : gvShape[0] == 5 ? "каскад+rcvbuf" : gvShape[0] == 2 ? "каскад" : "хостфейк";
+            // Fresh mobile/TV probe attempts for the battery (96113):
+            // the selector phase had spent the shared per-process
+            // budget, so candidates were judged desktop-only.
+            VideoFragmentProbe.refillExtraAttempts(6);
             VideoFragmentProbe.Outcome vo;
             if (videoCache[0] != null && videoCache[0].checked && videoPair[0] == r.youtube && videoPair[1] == r.discord) {
                 vo = videoCache[0];
@@ -1319,9 +1348,19 @@ import hev.htproxy.TProxyService;
             // candidate - the rcvbuf shape went unmeasured for the
             // third time, behind a different guard each time.
             if (!gvOk) {
-                for (int cand : new int[] { 4, 5, 2, 1, 3 }) {
+                // Own battery budget (96113): the global verifyStart
+                // 150s cap expired during shape 4 in the 96112 journal
+                // - shape 5 (clean cascade + rcvbuf, the unmeasured
+                // half of the upstream wssize pair) never ran, the
+                // fourth consecutive budget/guard blocking rcvbuf
+                // measurement on device. 240s from battery start
+                // bounds ~5 install+probe cycles; order: 5 first
+                // (4 measured dead on device in 96112), then the
+                // already-falsified shapes as time permits.
+                final long gvBatteryStart = System.nanoTime();
+                for (int cand : new int[] { 5, 4, 2, 1, 3 }) {
                     if (cand == gvShape[0] || stopping) continue;
-                    if (TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - verifyStart) > 150000) break;
+                    if (TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - gvBatteryStart) > 240000) break;
                     gvShape[0] = cand;
                     try {
                         ops.install(r.youtube, r.discord);
