@@ -732,6 +732,150 @@ import hev.htproxy.TProxyService;
             }
         return false;
         }
+    // Carrier-truth baseline (96115): the same googlevideo fragment
+    // fetch and a QUIC reachability packet over protected sockets
+    // that bypass the TUN (carrier path), plus the QUIC packet via
+    // the tunnel. Every journal since 96096 shows the TLS server
+    // flight truncated at ~1.5 KB through the chain under every
+    // desync shape, and QUIC (un-decoyed in 96114) never appeared in
+    // the Xray access log - but whether the carrier itself truncates
+    // the flight / drops QUIC Initials was never measured, because
+    // all probes ran through our own chain. These three lines
+    // decide carrier vs chain before the next fix attempt.
+    private void directBaselineAudit() {
+        if (stopping) return;
+        try {
+            audit("Прямая проверка (без туннеля, сеть оператора): googlevideo фрагмент: " + directFragmentReport());
+            } catch (Exception e) {
+            audit("Прямая проверка (без туннеля): googlevideo не проверено (" + e.getClass().getSimpleName() + ")");
+            }
+        audit("QUIC напрямую (без туннеля): " + quicProbeReport(true));
+        audit("QUIC через цепочку туннеля: " + quicProbeReport(false));
+        }
+    private static long baselineMs(long started) {
+        return TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started);
+        }
+    private static final class DirectResult {
+        int code = -1;
+        long bytes = 0;
+        String body = "";
+        }
+    private DirectResult directHttpsGet(String host, String path, String ua, String range, int cap, boolean keepBody) throws Exception {
+        DirectResult result = new DirectResult();
+        Socket raw = new Socket();
+        javax.net.ssl.SSLSocket ssl = null;
+        try {
+            if (!protect(raw)) throw new IOException("protect failed");
+            raw.connect(new InetSocketAddress(InetAddress.getByName(host), 443), 8000);
+            ssl = (javax.net.ssl.SSLSocket) ((javax.net.ssl.SSLSocketFactory) javax.net.ssl.SSLSocketFactory.getDefault()).createSocket(raw, host, 443, false);
+            ssl.setSoTimeout(10000);
+            ssl.startHandshake();
+            OutputStream out = ssl.getOutputStream();
+            String req = "GET " + path + " HTTP/1.1\r\nHost: " + host + "\r\nUser-Agent: " + ua + "\r\nAccept-Encoding: identity\r\nConnection: close\r\n"
+                + (range != null ? "Range: " + range + "\r\n" : "") + "\r\n";
+            out.write(req.getBytes(StandardCharsets.US_ASCII));
+            out.flush();
+            InputStream in = ssl.getInputStream();
+            ByteArrayOutputStream head = new ByteArrayOutputStream();
+            int state = 0;
+            boolean complete = false;
+            while (head.size() < 65536) {
+                int c = in.read();
+                if (c < 0) break;
+                head.write(c);
+                if (state == 0) state = c == '\r' ? 1 : 0;
+                else if (state == 1) state = c == '\n' ? 2 : (c == '\r' ? 1 : 0);
+                else if (state == 2) state = c == '\r' ? 3 : 0;
+                else if (c == '\n') {
+                    complete = true;
+                    break;
+                    } else state = c == '\r' ? 1 : 0;
+                }
+            String headStr = head.toString("ISO-8859-1");
+            int sp1 = headStr.indexOf(' ');
+            int sp2 = sp1 >= 0 ? headStr.indexOf(' ', sp1 + 1) : -1;
+            if (sp1 >= 0 && sp2 > sp1) {
+                try { result.code = Integer.parseInt(headStr.substring(sp1 + 1, sp2).trim()); } catch (Exception ignored) { }
+                }
+            if (!complete) return result;
+            ByteArrayOutputStream bodyBuf = keepBody ? new ByteArrayOutputStream() : null;
+            byte[] buf = new byte[65536];
+            long total = 0;
+            while (total < cap) {
+                int n = in.read(buf, 0, (int) Math.min(buf.length, cap - total));
+                if (n < 0) break;
+                if (n == 0) continue;
+                total += n;
+                if (bodyBuf != null) bodyBuf.write(buf, 0, n);
+                }
+            result.bytes = total;
+            if (bodyBuf != null) result.body = new String(bodyBuf.toByteArray(), StandardCharsets.UTF_8);
+            return result;
+            } finally {
+            if (ssl != null) {
+                try { ssl.close(); } catch (Exception ignored) { }
+                }
+            try { raw.close(); } catch (Exception ignored) { }
+            }
+        }
+    private String directFragmentReport() {
+        long started = System.nanoTime();
+        String stage = "страница видео";
+        try {
+            DirectResult page = directHttpsGet("www.youtube.com", "/watch?v=dQw4w9WgXcQ",
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36",
+                null, 8 * 1024 * 1024, true);
+            String url = VideoFragmentProbe.extractVideoUrl(page.body);
+            if (url == null) return "ссылка на видео не найдена в странице за " + baselineMs(started) + " мс";
+            int schemeEnd = url.indexOf("://");
+            int pathStart = schemeEnd >= 0 ? url.indexOf('/', schemeEnd + 3) : -1;
+            if (pathStart < 0) return "битая ссылка за " + baselineMs(started) + " мс";
+            String host = url.substring(schemeEnd + 3, pathStart);
+            String path = url.substring(pathStart);
+            stage = "фрагмент видео";
+            DirectResult frag = directHttpsGet(host, path,
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36",
+                "bytes=0-" + (2 * 1024 * 1024 - 1), 2 * 1024 * 1024, false);
+            return "код " + frag.code + ", получено " + frag.bytes + " байт за " + baselineMs(started) + " мс (стадия: " + stage + ")";
+            } catch (SocketTimeoutException e) {
+            return "тайм-аут: " + stage + " за " + baselineMs(started) + " мс";
+            } catch (Exception e) {
+            return "ошибка " + e.getClass().getSimpleName() + ": " + stage + " за " + baselineMs(started) + " мс";
+            }
+        }
+    private String quicProbeReport(boolean direct) {
+        long started = System.nanoTime();
+        DatagramSocket socket = null;
+        try {
+            InetAddress ip = InetAddress.getByName("www.youtube.com");
+            socket = new DatagramSocket();
+            if (direct && !protect(socket)) return "protect отклонён";
+            socket.setSoTimeout(4000);
+            // Long-header packet with an unsupported version: any
+            // RFC-compliant QUIC server answers Version Negotiation.
+            // A response proves UDP/443 reachability end to end; a
+            // timeout localizes the drop to carrier or our chain.
+            byte[] pkt = new byte[32];
+            pkt[0] = (byte) 0xC0;
+            pkt[1] = 0x11; pkt[2] = 0x11; pkt[3] = 0x11; pkt[4] = 0x11;
+            pkt[5] = 8;
+            for (int i = 0; i < 8; i++) pkt[6 + i] = (byte) (0xA0 + i);
+            pkt[14] = 0;
+            socket.send(new DatagramPacket(pkt, pkt.length, ip, 443));
+            byte[] resp = new byte[2048];
+            DatagramPacket rp = new DatagramPacket(resp, resp.length);
+            socket.receive(rp);
+            return "ответ " + rp.getLength() + " байт за " + baselineMs(started) + " мс";
+            } catch (SocketTimeoutException e) {
+            return "тайм-аут за " + baselineMs(started) + " мс";
+            } catch (Exception e) {
+            return "ошибка " + e.getClass().getSimpleName() + " за " + baselineMs(started) + " мс";
+            } finally {
+            if (socket != null) {
+                try { socket.close(); } catch (Exception ignored) { }
+                }
+            }
+        }
     private static int nextGatewayVariant(int current) {
         // Hostfake first (96096): the zapret-proven Discord shape;
         // the old 0-first order burned the walk on the cascade.
@@ -822,6 +966,10 @@ import hev.htproxy.TProxyService;
         final String[] videoStatus = { "не проверялось" };
         detail = "Проверяю выбранные способы через Xray";
         updateNotification();
+        // Carrier-truth baseline before any chain trials (96115):
+        // protected sockets bypass the TUN, so these lines separate
+        // carrier blocking from our own chain breakage.
+        directBaselineAudit();
         FinalChainSelector.Ops ops = new FinalChainSelector.Ops() {
             public boolean cancelled() {
                 return stopping || Thread.currentThread().isInterrupted();
