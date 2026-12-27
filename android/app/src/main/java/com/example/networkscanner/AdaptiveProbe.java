@@ -77,7 +77,7 @@ import java.nio.charset.StandardCharsets;
                 if (!cancelled.getAsBoolean()) reporter.log("Подбор youtubei (большой ClientHello): бюджет 15 секунд исчерпан, остаётся способ 9");
                 break;
                 }
-            int probeTimeout = (int) Math.min(4000, Math.max(1200, remaining));
+            int probeTimeout = (int) Math.min(6000, Math.max(1200, remaining));
             long started = System.nanoTime();
             boolean ok = false;
             try {
@@ -144,6 +144,13 @@ import java.nio.charset.StandardCharsets;
         }
     /** Synthetic TLS1.2 ClientHello padded (extension 21) to an app-like size. */
     static byte[] largeClientHello(String host, int target) throws IOException {
+        return largeClientHello(host, target, true);
+        }
+    // tls13=false caps supported_versions at TLS 1.2 so the server
+    // answers with a 1.2 flight ending in ServerHelloDone (96121
+    // flight measurement needs the done marker; 1.3 flights are
+    // encrypted records with no boundary marker).
+    static byte[] largeClientHello(String host, int target, boolean tls13) throws IOException {
         byte[] random = new byte[32];
         new java.security.SecureRandom().nextBytes(random);
         ByteArrayOutputStream ext = new ByteArrayOutputStream();
@@ -151,7 +158,7 @@ import java.nio.charset.StandardCharsets;
         writeExt(ext, 0, concat(new byte[] { (byte) ((hb.length + 3) >> 8), (byte) (hb.length + 3), 0, (byte) (hb.length >> 8), (byte) hb.length }, hb));
         writeExt(ext, 10, new byte[] { 0, 8, 0, 29, 0, 23, 0, 24, 0, 25 });
         writeExt(ext, 13, new byte[] { 0, 20, 4, 3, 8, 4, 4, 1, 8, 5, 8, 6, 4, 2, 2, 1, 2, 3, 2, 2 });
-        writeExt(ext, 43, new byte[] { 2, 3, 4 });
+        writeExt(ext, 43, tls13 ? new byte[] { 2, 3, 4 } : new byte[] { 2, 3, 3 });
         writeExt(ext, 45, new byte[] { 1, 1 });
         byte[] suites = new byte[] { 0x13, 0x01, 0x13, 0x02, 0x13, 0x03, (byte) 0xc0, 0x2f, (byte) 0xc0, 0x30, (byte) 0xcc, (byte) 0xa9, (byte) 0xcc, (byte) 0xa8, (byte) 0xc0, 0x2b, (byte) 0xc0, 0x2c, 0x00, (byte) 0x9e, 0x00, (byte) 0x9c, 0x00, 0x33, 0x00, 0x2f };
         int bodyFixed = 2 + 32 + 1 + 2 + suites.length + 1 + 1 + 2 + ext.size();

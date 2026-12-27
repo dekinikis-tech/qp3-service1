@@ -652,7 +652,7 @@ import hev.htproxy.TProxyService;
         return -1;
         }
     private long youtubeiProbeMs() {
-        return youtubeiProbeMs(8000);
+        return youtubeiProbeMs(12000);
         }
     private boolean youtubeiFinalOk() {
         return youtubeiProbeMs() >= 0;
@@ -765,7 +765,7 @@ import hev.htproxy.TProxyService;
         boolean timedOut = false;
         String error = null;
         }
-    private DirectResult directHttpsGet(InetAddress ip, String host, String path, String ua, String range, int cap, boolean keepBody) {
+    private DirectResult directHttpsGet(InetAddress ip, String host, String path, String ua, String range, int cap, boolean keepBody, int connectTimeoutMs) {
         DirectResult result = new DirectResult();
         Socket raw = new Socket();
         javax.net.ssl.SSLSocket ssl = null;
@@ -776,7 +776,7 @@ import hev.htproxy.TProxyService;
                 result.error = "protect отклонён";
                 return result;
                 }
-            raw.connect(new InetSocketAddress(ip, 443), 4000);
+            raw.connect(new InetSocketAddress(ip, 443), connectTimeoutMs);
             result.stage = "TLS handshake";
             ssl = (javax.net.ssl.SSLSocket) ((javax.net.ssl.SSLSocketFactory) javax.net.ssl.SSLSocketFactory.getDefault()).createSocket(raw, host, 443, false);
             ssl.setSoTimeout(6000);
@@ -878,9 +878,9 @@ import hev.htproxy.TProxyService;
         String url = null;
         int tries = 0;
         for (InetAddress ip : pageIps) {
-            if (tries >= 3) break;
+            if (tries >= 8 || System.nanoTime() - started > 25000000000L) break;
             tries++;
-            DirectResult r = directHttpsGet(ip, "www.youtube.com", "/watch?v=dQw4w9WgXcQ", ua, null, 8 * 1024 * 1024, true);
+            DirectResult r = directHttpsGet(ip, "www.youtube.com", "/watch?v=dQw4w9WgXcQ", ua, null, 8 * 1024 * 1024, true, 2500);
             descs.add("IP" + tries + " " + directAttemptDesc(r));
             String found = VideoFragmentProbe.extractVideoUrl(r.body);
             if (r.code == 200 && found != null) {
@@ -907,7 +907,7 @@ import hev.htproxy.TProxyService;
         for (InetAddress ip : fragIps) {
             if (ftries >= 2) break;
             ftries++;
-            DirectResult r = directHttpsGet(ip, fhost, fpath, ua, "bytes=0-" + (2 * 1024 * 1024 - 1), 2 * 1024 * 1024, false);
+            DirectResult r = directHttpsGet(ip, fhost, fpath, ua, "bytes=0-" + (2 * 1024 * 1024 - 1), 2 * 1024 * 1024, false, 4000);
             fdescs.add("IP" + ftries + " " + directAttemptDesc(r));
             }
         if (fdescs.isEmpty()) fdescs.add("нет IPv4");
@@ -915,29 +915,41 @@ import hev.htproxy.TProxyService;
         sb.append(" за ").append(baselineMs(started)).append(" мс");
         return sb.toString();
         }
-    // Raw ClientHello + ServerHello flight byte count (96120):
-    // the decisive carrier-vs-chain measurement for googlevideo.
-    // App flows stall at recv=1554-1567 through the chain; if the
-    // direct flight also stalls near there, the carrier truncates
-    // the return path regardless of client desync; if direct
-    // completes while the chain stalls, our chain does it.
-    private String helloFlightReport(String host, boolean direct) {
+    // Raw ClientHello + ServerHello flight measurement (96120/96121):
+    // app flows to redirector.googlevideo.com stall at exactly
+    // recv=1554 through the chain. Byte count alone cannot tell a
+    // complete flight (server then waits for client CCS/Finished)
+    // from a truncated one, so the buffered bytes are walked as
+    // TLS records: complete records counted, ServerHelloDone
+    // (handshake type 14 in a type-22 record) flagged. A flight
+    // ending mid-record at ~1554 B is the carrier cut; a flight
+    // ending with ServerHelloDone is complete and any later stall
+    // is downstream (client flight or body). The probe hello caps
+    // TLS at 1.2 so the done marker exists.
+    private static final class HelloFlight {
+        long bytes = 0;
+        boolean done = false;
+        int records = 0;
+        String desc = "";
+        }
+    private HelloFlight helloFlight(String host, boolean direct) {
+        HelloFlight hf = new HelloFlight();
         long started = System.nanoTime();
         Socket sock = new Socket();
         try {
-            byte[] hello = AdaptiveProbe.largeClientHello(host, 1200);
+            byte[] hello = AdaptiveProbe.largeClientHello(host, 1200, false);
             OutputStream out;
             InputStream in;
             if (direct) {
                 InetAddress[] ips = ipv4All(host);
-                if (ips.length == 0) return "нет IPv4 адреса";
+                if (ips.length == 0) { hf.desc = "нет IPv4 адреса"; return hf; }
                 StringBuilder fails = new StringBuilder();
                 boolean connected = false;
-                for (int i = 0; i < ips.length && i < 2 && !connected; i++) {
+                for (int i = 0; i < ips.length && i < 3 && !connected; i++) {
                     try {
                         sock.bind(new InetSocketAddress("0.0.0.0", 0));
-                        if (!protect(sock)) return "protect отклонён";
-                        sock.connect(new InetSocketAddress(ips[i], 443), 4000);
+                        if (!protect(sock)) { hf.desc = "protect отклонён"; return hf; }
+                        sock.connect(new InetSocketAddress(ips[i], 443), 3000);
                         connected = true;
                         } catch (Exception e) {
                         fails.append("IP").append(i + 1).append(" ").append(e.getClass().getSimpleName()).append("; ");
@@ -945,17 +957,17 @@ import hev.htproxy.TProxyService;
                         sock = new Socket();
                         }
                     }
-                if (!connected) return "подключение не удалось (" + fails + "за " + baselineMs(started) + " мс)";
+                if (!connected) { hf.desc = "подключение не удалось (" + fails + "за " + baselineMs(started) + " мс)"; return hf; }
                 out = sock.getOutputStream();
                 in = sock.getInputStream();
                 } else {
                 sock.connect(new InetSocketAddress("127.0.0.1", 19993), 2000);
-                sock.setSoTimeout(3000);
+                sock.setSoTimeout(4000);
                 out = sock.getOutputStream();
                 in = sock.getInputStream();
                 out.write(new byte[] { 5, 1, 0 });
                 out.flush();
-                if (!java.util.Arrays.equals(QuickStrategy.exact(in, 2), new byte[] { 5, 0 })) return "SOCKS приветствие не принято";
+                if (!java.util.Arrays.equals(QuickStrategy.exact(in, 2), new byte[] { 5, 0 })) { hf.desc = "SOCKS приветствие не принято"; return hf; }
                 byte[] hb = host.getBytes(StandardCharsets.US_ASCII);
                 ByteArrayOutputStream req = new ByteArrayOutputStream();
                 req.write(new byte[] { 5, 1, 0, 3, (byte) hb.length });
@@ -964,39 +976,53 @@ import hev.htproxy.TProxyService;
                 out.write(req.toByteArray());
                 out.flush();
                 byte[] resp = QuickStrategy.exact(in, 4);
-                if (resp[1] != 0) return "SOCKS подключение отклонено (код " + resp[1] + ")";
+                if (resp[1] != 0) { hf.desc = "SOCKS подключение отклонено (код " + resp[1] + ")"; return hf; }
                 int len = resp[3] == 1 ? 4 : resp[3] == 4 ? 16 : resp[3] == 3 ? (QuickStrategy.exact(in, 1)[0] & 255) : -1;
-                if (len < 0) return "SOCKS ответ не распознан";
+                if (len < 0) { hf.desc = "SOCKS ответ не распознан"; return hf; }
                 QuickStrategy.exact(in, len + 2);
                 }
             sock.setSoTimeout(1500);
             out.write(hello);
             out.flush();
             long deadline = System.nanoTime() + 5000000000L;
-            long count = 0;
-            int first = -1;
-            byte[] buf = new byte[8192];
+            ByteArrayOutputStream buf = new ByteArrayOutputStream();
+            byte[] chunk = new byte[8192];
             try {
-                while (System.nanoTime() < deadline) {
+                while (System.nanoTime() < deadline && buf.size() < 65536) {
                     int n;
                     try {
-                        n = in.read(buf);
+                        n = in.read(chunk);
                         } catch (SocketTimeoutException e) {
                         break;
                         }
                     if (n < 0) break;
                     if (n == 0) continue;
-                    if (first < 0) first = buf[0] & 0xFF;
-                    count += n;
+                    buf.write(chunk, 0, n);
                     }
                 } catch (Exception ignored) {
                 }
-            return "ServerHello flight: " + count + " байт" + (first == 0x16 ? " (TLS)" : first >= 0 ? " (первый байт 0x" + Integer.toHexString(first) + ")" : " (пусто)") + " за " + baselineMs(started) + " мс";
+            byte[] data = buf.toByteArray();
+            hf.bytes = data.length;
+            int off = 0;
+            while (off + 5 <= data.length) {
+                int type = data[off] & 0xFF;
+                int len = ((data[off + 3] & 0xFF) << 8) | (data[off + 4] & 0xFF);
+                if (off + 5 + len > data.length) break;
+                hf.records++;
+                if (type == 22 && len >= 4 && data[off + 5] == 14) hf.done = true;
+                off += 5 + len;
+                }
+            hf.desc = hf.bytes + " байт, полных записей " + hf.records + ", ServerHelloDone " + (hf.done ? "есть" : "нет") + " за " + baselineMs(started) + " мс";
+            return hf;
             } catch (Exception e) {
-            return "ошибка " + e.getClass().getSimpleName() + " за " + baselineMs(started) + " мс";
+            hf.desc = "ошибка " + e.getClass().getSimpleName() + " за " + baselineMs(started) + " мс";
+            return hf;
             } finally {
             try { sock.close(); } catch (Exception ignored) { }
             }
+        }
+    private String helloFlightReport(String host, boolean direct) {
+        return helloFlight(host, direct).desc;
         }
     private String quicProbeReport(boolean direct) {
         long started = System.nanoTime();
@@ -1385,7 +1411,7 @@ import hev.htproxy.TProxyService;
                 try {
                     ops.install(r.youtube, r.discord);
                     checkStopped();
-                    hfMs = youtubeiProbeMs(6000);
+                    hfMs = youtubeiProbeMs(10000);
                     } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
                     throw e;
@@ -1413,7 +1439,7 @@ import hev.htproxy.TProxyService;
                 try {
                     ops.install(r.youtube, r.discord);
                     checkStopped();
-                    fsMs = youtubeiProbeMs(6000);
+                    fsMs = youtubeiProbeMs(10000);
                     } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
                     throw e;
@@ -1515,7 +1541,7 @@ import hev.htproxy.TProxyService;
             // discriminates. When a shape works it completes in
             // ~200 ms (64 KB page probe), so the 8s cap only burns
             // on dead variants.
-            int gwSusBytes = gwOk ? discordSustainedBytes(5000) : -1;
+            int gwSusBytes = gwOk ? discordSustainedBytes(8000) : -1;
             int gwMediaBytes = gwOk ? discordMediaBytes() : -1;
             boolean gwSus = gwSusBytes >= 40960;
             boolean gwMedia = gwMediaBytes >= 65536;
@@ -1532,6 +1558,11 @@ import hev.htproxy.TProxyService;
                 gwBestMediaBytes = gwMediaBytes;
                 }
             if (gwScore == 4) break;
+            // Startup cut (96121): saved variant plus at most
+            // three trials (4/3/2 in preference order); variants
+            // 1/0 stayed dead in every recent journal and the
+            // full walk burned ~60s. The 90s budget still bounds.
+            if (gwStep >= 3) break;
             }
         if (!stopping && ServicePlanner.gatewayVariant != gwBestVariant) {
             ServicePlanner.gatewayVariant = gwBestVariant;
@@ -1576,12 +1607,14 @@ import hev.htproxy.TProxyService;
         // break) and never tried variant 3 - the 96113 journal ran
         // zero TG trials despite the own-budget gate. Current first
         // (already probed above as tgOk), then 0,2,1,3 preference;
-        // tgTry<3 bounds installs to the three untried variants.
+        // tgTry<1 bounds installs to one untried variant per
+        // startup (96121: every relay variant dead in the
+        // 96119/96120 journals; the full walk burned ~25s).
         java.util.ArrayList < Integer > tgOrder = new java.util.ArrayList < > ();
         tgOrder.add(ServicePlanner.tgVariant);
         for (int v : new int[] { 0, 2, 1, 3 }) if (v != ServicePlanner.tgVariant) tgOrder.add(v);
         int tgStep = 0;
-        while (!tgOk && !stopping && tgTry < 3 && TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - tgWalkStart) < 60000) {
+        while (!tgOk && !stopping && tgTry < 1 && TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - tgWalkStart) < 60000) {
             tgStep++;
             if (tgStep >= tgOrder.size()) break;
             int next = tgOrder.get(tgStep);
@@ -1670,27 +1703,32 @@ import hev.htproxy.TProxyService;
             // candidate - the rcvbuf shape went unmeasured for the
             // third time, behind a different guard each time.
             if (!gvOk) {
-                // Own battery budget (96113): the global verifyStart
-                // 150s cap expired during shape 4 in the 96112 journal
-                // - shape 5 (clean cascade + rcvbuf, the unmeasured
-                // half of the upstream wssize pair) never ran, the
-                // fourth consecutive budget/guard blocking rcvbuf
-                // measurement on device. 240s from battery start
-                // bounds ~5 install+probe cycles; order: 5 first
-                // (4 measured dead on device in 96112), then the
-                // already-falsified shapes as time permits.
+                // Flight-based battery (96121): every previous A/B
+                // measured candidates through the full
+                // page->fragment probe, which dies at the
+                // www.youtube.com page stage (a group the
+                // googlevideo shape cannot affect) in most carrier
+                // windows - the rcvbuf shapes were condemned at a
+                // stage they cannot influence and never measured
+                // at the flight stage (96119/96120 journals: every
+                // candidate unchecked at page load). The
+                // ServerHello flight to redirector.googlevideo.com
+                // through the chain is page-independent: install
+                // shape, raw ClientHello, count flight bytes and
+                // ServerHelloDone (complete flight vs the ~1554 B
+                // cut). A shape whose flight completes then faces
+                // the full fragment probe. Best flight wins; two
+                // candidates without improvement stop the battery.
                 final long gvBatteryStart = System.nanoTime();
-                // Seeded by the initial probe (96120): an unchecked
-                // initial probe (page stage dead under the current
-                // shape - every shape shares the same YouTube page
-                // group, so candidates cannot fix the page stage)
-                // already counts one, so the first candidate stops
-                // the battery instead of burning a second dead
-                // install+probe. Shape 5 still runs.
-                int gvUncheckedStreak = vo.checked ? 0 : 1;
-                for (int cand : new int[] { 5, 6, 4, 2, 1, 3 }) {
+                HelloFlight curFlight = helloFlight("redirector.googlevideo.com", false);
+                audit("Проверка видео (googlevideo: " + gvName.get() + "): flight " + curFlight.desc);
+                long bestBytes = curFlight.bytes;
+                boolean bestDone = curFlight.done;
+                int bestShape = gvShape[0];
+                int gvStale = 0;
+                for (int cand : new int[] { 5, 4, 6, 2, 1, 3 }) {
                     if (cand == gvShape[0] || stopping) continue;
-                    if (TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - gvBatteryStart) > 180000) break;
+                    if (TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - gvBatteryStart) > 120000) break;
                     gvShape[0] = cand;
                     try {
                         ops.install(r.youtube, r.discord);
@@ -1703,45 +1741,30 @@ import hev.htproxy.TProxyService;
                         audit("Проверка видео (googlevideo: " + gvName.get() + "): установка не удалась (" + installFailure.getMessage() + "); кандидат пропущен");
                         continue;
                         }
-                    vo = VideoFragmentProbe.probe(19992);
-                    if (!vo.checked) {
-                        // Settle retry (96106): a SocketException
-                        // right after install usually means the
-                        // engine swap is still in flight, not that
-                        // the shape is dead (96105 journal: cascade,
-                        // disoob and fakedsplit all condemned by
-                        // three immediate SocketExceptions).
-                        Thread.sleep(600);
-                        checkStopped();
-                        if (bypass == null || !bypass.isAlive()) {
-                            try { ops.install(r.youtube, r.discord); } catch (Exception reinstallFailure) { checkStopped(); audit("переустановка после смерти движка не удалась: " + reinstallFailure.getMessage()); }
-                            }
+                    HelloFlight hf = helloFlight("redirector.googlevideo.com", false);
+                    audit("Проверка видео (googlevideo: " + gvName.get() + "): flight " + hf.desc);
+                    boolean improved = (hf.done && !bestDone) || (hf.done == bestDone && hf.bytes > bestBytes);
+                    if (improved) {
+                        bestBytes = hf.bytes;
+                        bestDone = hf.done;
+                        bestShape = cand;
+                        gvStale = 0;
+                        } else gvStale++;
+                    if (hf.done) {
                         vo = VideoFragmentProbe.probe(19992);
+                        audit("Проверка видео (googlevideo: " + gvName.get() + "): " + vo.describe());
+                        videoCache[0] = vo;
+                        videoPair[0] = r.youtube;
+                        videoPair[1] = r.discord;
+                        if (vo.checked && (vo.ok || vo.code >= 400)) { gvOk = true; break; }
                         }
-                    audit("Проверка видео (googlevideo: " + gvName.get() + "): " + vo.describe());
-                    videoCache[0] = vo;
-                    videoPair[0] = r.youtube;
-                    videoPair[1] = r.discord;
-                    // Startup-time cut (96118): two consecutive
-                    // unchecked candidates mean a dead probe window
-                    // (page fetch failing for every shape, 96114/
-                    // 96116/96117 journals) - stop burning installs
-                    // and probes on the remaining falsified shapes.
-                    if (!vo.checked) {
-                        gvUncheckedStreak++;
-                        if (gvUncheckedStreak >= 2) {
-                            audit("googlevideo: батарея остановлена после двух подряд непроверенных проб (сеть не отвечает пробам)");
-                            break;
-                            }
-                        } else gvUncheckedStreak = 0;
-                    if (vo.checked && (vo.ok || vo.code >= 400)) { gvOk = true; break; }
-                    // Unchecked (probe error): keep trying the
-                    // other shapes - one bad install must not end
-                    // the A/B (96102 journal: SocketException on
-                    // the segment shape skipped cascade/disoob).
+                    if (gvStale >= 2 && !bestDone) {
+                        audit("googlevideo: батарея остановлена - две формы подряд не улучшили flight (лучший " + bestBytes + " байт" + (bestDone ? ", ServerHelloDone есть" : ", ServerHelloDone нет") + ")");
+                        break;
+                        }
                     }
-                if (!gvOk && gvShape[0] != 0) {
-                    gvShape[0] = 0;
+                if (!gvOk && gvShape[0] != bestShape) {
+                    gvShape[0] = bestShape;
                     try {
                         ops.install(r.youtube, r.discord);
                         checkStopped();
@@ -1750,9 +1773,9 @@ import hev.htproxy.TProxyService;
                         throw e;
                         } catch (Exception installFailure) {
                         checkStopped();
-                        audit("googlevideo: переустановка базовой формы не удалась (" + installFailure.getMessage() + ")");
+                        audit("googlevideo: переустановка лучшей по flight формы не удалась (" + installFailure.getMessage() + ")");
                         }
-                    audit("googlevideo: alternate-формы не прошли; оставлен сегментный хостфейк");
+                    audit("googlevideo: оставлена лучшая по flight форма (" + gvName.get() + ", " + bestBytes + " байт" + (bestDone ? ", ServerHelloDone есть" : ", ServerHelloDone нет") + ")");
                     }
                 }
             videoStatus[0] = vo.describe();
