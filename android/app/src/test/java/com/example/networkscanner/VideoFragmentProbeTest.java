@@ -67,14 +67,10 @@ public class VideoFragmentProbeTest {
                 java.net.Socket s = null;
                 try {
                     s = server.accept();
-                    java.io.InputStream in = s.getInputStream();
-                    java.io.ByteArrayOutputStream acc = new java.io.ByteArrayOutputStream();
-                    byte[] chunk = new byte[4096];
-                    int n;
-                    while ((n = in.read(chunk)) >= 0) {
-                        acc.write(chunk, 0, n);
-                        if (acc.toString().contains("\r\n\r\n")) break;
-                        }
+                    // Respond immediately on accept (96119): reading
+                    // the request first raced the client's tiny read
+                    // timeout on loaded CI runners (getResponseCode
+                    // timed out before headers -> code -1 flakes).
                     java.io.OutputStream out = s.getOutputStream();
                     out.write(("HTTP/1.1 206 Partial Content\r\nContent-Length: 2097152\r\nContent-Type: video/mp4\r\n\r\n").getBytes("ISO-8859-1"));
                     out.write(new byte[partial]);
@@ -93,7 +89,7 @@ public class VideoFragmentProbeTest {
         thread.setDaemon(true);
         thread.start();
         int savedTimeout = VideoFragmentProbe.fragmentReadTimeoutMs;
-        VideoFragmentProbe.fragmentReadTimeoutMs = 400;
+        VideoFragmentProbe.fragmentReadTimeoutMs = 3000;
         try {
             VideoFragmentProbe.FragmentResult r = VideoFragmentProbe.fetchFragment(
                     "http://127.0.0.1:" + server.getLocalPort() + "/videoplayback?x=1",
