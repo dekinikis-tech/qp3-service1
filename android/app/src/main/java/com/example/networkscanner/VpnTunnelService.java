@@ -827,6 +827,14 @@ import hev.htproxy.TProxyService;
                     if (!ready && attempt == 0) audit("установка способа: движок DPI не открыл порт с первой попытки, повтор");
                     }
                 if (!ready) throw new IOException("Движок DPI не открыл локальный порт");
+                // Settle (96106): LocalEngine.await proves the new
+                // engine answers SOCKS greetings on 19993, but the
+                // Xray->ByeDPI leg (inbound 19992) still resets
+                // connections for a few hundred ms after a swap;
+                // probes fired instantly after install kept dying
+                // with SocketException and condemning live shapes
+                // (96104/96105 A/B journals).
+                Thread.sleep(300);
                 activePair[ 0] = y;
                 activePair[ 1] = d;
                 installedKey[0] = key;
@@ -1033,10 +1041,16 @@ import hev.htproxy.TProxyService;
         if (!stopping && r.youtube >= 0) {
             java.util.function.Supplier<String> gvName = () -> gvShape[0] == 1 ? "disoob#9" : gvShape[0] == 2 ? "каскад" : gvShape[0] == 3 ? "fakedsplit" : "хостфейк";
             VideoFragmentProbe.Outcome vo;
-            if (videoCache[0] != null && videoPair[0] == r.youtube && videoPair[1] == r.discord) {
+            if (videoCache[0] != null && videoCache[0].checked && videoPair[0] == r.youtube && videoPair[1] == r.discord) {
                 vo = videoCache[0];
                 } else {
                 vo = VideoFragmentProbe.probe(19992);
+                if (!vo.checked) {
+                    Thread.sleep(600);
+                    checkStopped();
+                    if (bypass == null || !bypass.isAlive()) ops.install(r.youtube, r.discord);
+                    vo = VideoFragmentProbe.probe(19992);
+                    }
                 }
             boolean gvOk = vo.checked && (vo.ok || vo.code >= 400);
             audit("Проверка видео (googlevideo: " + gvName.get() + "): " + vo.describe());
@@ -1048,6 +1062,18 @@ import hev.htproxy.TProxyService;
                     ops.install(r.youtube, r.discord);
                     checkStopped();
                     vo = VideoFragmentProbe.probe(19992);
+                    if (!vo.checked) {
+                        // Settle retry (96106): a SocketException
+                        // right after install usually means the
+                        // engine swap is still in flight, not that
+                        // the shape is dead (96105 journal: cascade,
+                        // disoob and fakedsplit all condemned by
+                        // three immediate SocketExceptions).
+                        Thread.sleep(600);
+                        checkStopped();
+                        if (bypass == null || !bypass.isAlive()) ops.install(r.youtube, r.discord);
+                        vo = VideoFragmentProbe.probe(19992);
+                        }
                     audit("Проверка видео (googlevideo: " + gvName.get() + "): " + vo.describe());
                     if (vo.checked && (vo.ok || vo.code >= 400)) { gvOk = true; break; }
                     // Unchecked (probe error): keep trying the
