@@ -165,7 +165,9 @@ public class ServicePlannerTest {
         assertTrue(segment(build(), "gateway.discord.gg").contains("--fake 0+ne"));
         ServicePlanner.gatewayVariant = 3;
         String seg = segment(build(), "gateway.discord.gg");
-        assertTrue(seg.contains("-d35+s"));
+        // 96109: variant 3 is now disoob + rcvbuf (media segment).
+        assertTrue(seg.contains("-q1+s"));
+        assertTrue(seg.contains("--rcvbuf"));
         assertFalse(seg.contains("-At,r,s"));
     }
 

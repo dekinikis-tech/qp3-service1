@@ -16,7 +16,10 @@ import java.util.*;
     static volatile int tgVariant = 0;
     // Discord gateway desync variant, repaired against the final
     // chain by VpnTunnelService (96085): 0=clean heavy cascade,
-    // 1=METHODS[8], 2=template fake (96102), 3=METHODS[7].
+    // 1=METHODS[8] disoob, 2=fakedsplit+md5sig (96103+),
+    // 3=disoob + --rcvbuf userspace wssize (96109: the media
+    // component every variant kept failing; same return-path
+    // segmentation as googlevideo shape 4).
     // Default 2. Upstream mechanics (desync.c get_tcp_fake): a
     // FAKE part replaces its segment in the stream; with FM_ORIG
     // the slice is a copy of the real hello with SNI rewritten
@@ -143,7 +146,7 @@ import java.util.*;
     static void addVariantGroup(ArrayList < String > out, String[] hosts, int variant) {
         if (variant == 1) addGroup(out, hosts, 8);
         else if (variant == 2) addFakedsplitGroup(out, hosts, "2:3-12");
-        else if (variant == 3) addGroup(out, hosts, 7);
+        else if (variant == 3) addGroupRaw(out, hosts, "-q1+s", "-s25+s", "-o5+s", "--rcvbuf", "1:131072");
         else addGroupRaw(out, hosts, CASCADE_CLEAN);
         }
     static void addGroupRaw(ArrayList < String > out, String[] hosts, String... flags) {
@@ -215,6 +218,7 @@ import java.util.*;
             // throttled (96083: slow-reply rounds grew to 48s).
             addHostfakeGroup(out, new String[] { "youtubei.googleapis.com" }, "1:3-12");
             }
+        else if (youtubeiMethod == 10) addFakedsplitGroup(out, new String[] { "youtubei.googleapis.com" }, "1:3-12");
         else addGroup(out, new String[] { "youtubei.googleapis.com" }, youtubeiMethod);
         addVariantGroup(out, new String[] { "gateway.discord.gg", "discord.gg" }, gatewayVariant);
         // Video CDN hosts get hostfake+autottl (96097): the 96096

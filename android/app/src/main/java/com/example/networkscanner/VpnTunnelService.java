@@ -935,16 +935,22 @@ import hev.htproxy.TProxyService;
                 sweptInstalls++;
                 checkStopped();
                 boolean pageOk = false;
+                String pageStage = "";
                 try (FastProbe.Group group = new FastProbe.Group()) {
                     pageOk = QuickStrategy.check(19991, "www.youtube.com", group, 3500);
                     } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
                     throw e;
+                    } catch (QuickStrategy.ProbeTimeout e) {
+                    pageStage = "тайм-аут, этап " + e.phase;
                     } catch (Exception e) {
-                    pageOk = false;
+                    pageStage = e.getClass().getSimpleName();
                     }
                 checkStopped();
-                if (!pageOk) continue;
+                if (!pageOk) {
+                    audit("Подбор по финальной цепочке: способ #" + (cand + 1) + " страницу не подтвердил (" + pageStage + ")");
+                    continue;
+                    }
                 if (firstPageY < 0) firstPageY = cand;
                 VideoFragmentProbe.Outcome svo = VideoFragmentProbe.probe(19992);
                 if (!svo.checked) {
@@ -998,6 +1004,25 @@ import hev.htproxy.TProxyService;
                     audit("youtubei: оставлен хостфейк как более быстрый способ");
                     }
                 }
+            if (!hfKept && ServicePlanner.youtubeiMethod != 10 && TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - verifyStart) < 75000) {
+                // Fakedsplit trial (96109): the remaining shape
+                // class for youtubei - whole-hello fake + md5sig.
+                // 96107/96108 journals: disoob and hostfake both got
+                // no first byte on the ~1.4 KB app hello while
+                // small-hello page flows pass. Kept only if answers.
+                ServicePlanner.youtubeiMethod = 10;
+                yiVariant[0] = 10;
+                ops.install(r.youtube, r.discord);
+                checkStopped();
+                long fsMs = youtubeiProbeMs(6000);
+                audit("Проверка youtubei (fakedsplit): " + (fsMs >= 0 ? "отвечает за " + fsMs + " мс" : "нет ответа"));
+                if (fsMs >= 0 && (!yiOk || fsMs < yiMs)) {
+                    yiOk = true;
+                    yiMs = fsMs;
+                    hfKept = true;
+                    audit("youtubei: оставлен fakedsplit как отвечающий способ");
+                    }
+                }
             if (!hfKept && ServicePlanner.youtubeiMethod != 8) {
                 ServicePlanner.youtubeiMethod = 8;
                 yiVariant[0] = 8;
@@ -1029,14 +1054,16 @@ import hev.htproxy.TProxyService;
         int gwBestVariant = ServicePlanner.gatewayVariant, gwBestScore = -1;
         boolean gwBestOk = false, gwBestWs = false, gwBestSus = false, gwBestMedia = false;
         long gwWalkStart = System.nanoTime();
-        // Full order, saved variant first, then 2/1/0/3 (96108):
+        // Full order, saved variant first, then 3/2/1/0 (96109:
+        // variant 3 is now disoob+rcvbuf, tried early because
+        // media64KB is the component every variant kept failing):
         // the old next-variant walk with a 3-step cap could skip
         // fakedsplit entirely depending on the saved start (96107
         // journal: saved 1 -> tried 1, 0, 3; variant 2 never ran).
         // The time budgets below still bound the walk.
         java.util.ArrayList < Integer > gwOrder = new java.util.ArrayList < > ();
         gwOrder.add(ServicePlanner.gatewayVariant);
-        for (int v : new int[] { 2, 1, 0, 3 }) if (v != ServicePlanner.gatewayVariant) gwOrder.add(v);
+        for (int v : new int[] { 3, 2, 1, 0 }) if (v != ServicePlanner.gatewayVariant) gwOrder.add(v);
         for (int gwStep = 0; gwStep < gwOrder.size() && !stopping; gwStep++) {
             if (gwStep > 0) {
                 if (TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - gwWalkStart) > 35000
@@ -1133,7 +1160,11 @@ import hev.htproxy.TProxyService;
         // youtube-ws return-path mechanism - then cascade, disoob,
         // fakedsplit) and remembers the
         // winner per network type. Only a checked probe flips.
-        if (!stopping && r.youtube >= 0) {
+        // Runs even when no page method was confirmed (96109):
+        // the googlevideo group is independent of the YouTube page
+        // method, and the 96108 journal's sweep found no page
+        // winner - which must not skip the shape battery again.
+        if (!stopping) {
             java.util.function.Supplier<String> gvName = () -> gvShape[0] == 1 ? "disoob#9" : gvShape[0] == 2 ? "каскад" : gvShape[0] == 3 ? "fakedsplit" : gvShape[0] == 4 ? "хостфейк+rcvbuf" : "хостфейк";
             VideoFragmentProbe.Outcome vo;
             if (videoCache[0] != null && videoCache[0].checked && videoPair[0] == r.youtube && videoPair[1] == r.discord) {

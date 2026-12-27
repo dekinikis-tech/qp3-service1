@@ -95,7 +95,20 @@ import javax.net.ssl.*;
             }
         if (!complete) return false;
         String[] lines = headers.toString("ISO-8859-1").split("\r\n");
-        if (lines.length == 0 || !(lines[ 0].startsWith("HTTP/1.1 200 ") || lines[ 0].startsWith("HTTP/1.0 200 "))) return false;
+        if (lines.length == 0) return false;
+        // Redirect = reached (96109): www.youtube.com root now
+        // answers 302 (96108 journal: the post-startup diagnostic
+        // passed via that 302 while every page probe failed the
+        // HTML-200 requirement, so the chain sweep found no
+        // winner and the googlevideo A/B never ran). Completed
+        // TLS + HTTP headers are the traversal proof the probe
+        // exists for; body content is not.
+        if (lines[0].startsWith("HTTP/1.1 301 ") || lines[0].startsWith("HTTP/1.0 301 ")
+                || lines[0].startsWith("HTTP/1.1 302 ") || lines[0].startsWith("HTTP/1.0 302 ")
+                || lines[0].startsWith("HTTP/1.1 303 ") || lines[0].startsWith("HTTP/1.0 303 ")
+                || lines[0].startsWith("HTTP/1.1 307 ") || lines[0].startsWith("HTTP/1.0 307 ")
+                || lines[0].startsWith("HTTP/1.1 308 ") || lines[0].startsWith("HTTP/1.0 308 ")) return true;
+        if (!(lines[ 0].startsWith("HTTP/1.1 200 ") || lines[ 0].startsWith("HTTP/1.0 200 "))) return false;
         boolean html = false;
         for (int i = 1; i < lines.length; i ++) {
             int sep = lines[ i].indexOf(':');
