@@ -878,7 +878,7 @@ import hev.htproxy.TProxyService;
         String url = null;
         int tries = 0;
         for (InetAddress ip : pageIps) {
-            if (tries >= 8 || System.nanoTime() - started > 25000000000L) break;
+            if (tries >= 4 || System.nanoTime() - started > 15000000000L) break;
             tries++;
             DirectResult r = directHttpsGet(ip, "www.youtube.com", "/watch?v=dQw4w9WgXcQ", ua, null, 8 * 1024 * 1024, true, 2500);
             descs.add("IP" + tries + " " + directAttemptDesc(r));
@@ -981,23 +981,35 @@ import hev.htproxy.TProxyService;
                 if (len < 0) { hf.desc = "SOCKS ответ не распознан"; return hf; }
                 QuickStrategy.exact(in, len + 2);
                 }
-            sock.setSoTimeout(1500);
+            sock.setSoTimeout(700);
             out.write(hello);
             out.flush();
-            long deadline = System.nanoTime() + 5000000000L;
+            // Patient first byte (96122): the 96121 probe broke on
+            // the first 1.5s read timeout and reported 0 bytes for
+            // every shape while app flows through the same chain
+            // received 1554 (BYEDPI-DEBUG) - desync shapes delay
+            // the flight by seconds. Wait up to 12s for the first
+            // byte; after bytes start, a 3.5s silence = stall.
+            long sendAt = System.nanoTime();
+            long firstByteDeadline = sendAt + 12000000000L;
+            long overallDeadline = sendAt + 20000000000L;
+            long lastByteAt = sendAt;
             ByteArrayOutputStream buf = new ByteArrayOutputStream();
             byte[] chunk = new byte[8192];
             try {
-                while (System.nanoTime() < deadline && buf.size() < 65536) {
+                while (System.nanoTime() < overallDeadline && buf.size() < 65536) {
+                    if (buf.size() == 0 && System.nanoTime() > firstByteDeadline) break;
+                    if (buf.size() > 0 && System.nanoTime() - lastByteAt > 3500000000L) break;
                     int n;
                     try {
                         n = in.read(chunk);
                         } catch (SocketTimeoutException e) {
-                        break;
+                        continue;
                         }
                     if (n < 0) break;
                     if (n == 0) continue;
                     buf.write(chunk, 0, n);
+                    lastByteAt = System.nanoTime();
                     }
                 } catch (Exception ignored) {
                 }
@@ -1515,7 +1527,7 @@ import hev.htproxy.TProxyService;
                 // saved variant and variant 4 - the same starvation
                 // class as the googlevideo A/B 150s cap). 90s bounds
                 // ~5 dead variants at full timeouts.
-                if (TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - gwWalkStart) > 90000) break;
+                if (TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - gwWalkStart) > 75000) break;
                 int next = gwOrder.get(gwStep);
                 ServicePlanner.gatewayVariant = next;
                 gwVariant[0] = next;
@@ -1541,7 +1553,7 @@ import hev.htproxy.TProxyService;
             // discriminates. When a shape works it completes in
             // ~200 ms (64 KB page probe), so the 8s cap only burns
             // on dead variants.
-            int gwSusBytes = gwOk ? discordSustainedBytes(8000) : -1;
+            int gwSusBytes = gwOk ? discordSustainedBytes(5000) : -1;
             int gwMediaBytes = gwOk ? discordMediaBytes() : -1;
             boolean gwSus = gwSusBytes >= 40960;
             boolean gwMedia = gwMediaBytes >= 65536;
@@ -1751,7 +1763,12 @@ import hev.htproxy.TProxyService;
                         gvStale = 0;
                         } else gvStale++;
                     if (hf.done) {
-                        vo = VideoFragmentProbe.probe(19992);
+                        // Fragment verdict without the page fetch
+                        // when a playback URL was already issued
+                        // this run (96122); full probe otherwise.
+                        vo = VideoFragmentProbe.hasCachedFragment()
+                            ? VideoFragmentProbe.probeCachedFragment(19992, false)
+                            : VideoFragmentProbe.probe(19992);
                         audit("Проверка видео (googlevideo: " + gvName.get() + "): " + vo.describe());
                         videoCache[0] = vo;
                         videoPair[0] = r.youtube;

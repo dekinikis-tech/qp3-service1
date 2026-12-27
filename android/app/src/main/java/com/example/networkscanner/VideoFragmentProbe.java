@@ -133,6 +133,36 @@ final class VideoFragmentProbe {
         if (n > extraAttemptsLeft) extraAttemptsLeft = n;
         }
 
+    // Last playback URL issued by a fetched page (96122): battery
+    // candidates reuse it to measure the fragment stage directly
+    // without re-fetching www.youtube.com, whose group the
+    // googlevideo shape does not affect. Never logged.
+    private static String lastFragmentUrl = null;
+    private static String lastFragmentCookie = null;
+    private static String lastFragmentUa = null;
+    private static String lastFragmentReferer = null;
+    static boolean hasCachedFragment() {
+        return lastFragmentUrl != null;
+        }
+    static Outcome probeCachedFragment(int proxyPort, boolean plainRetry) {
+        long started = System.nanoTime();
+        if (lastFragmentUrl == null) return new Outcome(false, false, 0, -1, 0, "нет закэшированной ссылки на видео");
+        Proxy proxy = new Proxy(Proxy.Type.HTTP, new InetSocketAddress("127.0.0.1", proxyPort));
+        FragmentResult r = fetchFragment(lastFragmentUrl, proxy, lastFragmentCookie, true, lastFragmentUa, lastFragmentReferer);
+        int code = r.code;
+        long bytes = r.bytes;
+        String stage = "запрос фрагмента видео (по закэшированной ссылке)" + (r.timedOut ? " (тайм-аут чтения)" : r.failed ? " (ошибка чтения)" : "");
+        if (plainRetry && !videoOk(code, bytes)) {
+            FragmentResult plain = fetchFragment(lastFragmentUrl, proxy, lastFragmentCookie, false, lastFragmentUa, lastFragmentReferer);
+            if (plain.bytes > bytes || (plain.bytes == bytes && code < 0 && (plain.code == 200 || plain.code == 206))) {
+                code = plain.code;
+                bytes = plain.bytes;
+                stage = "запрос фрагмента видео без диапазона (по закэшированной ссылке)" + (plain.timedOut ? " (тайм-аут чтения)" : plain.failed ? " (ошибка чтения)" : "");
+                }
+            }
+        return new Outcome(true, videoOk(code, bytes), bytes, code, elapsed(started), stage);
+        }
+
     static FragmentResult fetchFragment(String url, Proxy proxy, String cookie, boolean ranged, String ua, String referer) throws IOException {
         HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection(proxy);
         FragmentResult result = new FragmentResult();
@@ -210,6 +240,10 @@ final class VideoFragmentProbe {
             String url = extractVideoUrl(page);
             if (url == null) return new Outcome(false, false, 0, -1, elapsed(started), "ссылка на видео не найдена в странице");
             urlObtained = true;
+            lastFragmentUrl = url;
+            lastFragmentCookie = cookie;
+            lastFragmentUa = ua;
+            lastFragmentReferer = watchUrl;
             stage = "запрос фрагмента видео";
             FragmentResult ranged = fetchFragment(url, proxy, cookie, true, ua, watchUrl);
             code = ranged.code;
@@ -256,6 +290,12 @@ final class VideoFragmentProbe {
         Proxy proxy = new Proxy(Proxy.Type.HTTP, new InetSocketAddress("127.0.0.1", proxyPort));
         Outcome best = attempt(proxy, WATCH_URL, USER_AGENT, started);
         if (best.ok) return best;
+        // Extras exist for the SABR/po_token 403 case (96122):
+        // when the desktop attempt already reached the fragment
+        // stage and stalled on the network (checked, no HTTP
+        // code), mobile/TV replays only re-measure the same cut
+        // at ~20s each (96121 battery probe burned 63s).
+        boolean wantExtras = !best.checked || best.code == 403;
         // Desktop watch pages increasingly expose only SABR playback URLs
         // that need a po_token computed by browser JS; those answer HTTP
         // 403 to any non-JS client even on a healthy path (a real browser
@@ -266,13 +306,13 @@ final class VideoFragmentProbe {
         // another chance.
         // Any one >=1MiB fragment through the chain is the proof; the
         // checked/ok rejection semantics are unchanged for failures.
-        if (allowExtras && extraAttemptsLeft > 0) {
+        if (allowExtras && wantExtras && extraAttemptsLeft > 0) {
             extraAttemptsLeft--;
             Outcome mobile = attempt(proxy, MOBILE_WATCH_URL, ANDROID_UA, started);
             if (mobile.ok || (!best.checked && mobile.checked)) best = mobile;
             }
         if (best.ok) return best;
-        if (allowExtras && extraAttemptsLeft > 0) {
+        if (allowExtras && wantExtras && extraAttemptsLeft > 0) {
             extraAttemptsLeft--;
             Outcome alt = attempt(proxy, WATCH_URL, TV_UA, started);
             if (alt.ok || (!best.checked && alt.checked) || (best.checked && alt.checked && alt.bytes > best.bytes)) best = alt;
