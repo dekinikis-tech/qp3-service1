@@ -60,7 +60,7 @@ import java.util.*;
     // All ClientHello-only shapes stalled the fragment
     // probe at HTTP 200/0 bytes on different days; the phone
     // picks empirically and remembers per network type.
-    static volatile int googlevideoShape = 0;
+    static volatile int googlevideoShape = 6; // 96134 diagnostic default: full-hello hostfake (fakedsplit), never measured before (FIXES)
     // Clean cascade (fake-free, server-safe at any TTL): the
     // ladder lives in the FIRST group - the 96096 leading -An had
     // left the --hosts group empty. Detect subgroups engage only
