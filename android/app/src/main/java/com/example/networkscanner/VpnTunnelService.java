@@ -1304,35 +1304,69 @@ import hev.htproxy.TProxyService;
             try { sock.close(); } catch (Exception ignored) { }
             }
         }
-    // Temporary diagnostic (96131, remove after blueprint is
-    // known): Xray routes *.googlevideo.com to this loopback
-    // listener via dokodemo-door purely to capture the app's
-    // real ClientHello STRUCTURE (cipher/extension blueprint
-    // via AdaptiveProbe.describeClientHello - no randoms, key
-    // shares or cookies are journaled). Our own probes during
-    // startup are captured too (numbered lines, Java hellos
-    // are recognizable by length/ciphers); the app's come
-    // after tunnel-ready when the user opens a video.
-    private volatile boolean helloCaptureStarted = false;
+    // Temporary diagnostic (96131/96132, remove after the
+    // blueprint is known): Xray routes *.googlevideo.com via
+    // a socks outbound to this loopback SOCKS5 listener purely
+    // to capture the app's real ClientHello STRUCTURE (cipher/
+    // extension blueprint via AdaptiveProbe.describeClientHello
+    // - no randoms, key shares or cookies are journaled).
+    // 96141 failed twice over: the bundled Xray rejected the
+    // dokodemo-door outbound (whole tunnel dead) and the
+    // listener socket outlived its service instance, held by
+    // a thread blocked in accept(), so restarts hit
+    // BindException. A socks outbound is bog-standard, and the
+    // listener state is static + closed on tunnel stop.
+    private static volatile java.net.ServerSocket helloCaptureSrv = null;
+    private static volatile boolean helloCaptureRunning = false;
     private void startHelloCapture() {
-        if (helloCaptureStarted) return;
-        helloCaptureStarted = true;
+        synchronized (VpnTunnelService.class) {
+            if (helloCaptureRunning) return;
+            helloCaptureRunning = true;
+            }
         Thread t = new Thread(() -> {
             java.net.ServerSocket srv = null;
             try {
-                srv = new java.net.ServerSocket(18443, 16, java.net.InetAddress.getByName("127.0.0.1"));
+                srv = new java.net.ServerSocket();
+                srv.setReuseAddress(true);
+                srv.bind(new java.net.InetSocketAddress(java.net.InetAddress.getByName("127.0.0.1"), 18443), 16);
+                helloCaptureSrv = srv;
                 int got = 0;
-                while (got < 60 && !stopping) {
-                    srv.setSoTimeout(600000);
+                while (got < 80 && !stopping) {
+                    srv.setSoTimeout(60000);
                     Socket c;
                     try {
                         c = srv.accept();
+                        } catch (java.net.SocketTimeoutException e) {
+                        continue;
                         } catch (Exception e) {
                         break;
                         }
                     try {
                         c.setSoTimeout(3000);
                         java.io.InputStream in = c.getInputStream();
+                        java.io.OutputStream out = c.getOutputStream();
+                        byte[] greet = readNBytes(in, 2);
+                        if (greet == null) throw new java.io.IOException("greet");
+                        if (readNBytes(in, greet[1] & 255) == null) throw new java.io.IOException("methods");
+                        out.write(new byte[] { 5, 0 });
+                        out.flush();
+                        byte[] head = readNBytes(in, 4);
+                        if (head == null) throw new java.io.IOException("head");
+                        int atyp = head[3] & 255;
+                        if (atyp == 3) {
+                            byte[] lb = readNBytes(in, 1);
+                            if (lb == null) throw new java.io.IOException("addrlen");
+                            if (readNBytes(in, lb[0] & 255) == null) throw new java.io.IOException("domain");
+                            } else if (atyp == 1) {
+                            if (readNBytes(in, 4) == null) throw new java.io.IOException("ipv4");
+                            } else if (atyp == 4) {
+                            if (readNBytes(in, 16) == null) throw new java.io.IOException("ipv6");
+                            } else {
+                            throw new java.io.IOException("atyp");
+                            }
+                        if (readNBytes(in, 2) == null) throw new java.io.IOException("port");
+                        out.write(new byte[] { 5, 0, 0, 1, 0, 0, 0, 0, 0, 0 });
+                        out.flush();
                         java.io.ByteArrayOutputStream buf = new java.io.ByteArrayOutputStream();
                         byte[] tmp = new byte[8192];
                         long deadline = System.nanoTime() + 3000000000L;
@@ -1361,12 +1395,29 @@ import hev.htproxy.TProxyService;
                 } catch (Exception e) {
                 audit("Cronet hello захват: слушатель не поднялся (" + e.getClass().getSimpleName() + ")");
                 } finally {
+                synchronized (VpnTunnelService.class) { helloCaptureRunning = false; }
+                if (helloCaptureSrv == srv) helloCaptureSrv = null;
                 if (srv != null) try { srv.close(); } catch (Exception ignored) { }
                 }
             }, "hello-capture");
         t.setDaemon(true);
         t.start();
         }
+    private void stopHelloCapture() {
+        java.net.ServerSocket srv = helloCaptureSrv;
+        if (srv != null) try { srv.close(); } catch (Exception ignored) { }
+        }
+    private static byte[] readNBytes(java.io.InputStream in, int n) throws java.io.IOException {
+        byte[] b = new byte[n];
+        int off = 0;
+        while (off < n) {
+            int r = in.read(b, off, n - off);
+            if (r < 0) return null;
+            off += r;
+            }
+        return b;
+        }
+
     private String quicProbeReport(boolean direct) {
         long started = System.nanoTime();
         DatagramSocket socket = null;
@@ -2923,7 +2974,7 @@ import hev.htproxy.TProxyService;
                             interrupted = true; }
                         }
                     if (interrupted) Thread.currentThread().interrupt(); }
-                connectThread = null; readVoiceTrace(); dumpLogTail(xaccess(), "XRAY-ACCESS", 40960); dumpLogTail(dpiLog(), "BYEDPI-DEBUG", 40960); config().delete(); tunconfig().delete(); xlog().delete(); dpiLog().delete(); xaccess().delete(); synchronized (voiceTraceLock) {
+                connectThread = null; readVoiceTrace(); dumpLogTail(xaccess(), "XRAY-ACCESS", 40960); dumpLogTail(dpiLog(), "BYEDPI-DEBUG", 40960); stopHelloCapture(); config().delete(); tunconfig().delete(); xlog().delete(); dpiLog().delete(); xaccess().delete(); synchronized (voiceTraceLock) {
                     voiceTraceCounts = null; }
                 audit("сервис VPN остановлен"); synchronized (stopLock) {
                     current = null; selectedKey = ""; if (!keepStatus) {
