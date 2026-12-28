@@ -937,9 +937,10 @@ import hev.htproxy.TProxyService;
         long started = System.nanoTime();
         Socket sock = new Socket();
         try {
-            byte[] hello = AdaptiveProbe.captureClientHello(host, true);
-            if (hello != null) hello = AdaptiveProbe.padClientHello(hello, 1500);
-            if (hello == null) hello = AdaptiveProbe.largeClientHello(host, 1200, false);
+            byte[] hello = AdaptiveProbe.captureClientHello(host, false);
+            boolean realHello = hello != null;
+            if (hello == null) hello = AdaptiveProbe.largeClientHello(host, 1200, true);
+            int helloLen = hello.length;
             OutputStream out;
             InputStream in;
             if (direct) {
@@ -1028,7 +1029,7 @@ import hev.htproxy.TProxyService;
                 if (type == 22 && len >= 4 && data[off + 5] == 14) hf.done = true;
                 off += 5 + len;
                 }
-            hf.desc = hf.bytes + " байт, полных записей " + hf.records + ", ServerHelloDone " + (hf.done ? "есть" : "нет") + " за " + baselineMs(started) + " мс";
+            hf.desc = hf.bytes + " байт, полных записей " + hf.records + ", ServerHelloDone " + (hf.done ? "есть" : "нет") + ", hello: " + (realHello ? "Java " : "синт.") + helloLen + " байт за " + baselineMs(started) + " мс";
             return hf;
             } catch (Exception e) {
             hf.desc = "ошибка " + e.getClass().getSimpleName() + " за " + baselineMs(started) + " мс";

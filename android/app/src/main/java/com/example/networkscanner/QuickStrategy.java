@@ -227,7 +227,6 @@ import javax.net.ssl.*;
         try {
             OutputStream out = raw.getOutputStream();
             byte[] hello = AdaptiveProbe.captureClientHello(host, false);
-            if (hello != null) hello = AdaptiveProbe.padClientHello(hello, 1550);
             if (hello == null) hello = AdaptiveProbe.largeClientHello(host, 1550);
             out.write(hello);
             out.flush();

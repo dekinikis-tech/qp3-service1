@@ -114,7 +114,6 @@ import java.nio.charset.StandardCharsets;
         try {
             if (!LocalEngine.await(child, port, 800, cancelled)) return false;
             byte[] hello = captureClientHello("youtubei.googleapis.com", false);
-            if (hello != null) hello = padClientHello(hello, 1550);
             if (hello == null) hello = largeClientHello("youtubei.googleapis.com", 1550);
             try (Socket raw = new Socket()) {
                 raw.connect(new InetSocketAddress("127.0.0.1", port), 600);
@@ -194,6 +193,16 @@ import java.nio.charset.StandardCharsets;
             raw.connect(new InetSocketAddress("127.0.0.1", dummy.getLocalPort()), 2000);
             ssl = (javax.net.ssl.SSLSocket) ((javax.net.ssl.SSLSocketFactory) javax.net.ssl.SSLSocketFactory.getDefault()).createSocket(raw, host, 443, false);
             if (tls12Only) ssl.setEnabledProtocols(new String[] { "TLSv1.2" });
+            else {
+                // ALPN h2/http1.1 like app stacks (96125): a
+                // no-ALPN hello may be what video frontends drop.
+                try {
+                    javax.net.ssl.SSLParameters params = ssl.getSSLParameters();
+                    params.setApplicationProtocols(new String[] { "h2", "http/1.1" });
+                    ssl.setSSLParameters(params);
+                    } catch (Throwable ignored) {
+                    }
+                }
             ssl.setSoTimeout(1200);
             try {
                 ssl.startHandshake();
