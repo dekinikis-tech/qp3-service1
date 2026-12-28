@@ -1128,16 +1128,22 @@ import hev.htproxy.TProxyService;
             boringHello = null;
             }
         if (boringHello == null) boringHello = javaHello;
+        byte[] foreignHello;
+        try {
+            foreignHello = AdaptiveProbe.padClientHello(AdaptiveProbe.boringsslClientHello("youtubei.googleapis.com"), 1500);
+            } catch (Exception e) {
+            foreignHello = boringHello;
+            }
         boolean sniOk = AdaptiveProbe.helloSniMatches(javaHello, host);
         int[] planIp;
         int[] planKind;
         boolean[] planSeg;
         long[] planWait;
         if (direct) {
-            planIp = new int[] { 0, 0, 1 };
-            planKind = new int[] { 0, 1, 1 };
-            planSeg = new boolean[] { true, true, true };
-            planWait = new long[] { 3000, 3000, 2500 };
+            planIp = new int[] { 0, 0, 0, 1 };
+            planKind = new int[] { 3, 0, 1, 1 };
+            planSeg = new boolean[] { false, true, true, true };
+            planWait = new long[] { 2500, 3000, 3000, 2500 };
             } else {
             // Chain adds the UNPADDED captured hello (96130):
             // every raw flight since 96126 sent a padded hello;
@@ -1148,31 +1154,32 @@ import hev.htproxy.TProxyService;
             // Xray's own resolver (DoH) may return different
             // IPs than the carrier DNS behind ipv4All - the
             // app always connects by name through Xray.
-            planIp = new int[] { 0, 0, 0, -1, 0 };
-            planKind = new int[] { 2, 0, 2, 2, 1 };
-            planSeg = new boolean[] { false, true, true, true, false };
-            planWait = new long[] { 3500, 3500, 3500, 3500, 3500 };
+            planIp = new int[] { 0, 0, 0, 0, -1, 0 };
+            planKind = new int[] { 3, 2, 0, 2, 2, 1 };
+            planSeg = new boolean[] { false, false, true, true, true, false };
+            planWait = new long[] { 3500, 3500, 3500, 3500, 3500, 3500 };
             }
         StringBuilder log = new StringBuilder();
         boolean haveBest = false;
+        int foreignBytes = -1; // 96146 discriminator, excluded from best
         for (int a = 0; a < planIp.length; a++) {
             int ipIdx = planIp[a];
             if (ipIdx >= ips.length) continue;
-            byte[] attemptHello = planKind[a] == 0 ? javaHello : planKind[a] == 2 ? plainHello : boringHello;
+            byte[] attemptHello = planKind[a] == 0 ? javaHello : planKind[a] == 2 ? plainHello : planKind[a] == 3 ? foreignHello : boringHello;
             InetAddress ipArg = ipIdx < 0 ? null : ips[ipIdx];
             HelloFlight r = helloFlightOnce(host, direct, ipArg, planSeg[a], planWait[a], attemptHello, realHello);
             if (log.length() > 0) log.append("; ");
-            log.append(ipIdx < 0 ? "хост" : "IP" + (ipIdx + 1)).append(planKind[a] == 0 ? " Java" : planKind[a] == 2 ? " Java-plain" : " Boring").append(planSeg[a] ? " сегмент" : " целиком").append(": ");
+            log.append(ipIdx < 0 ? "хост" : "IP" + (ipIdx + 1)).append(planKind[a] == 0 ? " Java" : planKind[a] == 2 ? " Java-plain" : planKind[a] == 3 ? " Foreign" : " Boring").append(planSeg[a] ? " сегмент" : " целиком").append(": ");
             if (r.desc != null && r.desc.contains("полных записей")) log.append(r.bytes).append(" байт");
             else log.append(r.desc);
-            if (!haveBest || r.bytes > best.bytes || (r.bytes == best.bytes && r.done && !best.done)) {
+            if (planKind[a] == 3) foreignBytes = r.bytes; else if (!haveBest || r.bytes > best.bytes || (r.bytes == best.bytes && r.done && !best.done)) {
                 best = r;
                 haveBest = true;
                 }
-            if (r.bytes >= 1400) break;
+            if (planKind[a] != 3 && r.bytes >= 1400) break;
             }
         if (!haveBest) { best.desc = "нет IPv4 адреса"; return best; }
-        best.desc = log + " | лучший: " + best.bytes + " байт, полных записей " + best.records + ", ServerHelloDone " + (best.done ? "есть" : "нет") + ", hello: Java " + javaHello.length + "/plain " + plainHello.length + "/Boring " + boringHello.length + " байт, SNI " + (sniOk ? "ok" : "НЕ ok") + " за " + baselineMs(started) + " мс";
+        best.desc = log + (foreignBytes >= 0 ? " | чужой-SNI: " + foreignBytes + " Б" : "") + " | лучший: " + best.bytes + " байт, полных записей " + best.records + ", ServerHelloDone " + (best.done ? "есть" : "нет") + ", hello: Java " + javaHello.length + "/plain " + plainHello.length + "/Boring " + boringHello.length + " байт, SNI " + (sniOk ? "ok" : "НЕ ok") + " за " + baselineMs(started) + " мс";
         return best;
         }
 
@@ -2006,7 +2013,7 @@ import hev.htproxy.TProxyService;
                 boolean bestDone = curFlight.done;
                 int bestShape = gvShape[0];
                 int gvStale = 0;
-                for (int cand : new int[] { 7, 2, 1 }) { // 96145: md5 segment hostfake, clean cascade, light tlsrec/oob
+                for (int cand : new int[] { 7 }) { // 96145: md5 segment hostfake, clean cascade, light tlsrec/oob
                     if (cand == gvShape[0] || stopping) continue;
                     if (TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - gvBatteryStart) > 210000) break;
                     gvShape[0] = cand;
