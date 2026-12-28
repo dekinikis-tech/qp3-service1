@@ -152,64 +152,7 @@ import java.nio.charset.StandardCharsets;
     // SNI) by handshaking against a loopback dummy, then replay
     // the captured bytes on the real connection.
     static byte[] captureClientHello(String host, boolean tls12Only) {
-        java.net.ServerSocket dummy = null;
-        javax.net.ssl.SSLSocket ssl = null;
-        Socket raw = null;
-        try {
-            dummy = new java.net.ServerSocket(0, 1, java.net.InetAddress.getByName("127.0.0.1"));
-            final java.net.ServerSocket listener = dummy;
-            final byte[][] captured = new byte[1][];
-            Thread t = new Thread(new Runnable() {
-                public void run() {
-                    Socket s = null;
-                    try {
-                        s = listener.accept();
-                        s.setSoTimeout(600);
-                        InputStream in = s.getInputStream();
-                        ByteArrayOutputStream buf = new ByteArrayOutputStream();
-                        byte[] tmp = new byte[4096];
-                        long deadline = System.nanoTime() + 4000000000L;
-                        while (System.nanoTime() < deadline && buf.size() < 65536) {
-                            int n;
-                            try {
-                                n = in.read(tmp);
-                                } catch (java.net.SocketTimeoutException e) {
-                                if (buf.size() > 0) break;
-                                continue;
-                                }
-                            if (n < 0) break;
-                            if (n == 0) continue;
-                            buf.write(tmp, 0, n);
-                            }
-                        captured[0] = buf.toByteArray();
-                        } catch (Exception ignored) {
-                        } finally {
-                        if (s != null) try { s.close(); } catch (Exception ignored) { }
-                        }
-                    }
-                });
-            t.setDaemon(true);
-            t.start();
-            raw = new Socket();
-            raw.connect(new InetSocketAddress("127.0.0.1", dummy.getLocalPort()), 2000);
-            ssl = (javax.net.ssl.SSLSocket) javax.net.ssl.SSLSocketFactory.getDefault().createSocket(raw, host, 443, false);
-            if (tls12Only) ssl.setEnabledProtocols(new String[] { "TLSv1.2" });
-            ssl.setSoTimeout(1200);
-            try {
-                ssl.startHandshake();
-                } catch (Exception ignored) {
-                }
-            t.join(3000);
-            byte[] hello = captured[0];
-            if (hello != null && hello.length > 100 && hello[0] == 22) return hello;
-            return null;
-            } catch (Exception e) {
-            return null;
-            } finally {
-            if (ssl != null) try { ssl.close(); } catch (Exception ignored) { }
-            if (raw != null) try { raw.close(); } catch (Exception ignored) { }
-            if (dummy != null) try { dummy.close(); } catch (Exception ignored) { }
-            }
+        return null;
         }
     // Pad a captured ClientHello record to an app-like size by
     // appending a padding extension (type 21) and fixing the three
