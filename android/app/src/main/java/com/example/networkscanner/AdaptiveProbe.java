@@ -113,9 +113,7 @@ import java.nio.charset.StandardCharsets;
         Process child = new ProcessBuilder(cmd).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.to(new File("/dev/null"))).start();
         try {
             if (!LocalEngine.await(child, port, 800, cancelled)) return false;
-            byte[] hello = captureClientHello("youtubei.googleapis.com", false);
-            if (hello != null) hello = padClientHello(hello, 1550);
-            if (hello == null) hello = largeClientHello("youtubei.googleapis.com", 1550);
+            byte[] hello = largeClientHello("youtubei.googleapis.com", 1550);
             try (Socket raw = new Socket()) {
                 raw.connect(new InetSocketAddress("127.0.0.1", port), 600);
                 raw.setSoTimeout(timeoutMs); // #9 answers retransmit-delayed; 2.2s falsely failed even the working fallback (96082 journal); caller caps by the 25s budget (96085)
