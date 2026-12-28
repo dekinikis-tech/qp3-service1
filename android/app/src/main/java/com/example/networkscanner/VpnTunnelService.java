@@ -932,41 +932,36 @@ import hev.htproxy.TProxyService;
         int records = 0;
         String desc = "";
         }
-    private HelloFlight helloFlight(String host, boolean direct) {
+    // Single flight attempt (96127): one IP, optionally segmented
+    // send. desc keeps the old full format on the success path;
+    // connect/SOCKS failures get short tags the orchestrator logs.
+    private HelloFlight helloFlightOnce(String host, boolean direct, InetAddress ip, boolean segmented, long firstWaitMs, byte[] hello, boolean realHello) {
         HelloFlight hf = new HelloFlight();
         long started = System.nanoTime();
         Socket sock = new Socket();
         try {
-            byte[] hello = AdaptiveProbe.captureClientHello(host, false);
-            boolean realHello = hello != null;
-            if (hello == null) hello = AdaptiveProbe.largeClientHello(host, 1200, true);
-            else hello = AdaptiveProbe.padClientHello(hello, 1500);
             int helloLen = hello.length;
             OutputStream out;
             InputStream in;
             if (direct) {
-                InetAddress[] ips = ipv4All(host);
-                if (ips.length == 0) { hf.desc = "нет IPv4 адреса"; return hf; }
-                StringBuilder fails = new StringBuilder();
-                boolean connected = false;
-                for (int i = 0; i < ips.length && i < 3 && !connected; i++) {
-                    try {
-                        sock.bind(new InetSocketAddress("0.0.0.0", 0));
-                        if (!protect(sock)) { hf.desc = "protect отклонён"; return hf; }
-                        sock.connect(new InetSocketAddress(ips[i], 443), 3000);
-                        connected = true;
-                        } catch (Exception e) {
-                        fails.append("IP").append(i + 1).append(" ").append(e.getClass().getSimpleName()).append("; ");
-                        try { sock.close(); } catch (Exception ignored) { }
-                        sock = new Socket();
-                        }
+                if (ip == null) { hf.desc = "нет IPv4 адреса"; return hf; }
+                try {
+                    sock.bind(new InetSocketAddress("0.0.0.0", 0));
+                    if (!protect(sock)) { hf.desc = "protect отклонён"; return hf; }
+                    sock.connect(new InetSocketAddress(ip, 443), 3000);
+                    } catch (Exception e) {
+                    hf.desc = "коннект " + e.getClass().getSimpleName();
+                    return hf;
                     }
-                if (!connected) { hf.desc = "подключение не удалось (" + fails + "за " + baselineMs(started) + " мс)"; return hf; }
                 out = sock.getOutputStream();
                 in = sock.getInputStream();
                 } else {
                 // Via Xray SOCKS 19991 (96124): the app path
                 // (TUN->hev->Xray->ByeDPI), not ByeDPI directly.
+                // ATYP=1 with an explicit IP (96127) so the
+                // per-IP diagnosis is not at the mercy of Xray's
+                // resolver order; byedpi still keys on the SNI
+                // inside the ClientHello.
                 sock.connect(new InetSocketAddress("127.0.0.1", 19991), 2000);
                 sock.setSoTimeout(4000);
                 out = sock.getOutputStream();
@@ -974,10 +969,15 @@ import hev.htproxy.TProxyService;
                 out.write(new byte[] { 5, 1, 0 });
                 out.flush();
                 if (!java.util.Arrays.equals(QuickStrategy.exact(in, 2), new byte[] { 5, 0 })) { hf.desc = "SOCKS приветствие не принято"; return hf; }
-                byte[] hb = host.getBytes(StandardCharsets.US_ASCII);
                 ByteArrayOutputStream req = new ByteArrayOutputStream();
-                req.write(new byte[] { 5, 1, 0, 3, (byte) hb.length });
-                req.write(hb);
+                if (ip != null) {
+                    req.write(new byte[] { 5, 1, 0, 1 });
+                    req.write(ip.getAddress());
+                    } else {
+                    byte[] hb = host.getBytes(StandardCharsets.US_ASCII);
+                    req.write(new byte[] { 5, 1, 0, 3, (byte) hb.length });
+                    req.write(hb);
+                    }
                 req.write(new byte[] { 1, (byte) 187 });
                 out.write(req.toByteArray());
                 out.flush();
@@ -988,17 +988,31 @@ import hev.htproxy.TProxyService;
                 QuickStrategy.exact(in, len + 2);
                 }
             sock.setSoTimeout(700);
-            out.write(hello);
-            out.flush();
+            if (segmented && helloLen > 100) {
+                // Split after record+handshake headers and the
+                // 32-byte random: the SNI extension sits well
+                // past byte 43, so a first-segment SNI reader
+                // misses it (manual analogue of byedpi --split).
+                int cut = 43;
+                out.write(hello, 0, cut);
+                out.flush();
+                try { Thread.sleep(60); } catch (InterruptedException ignored) { }
+                out.write(hello, cut, helloLen - cut);
+                out.flush();
+                } else {
+                out.write(hello);
+                out.flush();
+                }
             // Patient first byte (96122): the 96121 probe broke on
             // the first 1.5s read timeout and reported 0 bytes for
             // every shape while app flows through the same chain
             // received 1554 (BYEDPI-DEBUG) - desync shapes delay
-            // the flight by seconds. Wait up to 12s for the first
-            // byte; after bytes start, a 3.5s silence = stall.
+            // the flight by seconds. Wait up to firstWaitMs for
+            // the first byte; after bytes start, a 3.5s silence
+            // = stall.
             long sendAt = System.nanoTime();
-            long firstByteDeadline = sendAt + (direct ? 6000000000L : 12000000000L);
-            long overallDeadline = sendAt + 20000000000L;
+            long firstByteDeadline = sendAt + firstWaitMs * 1000000L;
+            long overallDeadline = sendAt + (firstWaitMs + 9000L) * 1000000L;
             long lastByteAt = sendAt;
             ByteArrayOutputStream buf = new ByteArrayOutputStream();
             byte[] chunk = new byte[8192];
@@ -1024,11 +1038,11 @@ import hev.htproxy.TProxyService;
             int off = 0;
             while (off + 5 <= data.length) {
                 int type = data[off] & 0xFF;
-                int len = ((data[off + 3] & 0xFF) << 8) | (data[off + 4] & 0xFF);
-                if (off + 5 + len > data.length) break;
+                int len2 = ((data[off + 3] & 0xFF) << 8) | (data[off + 4] & 0xFF);
+                if (off + 5 + len2 > data.length) break;
                 hf.records++;
-                if (type == 22 && len >= 4 && data[off + 5] == 14) hf.done = true;
-                off += 5 + len;
+                if (type == 22 && len2 >= 4 && data[off + 5] == 14) hf.done = true;
+                off += 5 + len2;
                 }
             hf.desc = hf.bytes + " байт, полных записей " + hf.records + ", ServerHelloDone " + (hf.done ? "есть" : "нет") + ", hello: " + (realHello ? "Java " : "синт.") + helloLen + " байт за " + baselineMs(started) + " мс";
             return hf;
@@ -1039,6 +1053,68 @@ import hev.htproxy.TProxyService;
             try { sock.close(); } catch (Exception ignored) { }
             }
         }
+    // Flight diagnosis (96127): the rr* host was ruled out
+    // (96134: Java 1504B hello still 0 bytes direct/chain/
+    // battery while app flows to the same hosts receive
+    // 1554-1567). Remaining variables: which A record
+    // getByName hands us first (the old direct probe stopped
+    // at the first connectable IP and never sent there) and
+    // whole-write vs segmented ClientHello (a first-segment
+    // SNI reader drops whole writes). Plan: IP1 whole, IP1
+    // segmented, then segmented on the next A records; stop
+    // as soon as a server flight arrives (>=1400 bytes, the
+    // app's ~1554 stall size). Addresses are never logged -
+    // only the position in the resolver list.
+    private HelloFlight helloFlight(String host, boolean direct) {
+        long started = System.nanoTime();
+        InetAddress[] ips = ipv4All(host);
+        HelloFlight best = new HelloFlight();
+        if (ips.length == 0) { best.desc = "нет IPv4 адреса"; return best; }
+        byte[] hello;
+        boolean realHello;
+        try {
+            hello = AdaptiveProbe.captureClientHello(host, false);
+            realHello = hello != null;
+            if (hello == null) hello = AdaptiveProbe.largeClientHello(host, 1200, true);
+            else hello = AdaptiveProbe.padClientHello(hello, 1500);
+            } catch (Exception e) {
+            best.desc = "ошибка " + e.getClass().getSimpleName() + " за " + baselineMs(started) + " мс";
+            return best;
+            }
+        int helloLen = hello.length;
+        int[] planIp;
+        boolean[] planSeg;
+        long[] planWait;
+        if (direct) {
+            planIp = new int[] { 0, 0, 1, 2 };
+            planSeg = new boolean[] { false, true, true, true };
+            planWait = new long[] { 2500, 3000, 2500, 2500 };
+            } else {
+            planIp = new int[] { 0, 0, 1 };
+            planSeg = new boolean[] { false, true, true };
+            planWait = new long[] { 3500, 3500, 3000 };
+            }
+        StringBuilder log = new StringBuilder();
+        boolean haveBest = false;
+        for (int a = 0; a < planIp.length; a++) {
+            int ipIdx = planIp[a];
+            if (ipIdx >= ips.length) continue;
+            HelloFlight r = helloFlightOnce(host, direct, ips[ipIdx], planSeg[a], planWait[a], hello, realHello);
+            if (log.length() > 0) log.append("; ");
+            log.append("IP").append(ipIdx + 1).append(planSeg[a] ? " сегмент" : " целиком").append(": ");
+            if (r.desc != null && r.desc.contains("полных записей")) log.append(r.bytes).append(" байт");
+            else log.append(r.desc);
+            if (!haveBest || r.bytes > best.bytes || (r.bytes == best.bytes && r.done && !best.done)) {
+                best = r;
+                haveBest = true;
+                }
+            if (r.bytes >= 1400) break;
+            }
+        if (!haveBest) { best.desc = "нет IPv4 адреса"; return best; }
+        best.desc = log + " | лучший: " + best.bytes + " байт, полных записей " + best.records + ", ServerHelloDone " + (best.done ? "есть" : "нет") + ", hello: " + (realHello ? "Java " : "синт.") + helloLen + " байт за " + baselineMs(started) + " мс";
+        return best;
+        }
+
     // rr* host from the playback URL issued this run when
     // available, else the redirector (96126).
     private String flightHost() {
