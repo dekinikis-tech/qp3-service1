@@ -337,8 +337,28 @@ import hev.htproxy.TProxyService;
                 java.util.LinkedHashMap<String, Integer> timeoutByIp = new java.util.LinkedHashMap<>();
                 java.util.ArrayList<String> kept = new java.util.ArrayList<>();
                 java.util.ArrayList<String> autoLines = new java.util.ArrayList<>();
+                java.util.LinkedHashMap<String, Integer> eofByHost = new java.util.LinkedHashMap<>();
+                java.util.LinkedHashMap<String, Integer> eofByGroup = new java.util.LinkedHashMap<>();
+                java.util.LinkedHashMap<String, Integer> desyncByGroup = new java.util.LinkedHashMap<>();
+                java.util.TreeMap<Integer, Integer> groupCalls = new java.util.TreeMap<>();
+                java.util.TreeMap<Integer, String> groupNames = new java.util.TreeMap<>();
                 for (String line : lines) {
-                    if (line.contains("close while waiting reply")) {
+                    if (line.contains("0-byte EOF before reply")) {
+                        incr(eofByHost, between(line, "host=", ","));
+                        incr(eofByGroup, between(line, "group=", ","));
+                        } else if (line.contains("desync TCP:")) {
+                        incr(desyncByGroup, between(line, "group=", ","));
+                        } else if (line.contains("group: ") && line.contains("calls:")) {
+                        String gi = between(line, "group: ", " (");
+                        String cv = between(line, "calls: ", "\n");
+                        int ci = 0;
+                        while (ci < cv.length() && Character.isDigit(cv.charAt(ci))) ci++;
+                        try {
+                            int gidx = Integer.parseInt(gi);
+                            groupCalls.put(gidx, Integer.parseInt(cv.substring(0, ci)));
+                            groupNames.put(gidx, between(line, "(", ")"));
+                            } catch (Exception ignored) { }
+                        } else if (line.contains("close while waiting reply")) {
                         incr(waitByHost, between(line, "host=", ","));
                         kept.add(line);
                         } else if (line.contains("slow reply")) {
@@ -355,6 +375,22 @@ import hev.htproxy.TProxyService;
                 appendCounts(data, "зависших ответов по хостам", waitByHost, 6);
                 appendCounts(data, "медленных раундов по хостам", slowByHost, 6);
                 appendCounts(data, "тайм-аутов connect по IP", timeoutByIp, 6);
+                appendCounts(data, "0-байт EOF по хостам", eofByHost, 6);
+                appendCounts(data, "0-байт EOF по группам", eofByGroup, 10);
+                appendCounts(data, "desync TCP по группам", desyncByGroup, 10);
+                if (!groupCalls.isEmpty()) {
+                    StringBuilder gb = new StringBuilder("группы byedpi (calls): ");
+                    boolean firstG = true;
+                    for (java.util.Map.Entry<Integer, Integer> ge : groupCalls.entrySet()) {
+                        if (!firstG) gb.append(", ");
+                        firstG = false;
+                        gb.append("g").append(ge.getKey());
+                        String gn = groupNames.get(ge.getKey());
+                        if (gn != null && !gn.isEmpty()) gb.append("(").append(gn.length() > 28 ? gn.substring(0, 28) : gn).append(")");
+                        gb.append("=").append(ge.getValue());
+                        }
+                    data.append(gb).append('\n');
+                    }
                 if (!autoLines.isEmpty()) {
                     data.append("autottl: ");
                     for (int i = 0; i < autoLines.size(); i++) { if (i > 0) data.append(" | "); data.append(autoLines.get(i)); }
@@ -1053,55 +1089,53 @@ import hev.htproxy.TProxyService;
             try { sock.close(); } catch (Exception ignored) { }
             }
         }
-    // Flight diagnosis (96127): the rr* host was ruled out
-    // (96134: Java 1504B hello still 0 bytes direct/chain/
-    // battery while app flows to the same hosts receive
-    // 1554-1567). Remaining variables: which A record
-    // getByName hands us first (the old direct probe stopped
-    // at the first connectable IP and never sent there) and
-    // whole-write vs segmented ClientHello (a first-segment
-    // SNI reader drops whole writes). Plan: IP1 whole, IP1
-    // segmented, then segmented on the next A records; stop
-    // as soon as a server flight arrives (>=1400 bytes, the
-    // app's ~1554 stall size). Addresses are never logged -
-    // only the position in the resolver list.
+    // Flight diagnosis (96128): 96135 ruled out host (rr*),
+    // hello size (1504B), resolver IP choice (single A record
+    // this run) and segmented send - every Java-hello attempt
+    // stayed at 0 bytes while app (Cronet/BoringSSL hello)
+    // flows through the same chain receive 1554-1567. Last
+    // untested variable: hello content fingerprint. Attempts:
+    // captured Java hello segmented (control), BoringSSL-
+    // mimicking synthetic segmented, BoringSSL whole, then
+    // BoringSSL segmented on the next A record if any. Capture
+    // SNI correctness journaled as a boolean.
     private HelloFlight helloFlight(String host, boolean direct) {
         long started = System.nanoTime();
         InetAddress[] ips = ipv4All(host);
         HelloFlight best = new HelloFlight();
         if (ips.length == 0) { best.desc = "нет IPv4 адреса"; return best; }
-        byte[] hello;
+        byte[] javaHello;
         boolean realHello;
         try {
-            hello = AdaptiveProbe.captureClientHello(host, false);
-            realHello = hello != null;
-            if (hello == null) hello = AdaptiveProbe.largeClientHello(host, 1200, true);
-            else hello = AdaptiveProbe.padClientHello(hello, 1500);
+            javaHello = AdaptiveProbe.captureClientHello(host, false);
+            realHello = javaHello != null;
+            if (javaHello == null) javaHello = AdaptiveProbe.largeClientHello(host, 1200, true);
+            else javaHello = AdaptiveProbe.padClientHello(javaHello, 1500);
             } catch (Exception e) {
             best.desc = "ошибка " + e.getClass().getSimpleName() + " за " + baselineMs(started) + " мс";
             return best;
             }
-        int helloLen = hello.length;
-        int[] planIp;
-        boolean[] planSeg;
-        long[] planWait;
-        if (direct) {
-            planIp = new int[] { 0, 0, 1, 2 };
-            planSeg = new boolean[] { false, true, true, true };
-            planWait = new long[] { 2500, 3000, 2500, 2500 };
-            } else {
-            planIp = new int[] { 0, 0, 1 };
-            planSeg = new boolean[] { false, true, true };
-            planWait = new long[] { 3500, 3500, 3000 };
+        byte[] boringHello;
+        try {
+            boringHello = AdaptiveProbe.padClientHello(AdaptiveProbe.boringsslClientHello(host), 1500);
+            } catch (Exception e) {
+            boringHello = null;
             }
+        if (boringHello == null) boringHello = javaHello;
+        boolean sniOk = AdaptiveProbe.helloSniMatches(javaHello, host);
+        int[] planIp = new int[] { 0, 0, 0, 1 };
+        int[] planKind = new int[] { 0, 1, 1, 1 };
+        boolean[] planSeg = new boolean[] { true, true, false, true };
+        long[] planWait = direct ? new long[] { 3000, 3000, 2500, 2500 } : new long[] { 3500, 3500, 3500, 3000 };
         StringBuilder log = new StringBuilder();
         boolean haveBest = false;
         for (int a = 0; a < planIp.length; a++) {
             int ipIdx = planIp[a];
             if (ipIdx >= ips.length) continue;
-            HelloFlight r = helloFlightOnce(host, direct, ips[ipIdx], planSeg[a], planWait[a], hello, realHello);
+            byte[] attemptHello = planKind[a] == 0 ? javaHello : boringHello;
+            HelloFlight r = helloFlightOnce(host, direct, ips[ipIdx], planSeg[a], planWait[a], attemptHello, realHello);
             if (log.length() > 0) log.append("; ");
-            log.append("IP").append(ipIdx + 1).append(planSeg[a] ? " сегмент" : " целиком").append(": ");
+            log.append("IP").append(ipIdx + 1).append(planKind[a] == 0 ? " Java" : " Boring").append(planSeg[a] ? " сегмент" : " целиком").append(": ");
             if (r.desc != null && r.desc.contains("полных записей")) log.append(r.bytes).append(" байт");
             else log.append(r.desc);
             if (!haveBest || r.bytes > best.bytes || (r.bytes == best.bytes && r.done && !best.done)) {
@@ -1111,7 +1145,7 @@ import hev.htproxy.TProxyService;
             if (r.bytes >= 1400) break;
             }
         if (!haveBest) { best.desc = "нет IPv4 адреса"; return best; }
-        best.desc = log + " | лучший: " + best.bytes + " байт, полных записей " + best.records + ", ServerHelloDone " + (best.done ? "есть" : "нет") + ", hello: " + (realHello ? "Java " : "синт.") + helloLen + " байт за " + baselineMs(started) + " мс";
+        best.desc = log + " | лучший: " + best.bytes + " байт, полных записей " + best.records + ", ServerHelloDone " + (best.done ? "есть" : "нет") + ", hello: Java " + javaHello.length + "/Boring " + boringHello.length + " байт, SNI " + (sniOk ? "ok" : "НЕ ok") + " за " + baselineMs(started) + " мс";
         return best;
         }
 

@@ -152,6 +152,115 @@ import java.nio.charset.StandardCharsets;
     // now. Capture a genuine Java ClientHello (with the target
     // SNI) by handshaking against a loopback dummy, then replay
     // the captured bytes on the real connection.
+    // BoringSSL/Cronet-shaped ClientHello (96128): flight
+    // probes reached 0 bytes with every Java/Conscrypt capture
+    // variant (whole, padded, segmented, TLS1.2/1.3, rr* host,
+    // 1504B) while app flows pass through the same chain -
+    // hello fingerprint is the last untested variable. Chrome/
+    // BoringSSL shape: GREASE cipher 0x0a0a, TLS1.3 suites
+    // first, extension order SNI/ec_point_formats/groups/
+    // ticket/ALPN/status_request/signature_algorithms/
+    // key_share(x25519 fake point)/psk_modes/supported_versions/
+    // compress_certificate, 32B session id. Enough for a flight
+    // measurement (server answers; ECDHE never completes).
+    static byte[] boringsslClientHello(String host) {
+        try {
+            java.io.ByteArrayOutputStream ext = new java.io.ByteArrayOutputStream();
+            byte[] hb = host.getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+            java.io.ByteArrayOutputStream sniE = new java.io.ByteArrayOutputStream();
+            sniE.write(0);
+            sniE.write((hb.length >> 8) & 255);
+            sniE.write(hb.length & 255);
+            sniE.write(hb);
+            byte[] sniD = sniE.toByteArray();
+            ext.write(0); ext.write(0);
+            ext.write(((sniD.length + 2) >> 8) & 255); ext.write((sniD.length + 2) & 255);
+            ext.write((sniD.length >> 8) & 255); ext.write(sniD.length & 255);
+            ext.write(sniD);
+            ext.write(0); ext.write(11); ext.write(0); ext.write(2); ext.write(1); ext.write(0);
+            ext.write(0); ext.write(10); ext.write(0); ext.write(10);
+            ext.write(0); ext.write(8);
+            ext.write(new byte[] { 0, 29, 0, 23, 0, 24, 0, 25 });
+            ext.write(0); ext.write(35); ext.write(0); ext.write(0);
+            ext.write(0); ext.write(16);
+            byte[] alpnL = new byte[] { 2, 'h', '2', 8, 'h', 't', 't', 'p', '/', '1', '.', '1' };
+            ext.write(0); ext.write(alpnL.length + 2);
+            ext.write(0); ext.write(alpnL.length);
+            ext.write(alpnL);
+            ext.write(0); ext.write(5); ext.write(0); ext.write(5);
+            ext.write(new byte[] { 0, 1, 0, 0, 0 });
+            ext.write(0); ext.write(13); ext.write(0); ext.write(18);
+            ext.write(0); ext.write(16);
+            ext.write(new byte[] { 4, 3, 8, 4, 4, 4, 5, 3, 8, 5, 5, 4, 8, 6, 6, 1 });
+            ext.write(0); ext.write(51); ext.write(0); ext.write(38);
+            ext.write(0); ext.write(36);
+            ext.write(0); ext.write(29);
+            ext.write(0); ext.write(32);
+            for (int i = 0; i < 32; i++) ext.write(0x22 + i);
+            ext.write(0); ext.write(45); ext.write(0); ext.write(1); ext.write(1);
+            ext.write(0); ext.write(43); ext.write(0); ext.write(5);
+            ext.write(new byte[] { 4, 3, 4, 3, 3 });
+            ext.write(0); ext.write(27); ext.write(0); ext.write(2);
+            ext.write(new byte[] { 1, 2 });
+            byte[] extB = ext.toByteArray();
+            java.io.ByteArrayOutputStream body = new java.io.ByteArrayOutputStream();
+            body.write(3); body.write(3);
+            for (int i = 0; i < 32; i++) body.write(0x41 + i);
+            body.write(32);
+            for (int i = 0; i < 32; i++) body.write(0x61 + i);
+            byte[] ciphers = new byte[] { 0x0a, 0x0a, 0x13, 0x01, 0x13, 0x02, 0x13, 0x03, (byte) 0xc0, 0x2b, (byte) 0xc0, 0x2f, (byte) 0xcc, (byte) 0xa9, (byte) 0xcc, (byte) 0xa8, (byte) 0xc0, 0x13, (byte) 0xc0, 0x14, 0x00, 0x9c, 0x00, 0x9d, 0x00, 0x2f, 0x00, 0x35 };
+            body.write((ciphers.length >> 8) & 255); body.write(ciphers.length & 255);
+            body.write(ciphers);
+            body.write(new byte[] { 1, 0 });
+            body.write((extB.length >> 8) & 255); body.write(extB.length & 255);
+            body.write(extB);
+            byte[] bodyB = body.toByteArray();
+            java.io.ByteArrayOutputStream hs = new java.io.ByteArrayOutputStream();
+            hs.write(1);
+            hs.write((bodyB.length >> 16) & 255); hs.write((bodyB.length >> 8) & 255); hs.write(bodyB.length & 255);
+            hs.write(bodyB);
+            byte[] hsB = hs.toByteArray();
+            java.io.ByteArrayOutputStream rec = new java.io.ByteArrayOutputStream();
+            rec.write(22); rec.write(3); rec.write(1);
+            rec.write((hsB.length >> 8) & 255); rec.write(hsB.length & 255);
+            rec.write(hsB);
+            return rec.toByteArray();
+            } catch (Exception e) {
+            return null;
+            }
+        }
+    // True when the hello's server_name extension equals the
+    // target host (96128: rule out a capture-side SNI bug -
+    // journaled as a boolean only).
+    static boolean helloSniMatches(byte[] h, String host) {
+        try {
+            if (h == null || h.length < 50 || h[0] != 22) return false;
+            int p = 9 + 2 + 32;
+            int sidLen = h[p] & 255;
+            p += 1 + sidLen;
+            int csLen = ((h[p] & 255) << 8) | (h[p + 1] & 255);
+            p += 2 + csLen;
+            int compLen = h[p] & 255;
+            p += 1 + compLen;
+            int extLen = ((h[p] & 255) << 8) | (h[p + 1] & 255);
+            p += 2;
+            int extEnd = p + extLen;
+            while (p + 4 <= extEnd) {
+                int type = ((h[p] & 255) << 8) | (h[p + 1] & 255);
+                int elen = ((h[p + 2] & 255) << 8) | (h[p + 3] & 255);
+                p += 4;
+                if (type == 0) {
+                    int nl = ((h[p + 3] & 255) << 8) | (h[p + 4] & 255);
+                    String sni = new String(h, p + 5, nl, java.nio.charset.StandardCharsets.US_ASCII);
+                    return sni.equalsIgnoreCase(host);
+                    }
+                p += elen;
+                }
+            return false;
+            } catch (Exception e) {
+            return false;
+            }
+        }
     static byte[] captureClientHello(String host, boolean tls12Only) {
         java.net.ServerSocket dummy = null;
         javax.net.ssl.SSLSocket ssl = null;
