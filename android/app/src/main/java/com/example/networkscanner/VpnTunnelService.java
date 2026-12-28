@@ -793,6 +793,7 @@ import hev.htproxy.TProxyService;
         audit("QUIC через цепочку туннеля: " + quicProbeReport(false));
         audit("googlevideo TLS напрямую: " + helloFlightReport(flightHost(), true));
         audit("googlevideo TLS через цепочку: " + helloFlightReport(flightHost(), false));
+        audit("googlevideo фрагмент по цепочке (стадии): " + chainFragmentStagesReport());
         }
     private static long baselineMs(long started) {
         return TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started);
@@ -1109,12 +1110,13 @@ import hev.htproxy.TProxyService;
         HelloFlight best = new HelloFlight();
         if (ips.length == 0) { best.desc = "нет IPv4 адреса"; return best; }
         byte[] javaHello;
+        byte[] plainHello;
         boolean realHello;
         try {
-            javaHello = AdaptiveProbe.captureClientHello(host, false);
-            realHello = javaHello != null;
-            if (javaHello == null) javaHello = AdaptiveProbe.largeClientHello(host, 1200, true);
-            else javaHello = AdaptiveProbe.padClientHello(javaHello, 1500);
+            byte[] captured = AdaptiveProbe.captureClientHello(host, false);
+            realHello = captured != null;
+            if (captured == null) { javaHello = AdaptiveProbe.largeClientHello(host, 1200, true); plainHello = javaHello; }
+            else { plainHello = captured; javaHello = AdaptiveProbe.padClientHello(captured, 1500); }
             } catch (Exception e) {
             best.desc = "ошибка " + e.getClass().getSimpleName() + " за " + baselineMs(started) + " мс";
             return best;
@@ -1127,19 +1129,35 @@ import hev.htproxy.TProxyService;
             }
         if (boringHello == null) boringHello = javaHello;
         boolean sniOk = AdaptiveProbe.helloSniMatches(javaHello, host);
-        int[] planIp = new int[] { 0, 0, 0, 1 };
-        int[] planKind = new int[] { 0, 1, 1, 1 };
-        boolean[] planSeg = new boolean[] { true, true, false, true };
-        long[] planWait = direct ? new long[] { 3000, 3000, 2500, 2500 } : new long[] { 3500, 3500, 3500, 3000 };
+        int[] planIp;
+        int[] planKind;
+        boolean[] planSeg;
+        long[] planWait;
+        if (direct) {
+            planIp = new int[] { 0, 0, 1 };
+            planKind = new int[] { 0, 1, 1 };
+            planSeg = new boolean[] { true, true, true };
+            planWait = new long[] { 3000, 3000, 2500 };
+            } else {
+            // Chain adds the UNPADDED captured hello (96130):
+            // every raw flight since 96126 sent a padded hello;
+            // padding may break byedpi's fake-hello build. The
+            // BoringSSL-whole attempt (0 bytes in 96138) is
+            // dropped to pay for it.
+            planIp = new int[] { 0, 0, 0, 1 };
+            planKind = new int[] { 0, 2, 1, 1 };
+            planSeg = new boolean[] { true, true, true, true };
+            planWait = new long[] { 3500, 3500, 3500, 3000 };
+            }
         StringBuilder log = new StringBuilder();
         boolean haveBest = false;
         for (int a = 0; a < planIp.length; a++) {
             int ipIdx = planIp[a];
             if (ipIdx >= ips.length) continue;
-            byte[] attemptHello = planKind[a] == 0 ? javaHello : boringHello;
+            byte[] attemptHello = planKind[a] == 0 ? javaHello : planKind[a] == 2 ? plainHello : boringHello;
             HelloFlight r = helloFlightOnce(host, direct, ips[ipIdx], planSeg[a], planWait[a], attemptHello, realHello);
             if (log.length() > 0) log.append("; ");
-            log.append("IP").append(ipIdx + 1).append(planKind[a] == 0 ? " Java" : " Boring").append(planSeg[a] ? " сегмент" : " целиком").append(": ");
+            log.append("IP").append(ipIdx + 1).append(planKind[a] == 0 ? " Java" : planKind[a] == 2 ? " Java-plain" : " Boring").append(planSeg[a] ? " сегмент" : " целиком").append(": ");
             if (r.desc != null && r.desc.contains("полных записей")) log.append(r.bytes).append(" байт");
             else log.append(r.desc);
             if (!haveBest || r.bytes > best.bytes || (r.bytes == best.bytes && r.done && !best.done)) {
@@ -1149,7 +1167,7 @@ import hev.htproxy.TProxyService;
             if (r.bytes >= 1400) break;
             }
         if (!haveBest) { best.desc = "нет IPv4 адреса"; return best; }
-        best.desc = log + " | лучший: " + best.bytes + " байт, полных записей " + best.records + ", ServerHelloDone " + (best.done ? "есть" : "нет") + ", hello: Java " + javaHello.length + "/Boring " + boringHello.length + " байт, SNI " + (sniOk ? "ok" : "НЕ ok") + " за " + baselineMs(started) + " мс";
+        best.desc = log + " | лучший: " + best.bytes + " байт, полных записей " + best.records + ", ServerHelloDone " + (best.done ? "есть" : "нет") + ", hello: Java " + javaHello.length + "/plain " + plainHello.length + "/Boring " + boringHello.length + " байт, SNI " + (sniOk ? "ok" : "НЕ ok") + " за " + baselineMs(started) + " мс";
         return best;
         }
 
@@ -1161,6 +1179,124 @@ import hev.htproxy.TProxyService;
         }
     private String helloFlightReport(String host, boolean direct) {
         return helloFlight(host, direct).desc;
+        }
+    // Staged fragment fetch through the chain (96130): raw
+    // flight probes get 0 bytes with every hello variant
+    // while app flows receive 1554-1567, and the
+    // HttpURLConnection fragment probe cannot say whether its
+    // TLS handshake completes (getResponseCode timeout covers
+    // handshake+headers). Manual SOCKS+SSLSocket+GET with
+    // per-stage outcomes localizes the cut. Journal: stages,
+    // codes and byte counts only - URL/headers stay local.
+    private String chainFragmentStagesReport() {
+        long started = System.nanoTime();
+        String[] cached = VideoFragmentProbe.cachedFragmentRequest();
+        if (cached == null) return "нет закэшированной ссылки на фрагмент";
+        String host;
+        String path;
+        try {
+            java.net.URL u = new java.net.URL(cached[0]);
+            host = u.getHost();
+            path = u.getPath() + (u.getQuery() != null ? "?" + u.getQuery() : "");
+            if (path.isEmpty()) path = "/";
+            } catch (Exception e) {
+            return "ссылка не разобрана за " + baselineMs(started) + " мс";
+            }
+        Socket sock = new Socket();
+        javax.net.ssl.SSLSocket ssl = null;
+        try {
+            sock.connect(new InetSocketAddress("127.0.0.1", 19991), 2000);
+            sock.setSoTimeout(4000);
+            OutputStream out = sock.getOutputStream();
+            InputStream in = sock.getInputStream();
+            out.write(new byte[] { 5, 1, 0 });
+            out.flush();
+            if (!java.util.Arrays.equals(QuickStrategy.exact(in, 2), new byte[] { 5, 0 })) return "SOCKS приветствие не принято";
+            byte[] hb = host.getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+            ByteArrayOutputStream req = new ByteArrayOutputStream();
+            req.write(new byte[] { 5, 1, 0, 3, (byte) hb.length });
+            req.write(hb);
+            req.write(new byte[] { 1, (byte) 187 });
+            out.write(req.toByteArray());
+            out.flush();
+            byte[] resp = QuickStrategy.exact(in, 4);
+            if (resp[1] != 0) return "SOCKS подключение отклонено (код " + resp[1] + ")";
+            int len = resp[3] == 1 ? 4 : resp[3] == 4 ? 16 : resp[3] == 3 ? (QuickStrategy.exact(in, 1)[0] & 255) : -1;
+            if (len < 0) return "SOCKS ответ не распознан";
+            QuickStrategy.exact(in, len + 2);
+            long hsAt = System.nanoTime();
+            ssl = (javax.net.ssl.SSLSocket) ((javax.net.ssl.SSLSocketFactory) javax.net.ssl.SSLSocketFactory.getDefault()).createSocket(sock, host, 443, false);
+            ssl.setSoTimeout(8000);
+            try {
+                ssl.startHandshake();
+                } catch (Exception e) {
+                return "SOCKS ok; TLS handshake не завершён: " + e.getClass().getSimpleName() + " за " + baselineMs(hsAt) + " мс";
+                }
+            long hsMs = baselineMs(hsAt);
+            StringBuilder rq = new StringBuilder();
+            rq.append("GET ").append(path).append(" HTTP/1.1\r\n");
+            rq.append("Host: ").append(host).append("\r\n");
+            if (cached[2] != null) rq.append("User-Agent: ").append(cached[2]).append("\r\n");
+            if (cached[3] != null) rq.append("Referer: ").append(cached[3]).append("\r\n");
+            if (cached[1] != null) rq.append("Cookie: ").append(cached[1]).append("\r\n");
+            rq.append("Range: bytes=0-2097151\r\n");
+            rq.append("Accept: */*\r\n");
+            rq.append("Connection: close\r\n\r\n");
+            OutputStream sout = ssl.getOutputStream();
+            sout.write(rq.toString().getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+            sout.flush();
+            InputStream sin = ssl.getInputStream();
+            ssl.setSoTimeout(700);
+            ByteArrayOutputStream hdr = new ByteArrayOutputStream();
+            long hdrDeadline = System.nanoTime() + 8000000000L;
+            boolean hdrDone = false;
+            byte[] chunk = new byte[8192];
+            while (System.nanoTime() < hdrDeadline && hdr.size() < 65536 && !hdrDone) {
+                int n;
+                try {
+                    n = sin.read(chunk);
+                    } catch (SocketTimeoutException e) {
+                    continue;
+                    }
+                if (n <= 0) break;
+                hdr.write(chunk, 0, n);
+                byte[] hbNow = hdr.toByteArray();
+                for (int i = 0; i + 3 < hbNow.length; i++) {
+                    if (hbNow[i] == 13 && hbNow[i + 1] == 10 && hbNow[i + 2] == 13 && hbNow[i + 3] == 10) { hdrDone = true; break; }
+                    }
+                }
+            if (!hdrDone) return "SOCKS ok; TLS ok за " + hsMs + " мс; заголовки не получены (" + hdr.size() + " байт) за " + baselineMs(started) + " мс";
+            String hdrText = new String(hdr.toByteArray(), java.nio.charset.StandardCharsets.US_ASCII);
+            int code = -1;
+            int hdrEnd = hdrText.indexOf("\r\n\r\n") + 4;
+            try {
+                String first = hdrText.substring(0, hdrText.indexOf("\r\n"));
+                String[] parts = first.split(" ");
+                if (parts.length >= 2) code = Integer.parseInt(parts[1]);
+                } catch (Exception ignored) { }
+            long body = Math.max(0, hdr.size() - hdrEnd);
+            long bodyDeadline = System.nanoTime() + 12000000000L;
+            long lastAt = System.nanoTime();
+            while (body < 2097152 && System.nanoTime() < bodyDeadline) {
+                if (body > 0 && System.nanoTime() - lastAt > 3500000000L) break;
+                int n;
+                try {
+                    n = sin.read(chunk);
+                    } catch (SocketTimeoutException e) {
+                    continue;
+                    }
+                if (n < 0) break;
+                if (n == 0) continue;
+                body += n;
+                lastAt = System.nanoTime();
+                }
+            return "SOCKS ok; TLS ok за " + hsMs + " мс; заголовки HTTP " + code + "; тело " + body + " байт за " + baselineMs(started) + " мс";
+            } catch (Exception e) {
+            return "ошибка " + e.getClass().getSimpleName() + " за " + baselineMs(started) + " мс";
+            } finally {
+            try { if (ssl != null) ssl.close(); } catch (Exception ignored) { }
+            try { sock.close(); } catch (Exception ignored) { }
+            }
         }
     private String quicProbeReport(boolean direct) {
         long started = System.nanoTime();
@@ -2025,21 +2161,8 @@ import hev.htproxy.TProxyService;
                         ServicePlanner.tgVariant = savedTg >= 0 && savedTg <= 3 ? savedTg : 0;
                         int savedGw = currentTransport().equals(tgChoice.getString("gw_net", "")) ? tgChoice.getInt("gw_variant", 2) : 2;
                         ServicePlanner.gatewayVariant = savedGw >= 0 && savedGw <= 4 ? savedGw : 0;
-                        // 96129 DIAGNOSTIC (see FIXES-0.96.md):
-                        // force hostfake+rcvbuf. The rcvbuf shapes
-                        // were never measured at the fragment
-                        // stage - the flight gate died at step one
-                        // for every hello variant tried (96128:
-                        // Java and BoringSSL-mimic both 0 bytes
-                        // everywhere, SNI ok) - while app rr flows
-                        // stall at recv=517 right after
-                        // ServerHello (96138 BYEDPI-DEBUG), the
-                        // classic certificate-inspection cut. A
-                        // tiny receive window paces the server
-                        // flight below the DPI reassembly radar;
-                        // measure it via the real fragment probe
-                        // and real app use, not the flight probe.
-                        ServicePlanner.googlevideoShape = 4;
+                        int savedGv = currentTransport().equals(tgChoice.getString("gv_net", "")) ? tgChoice.getInt("gv_shape", 0) : 0;
+                        ServicePlanner.googlevideoShape = savedGv >= 0 && savedGv <= 6 ? savedGv : 0;
                         }
                     cmd = ServicePlanner.build(dpi.getAbsolutePath(), 19993, v.youtube, v.discord);
                     detail = "Раздельный обход · проверяются страницы";

@@ -149,6 +149,14 @@ final class VideoFragmentProbe {
     // redirector (app flows receive the 1554-byte flight on rr*
     // hosts while redirector probes got 0 bytes on every hello).
     // The host itself is never logged.
+    // Cached issued-request parts for the staged chain probe
+    // (96130): {url, cookie, ua, referer}, or null when no
+    // playback URL was issued this run. Values stay in-process;
+    // only stage outcomes are journaled.
+    static String[] cachedFragmentRequest() {
+        if (lastFragmentUrl == null) return null;
+        return new String[] { lastFragmentUrl, lastFragmentCookie, lastFragmentUa, lastFragmentReferer };
+        }
     static String lastFragmentHost() {
         if (lastFragmentUrl == null) return null;
         int schemeEnd = lastFragmentUrl.indexOf("://");
