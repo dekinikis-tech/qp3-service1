@@ -937,7 +937,9 @@ import hev.htproxy.TProxyService;
         long started = System.nanoTime();
         Socket sock = new Socket();
         try {
-            byte[] hello = AdaptiveProbe.largeClientHello(host, 1200, false);
+            byte[] hello = AdaptiveProbe.captureClientHello(host, true);
+            if (hello != null) hello = AdaptiveProbe.padClientHello(hello, 1500);
+            if (hello == null) hello = AdaptiveProbe.largeClientHello(host, 1200, false);
             OutputStream out;
             InputStream in;
             if (direct) {
@@ -961,7 +963,9 @@ import hev.htproxy.TProxyService;
                 out = sock.getOutputStream();
                 in = sock.getInputStream();
                 } else {
-                sock.connect(new InetSocketAddress("127.0.0.1", 19993), 2000);
+                // Via Xray SOCKS 19991 (96124): the app path
+                // (TUN->hev->Xray->ByeDPI), not ByeDPI directly.
+                sock.connect(new InetSocketAddress("127.0.0.1", 19991), 2000);
                 sock.setSoTimeout(4000);
                 out = sock.getOutputStream();
                 in = sock.getInputStream();
@@ -991,7 +995,7 @@ import hev.htproxy.TProxyService;
             // the flight by seconds. Wait up to 12s for the first
             // byte; after bytes start, a 3.5s silence = stall.
             long sendAt = System.nanoTime();
-            long firstByteDeadline = sendAt + 12000000000L;
+            long firstByteDeadline = sendAt + (direct ? 6000000000L : 12000000000L);
             long overallDeadline = sendAt + 20000000000L;
             long lastByteAt = sendAt;
             ByteArrayOutputStream buf = new ByteArrayOutputStream();

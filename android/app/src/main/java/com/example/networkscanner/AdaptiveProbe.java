@@ -113,7 +113,9 @@ import java.nio.charset.StandardCharsets;
         Process child = new ProcessBuilder(cmd).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.to(new File("/dev/null"))).start();
         try {
             if (!LocalEngine.await(child, port, 800, cancelled)) return false;
-            byte[] hello = largeClientHello("youtubei.googleapis.com", 1550);
+            byte[] hello = captureClientHello("youtubei.googleapis.com", false);
+            if (hello != null) hello = padClientHello(hello, 1550);
+            if (hello == null) hello = largeClientHello("youtubei.googleapis.com", 1550);
             try (Socket raw = new Socket()) {
                 raw.connect(new InetSocketAddress("127.0.0.1", port), 600);
                 raw.setSoTimeout(timeoutMs); // #9 answers retransmit-delayed; 2.2s falsely failed even the working fallback (96082 journal); caller caps by the 25s budget (96085)
@@ -152,14 +154,110 @@ import java.nio.charset.StandardCharsets;
     // SNI) by handshaking against a loopback dummy, then replay
     // the captured bytes on the real connection.
     static byte[] captureClientHello(String host, boolean tls12Only) {
-        return null;
+        java.net.ServerSocket dummy = null;
+        javax.net.ssl.SSLSocket ssl = null;
+        Socket raw = null;
+        try {
+            dummy = new java.net.ServerSocket(0, 1, java.net.InetAddress.getByName("127.0.0.1"));
+            final java.net.ServerSocket listener = dummy;
+            final byte[][] captured = new byte[1][];
+            Thread t = new Thread(() -> {
+                Socket s = null;
+                try {
+                    s = listener.accept();
+                    s.setSoTimeout(600);
+                    java.io.InputStream in = s.getInputStream();
+                    java.io.ByteArrayOutputStream buf = new java.io.ByteArrayOutputStream();
+                    byte[] tmp = new byte[4096];
+                    long deadline = System.nanoTime() + 4000000000L;
+                    boolean done = false;
+                    while (!done && buf.size() < 65536) {
+                        int n = -2;
+                        try {
+                            n = in.read(tmp);
+                            } catch (java.net.SocketTimeoutException e) {
+                            n = buf.size() > 0 ? -1 : -2;
+                            }
+                        if (n == -1) done = true;
+                        else if (n > 0) buf.write(tmp, 0, n);
+                        if (System.nanoTime() > deadline) done = true;
+                        }
+                    captured[0] = buf.toByteArray();
+                    } catch (Exception ignored) {
+                    } finally {
+                    if (s != null) try { s.close(); } catch (Exception ignored) { }
+                    }
+                });
+            t.setDaemon(true);
+            t.start();
+            raw = new Socket();
+            raw.connect(new InetSocketAddress("127.0.0.1", dummy.getLocalPort()), 2000);
+            ssl = (javax.net.ssl.SSLSocket) javax.net.ssl.SSLSocketFactory.getDefault().createSocket(raw, host, 443, false);
+            if (tls12Only) ssl.setEnabledProtocols(new String[] { "TLSv1.2" });
+            ssl.setSoTimeout(1200);
+            try {
+                ssl.startHandshake();
+                } catch (Exception ignored) {
+                }
+            t.join(3000);
+            byte[] hello = captured[0];
+            if (hello != null && hello.length > 100 && hello[0] == 22) return hello;
+            return null;
+            } catch (Exception e) {
+            return null;
+            } finally {
+            if (ssl != null) try { ssl.close(); } catch (Exception ignored) { }
+            if (raw != null) try { raw.close(); } catch (Exception ignored) { }
+            if (dummy != null) try { dummy.close(); } catch (Exception ignored) { }
+            }
         }
     // Pad a captured ClientHello record to an app-like size by
     // appending a padding extension (type 21) and fixing the three
     // length fields; returns the input untouched on any parse
     // surprise (multi-record captures stay unpadded).
     static byte[] padClientHello(byte[] hello, int target) {
-        return hello;
+        try {
+            if (hello == null || hello.length < 60 || hello.length >= target) return hello;
+            if ((hello[0] & 0xFF) != 22) return hello;
+            int recordLen = ((hello[3] & 0xFF) << 8) | (hello[4] & 0xFF);
+            if (5 + recordLen != hello.length) return hello;
+            int hsLen = ((hello[6] & 0xFF) << 16) | ((hello[7] & 0xFF) << 8) | (hello[8] & 0xFF);
+            if (9 + hsLen != hello.length) return hello;
+            int pos = 9 + 2 + 32;
+            if (pos >= hello.length) return hello;
+            pos += 1 + (hello[pos] & 0xFF);
+            if (pos + 2 > hello.length) return hello;
+            int ciphersLen = ((hello[pos] & 0xFF) << 8) | (hello[pos + 1] & 0xFF);
+            pos += 2 + ciphersLen;
+            if (pos >= hello.length) return hello;
+            pos += 1 + (hello[pos] & 0xFF);
+            if (pos + 2 > hello.length) return hello;
+            int extPos = pos;
+            int extLen = ((hello[extPos] & 0xFF) << 8) | (hello[extPos + 1] & 0xFF);
+            if (extPos + 2 + extLen != hello.length) return hello;
+            int add = target - hello.length;
+            if (add <= 4) return hello;
+            byte[] out = new byte[hello.length + 4 + add];
+            System.arraycopy(hello, 0, out, 0, hello.length);
+            int padExt = hello.length;
+            out[padExt] = 0;
+            out[padExt + 1] = 21;
+            out[padExt + 2] = (byte) ((add >> 8) & 0xFF);
+            out[padExt + 3] = (byte) (add & 0xFF);
+            int newRecordLen = recordLen + 4 + add;
+            out[3] = (byte) ((newRecordLen >> 8) & 0xFF);
+            out[4] = (byte) (newRecordLen & 0xFF);
+            int newHsLen = hsLen + 4 + add;
+            out[6] = (byte) ((newHsLen >> 16) & 0xFF);
+            out[7] = (byte) ((newHsLen >> 8) & 0xFF);
+            out[8] = (byte) (newHsLen & 0xFF);
+            int newExtLen = extLen + 4 + add;
+            out[extPos] = (byte) ((newExtLen >> 8) & 0xFF);
+            out[extPos + 1] = (byte) (newExtLen & 0xFF);
+            return out;
+            } catch (Exception e) {
+            return hello;
+            }
         }
     static byte[] largeClientHello(String host, int target) throws IOException {
         return largeClientHello(host, target, true);

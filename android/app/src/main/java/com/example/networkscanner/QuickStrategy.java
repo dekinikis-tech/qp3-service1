@@ -226,7 +226,10 @@ import javax.net.ssl.*;
         Socket raw = socksTo(port, host, group, timeout);
         try {
             OutputStream out = raw.getOutputStream();
-            out.write(AdaptiveProbe.largeClientHello(host, 1550));
+            byte[] hello = AdaptiveProbe.captureClientHello(host, false);
+            if (hello != null) hello = AdaptiveProbe.padClientHello(hello, 1550);
+            if (hello == null) hello = AdaptiveProbe.largeClientHello(host, 1550);
+            out.write(hello);
             out.flush();
             return raw.getInputStream().read() == 0x16;
             } finally {
