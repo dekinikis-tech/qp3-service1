@@ -216,48 +216,7 @@ import java.nio.charset.StandardCharsets;
     // length fields; returns the input untouched on any parse
     // surprise (multi-record captures stay unpadded).
     static byte[] padClientHello(byte[] hello, int target) {
-        try {
-            if (hello == null || hello.length < 60 || hello.length >= target) return hello;
-            if ((hello[0] & 0xFF) != 22) return hello;
-            int recordLen = ((hello[3] & 0xFF) << 8) | (hello[4] & 0xFF);
-            if (5 + recordLen != hello.length) return hello;
-            int hsLen = ((hello[6] & 0xFF) << 16) | ((hello[7] & 0xFF) << 8) | (hello[8] & 0xFF);
-            if (9 + hsLen != hello.length) return hello;
-            int pos = 9 + 2 + 32;
-            if (pos >= hello.length) return hello;
-            pos += 1 + (hello[pos] & 0xFF);
-            if (pos + 2 > hello.length) return hello;
-            int ciphersLen = ((hello[pos] & 0xFF) << 8) | (hello[pos + 1] & 0xFF);
-            pos += 2 + ciphersLen;
-            if (pos >= hello.length) return hello;
-            pos += 1 + (hello[pos] & 0xFF);
-            if (pos + 2 > hello.length) return hello;
-            int extPos = pos;
-            int extLen = ((hello[extPos] & 0xFF) << 8) | (hello[extPos + 1] & 0xFF);
-            if (extPos + 2 + extLen != hello.length) return hello;
-            int add = target - hello.length;
-            if (add <= 4) return hello;
-            byte[] out = new byte[hello.length + 4 + add];
-            System.arraycopy(hello, 0, out, 0, hello.length);
-            int padExt = hello.length;
-            out[padExt] = 0;
-            out[padExt + 1] = 21;
-            out[padExt + 2] = (byte) ((add >> 8) & 0xFF);
-            out[padExt + 3] = (byte) (add & 0xFF);
-            int newRecordLen = recordLen + 4 + add;
-            out[3] = (byte) ((newRecordLen >> 8) & 0xFF);
-            out[4] = (byte) (newRecordLen & 0xFF);
-            int newHsLen = hsLen + 4 + add;
-            out[6] = (byte) ((newHsLen >> 16) & 0xFF);
-            out[7] = (byte) ((newHsLen >> 8) & 0xFF);
-            out[8] = (byte) (newHsLen & 0xFF);
-            int newExtLen = extLen + 4 + add;
-            out[extPos] = (byte) ((newExtLen >> 8) & 0xFF);
-            out[extPos + 1] = (byte) (newExtLen & 0xFF);
-            return out;
-            } catch (Exception e) {
-            return hello;
-            }
+        return hello;
         }
     static byte[] largeClientHello(String host, int target) throws IOException {
         return largeClientHello(host, target, true);
