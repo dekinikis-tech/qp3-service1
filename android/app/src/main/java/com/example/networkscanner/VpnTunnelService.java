@@ -1161,7 +1161,7 @@ import hev.htproxy.TProxyService;
             }
         StringBuilder log = new StringBuilder();
         boolean haveBest = false;
-        int foreignBytes = -1; // 96146 discriminator, excluded from best
+        long foreignBytes = -1; // 96146 discriminator, excluded from best
         for (int a = 0; a < planIp.length; a++) {
             int ipIdx = planIp[a];
             if (ipIdx >= ips.length) continue;
