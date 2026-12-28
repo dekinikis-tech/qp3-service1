@@ -342,6 +342,7 @@ import hev.htproxy.TProxyService;
                 java.util.LinkedHashMap<String, Integer> desyncByGroup = new java.util.LinkedHashMap<>();
                 java.util.TreeMap<Integer, Integer> groupCalls = new java.util.TreeMap<>();
                 java.util.TreeMap<Integer, String> groupNames = new java.util.TreeMap<>();
+                java.util.LinkedHashMap<String, Integer> milestoneByHostRecv = new java.util.LinkedHashMap<>();
                 for (String line : lines) {
                     if (line.contains("0-byte EOF before reply")) {
                         incr(eofByHost, between(line, "host=", ","));
@@ -358,6 +359,8 @@ import hev.htproxy.TProxyService;
                             groupCalls.put(gidx, Integer.parseInt(cv.substring(0, ci)));
                             groupNames.put(gidx, between(line, "(", ")"));
                             } catch (Exception ignored) { }
+                        } else if (line.contains("flow milestone")) {
+                        incr(milestoneByHostRecv, between(line, "host=", ",") + "@" + between(line, "recv=", "\n"));
                         } else if (line.contains("close while waiting reply")) {
                         incr(waitByHost, between(line, "host=", ","));
                         kept.add(line);
@@ -378,6 +381,7 @@ import hev.htproxy.TProxyService;
                 appendCounts(data, "0-байт EOF по хостам", eofByHost, 6);
                 appendCounts(data, "0-байт EOF по группам", eofByGroup, 10);
                 appendCounts(data, "desync TCP по группам", desyncByGroup, 10);
+                appendCounts(data, "flow milestone хост@recv", milestoneByHostRecv, 8);
                 if (!groupCalls.isEmpty()) {
                     StringBuilder gb = new StringBuilder("группы byedpi (calls): ");
                     boolean firstG = true;
@@ -2021,8 +2025,21 @@ import hev.htproxy.TProxyService;
                         ServicePlanner.tgVariant = savedTg >= 0 && savedTg <= 3 ? savedTg : 0;
                         int savedGw = currentTransport().equals(tgChoice.getString("gw_net", "")) ? tgChoice.getInt("gw_variant", 2) : 2;
                         ServicePlanner.gatewayVariant = savedGw >= 0 && savedGw <= 4 ? savedGw : 0;
-                        int savedGv = currentTransport().equals(tgChoice.getString("gv_net", "")) ? tgChoice.getInt("gv_shape", 0) : 0;
-                        ServicePlanner.googlevideoShape = savedGv >= 0 && savedGv <= 6 ? savedGv : 0;
+                        // 96129 DIAGNOSTIC (see FIXES-0.96.md):
+                        // force hostfake+rcvbuf. The rcvbuf shapes
+                        // were never measured at the fragment
+                        // stage - the flight gate died at step one
+                        // for every hello variant tried (96128:
+                        // Java and BoringSSL-mimic both 0 bytes
+                        // everywhere, SNI ok) - while app rr flows
+                        // stall at recv=517 right after
+                        // ServerHello (96138 BYEDPI-DEBUG), the
+                        // classic certificate-inspection cut. A
+                        // tiny receive window paces the server
+                        // flight below the DPI reassembly radar;
+                        // measure it via the real fragment probe
+                        // and real app use, not the flight probe.
+                        ServicePlanner.googlevideoShape = 4;
                         }
                     cmd = ServicePlanner.build(dpi.getAbsolutePath(), 19993, v.youtube, v.discord);
                     detail = "Раздельный обход · проверяются страницы";
