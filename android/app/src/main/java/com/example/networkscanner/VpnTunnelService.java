@@ -1148,10 +1148,10 @@ import hev.htproxy.TProxyService;
             // Xray's own resolver (DoH) may return different
             // IPs than the carrier DNS behind ipv4All - the
             // app always connects by name through Xray.
-            planIp = new int[] { 0, 0, -1, 0 };
-            planKind = new int[] { 0, 2, 2, 1 };
-            planSeg = new boolean[] { true, true, true, true };
-            planWait = new long[] { 3500, 3500, 3500, 3500 };
+            planIp = new int[] { 0, 0, 0, -1, 0 };
+            planKind = new int[] { 2, 0, 2, 2, 1 };
+            planSeg = new boolean[] { false, true, true, true, false };
+            planWait = new long[] { 3500, 3500, 3500, 3500, 3500 };
             }
         StringBuilder log = new StringBuilder();
         boolean haveBest = false;
@@ -1949,7 +1949,7 @@ import hev.htproxy.TProxyService;
         // winner - which must not skip the shape battery again.
         directBaselineAudit();
         if (!stopping) {
-            java.util.function.Supplier<String> gvName = () -> gvShape[0] == 1 ? "disoob#9" : gvShape[0] == 3 ? "fakedsplit" : gvShape[0] == 4 ? "хостфейк+rcvbuf" : gvShape[0] == 5 ? "каскад+rcvbuf" : gvShape[0] == 6 ? "хостфейк-полный" : gvShape[0] == 2 ? "каскад" : "хостфейк";
+            java.util.function.Supplier<String> gvName = () -> gvShape[0] == 1 ? "disoob#9" : gvShape[0] == 3 ? "fakedsplit" : gvShape[0] == 4 ? "хостфейк+rcvbuf" : gvShape[0] == 5 ? "каскад+rcvbuf" : gvShape[0] == 6 ? "хостфейк-полный" : gvShape[0] == 7 ? "хостфейк+md5" : gvShape[0] == 2 ? "каскад" : "хостфейк";
             // Fresh mobile/TV probe attempts for the battery (96113):
             // the selector phase had spent the shared per-process
             // budget, so candidates were judged desktop-only.
@@ -2006,9 +2006,9 @@ import hev.htproxy.TProxyService;
                 boolean bestDone = curFlight.done;
                 int bestShape = gvShape[0];
                 int gvStale = 0;
-                for (int cand : new int[] { 5, 4, 6, 2, 1, 3 }) {
+                for (int cand : new int[] { 7, 2, 1 }) { // 96145: md5 segment hostfake, clean cascade, light tlsrec/oob
                     if (cand == gvShape[0] || stopping) continue;
-                    if (TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - gvBatteryStart) > 120000) break;
+                    if (TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - gvBatteryStart) > 210000) break;
                     gvShape[0] = cand;
                     try {
                         ops.install(r.youtube, r.discord);
@@ -2043,8 +2043,8 @@ import hev.htproxy.TProxyService;
                         videoPair[1] = r.discord;
                         if (vo.checked && (vo.ok || vo.code >= 400)) { gvOk = true; break; }
                         }
-                    if (gvStale >= 2 && !bestDone) {
-                        audit("googlevideo: батарея остановлена - две формы подряд не улучшили flight (лучший " + bestBytes + " байт" + (bestDone ? ", ServerHelloDone есть" : ", ServerHelloDone нет") + ")");
+                    if (gvStale >= 3 && !bestDone) {
+                        audit("googlevideo: батарея остановлена - три формы подряд не улучшили flight (лучший " + bestBytes + " байт" + (bestDone ? ", ServerHelloDone есть" : ", ServerHelloDone нет") + ")");
                         break;
                         }
                     }
@@ -2168,7 +2168,7 @@ import hev.htproxy.TProxyService;
                         int savedGw = currentTransport().equals(tgChoice.getString("gw_net", "")) ? tgChoice.getInt("gw_variant", 2) : 2;
                         ServicePlanner.gatewayVariant = savedGw >= 0 && savedGw <= 4 ? savedGw : 0;
                         // 96134 DIAGNOSTIC (see FIXES-0.96.md):
-                        // force shape 6 (full-hello hostfake /
+                        // force shape 3 (fakedsplit + md5sig; 96144 shape 6 sans -S failed fragment+flight+app, and the same fakedsplit+md5 passes the Discord gateway on this carrier)
                         // fakedsplit). The 96143 capture proved
                         // the 1554/1567 'wall' is the CLIENT
                         // hello size (recv counts client bytes;
@@ -2179,7 +2179,7 @@ import hev.htproxy.TProxyService;
                         // complete decoy hello packet first; it
                         // was never measured because the flight
                         // battery stops after two stale shapes.
-                        ServicePlanner.googlevideoShape = 6;
+                        ServicePlanner.googlevideoShape = 3;
                         }
                     cmd = ServicePlanner.build(dpi.getAbsolutePath(), 19993, v.youtube, v.discord);
                     detail = "Раздельный обход · проверяются страницы";

@@ -50,6 +50,7 @@ import java.util.*;
     // 4=segment hostfake + --rcvbuf, 5=clean cascade + --rcvbuf,
     // 6=full-hello hostfake without md5sig (96116, Flowseal
     // #17781 hostfakesplit analogue for googlevideo)
+    // 7=segment hostfake orig + md5sig fooling (96145).
     // (userspace wssize pair, 96108/96112: upstream youtube-ws
     // is wssize_fixer + multidisorder; shapes 4/5 are its two
     // fork-translatable halves):
@@ -60,7 +61,7 @@ import java.util.*;
     // All ClientHello-only shapes stalled the fragment
     // probe at HTTP 200/0 bytes on different days; the phone
     // picks empirically and remembers per network type.
-    static volatile int googlevideoShape = 6; // 96134 diagnostic default: full-hello hostfake (fakedsplit), never measured before (FIXES)
+    static volatile int googlevideoShape = 3; // 96145 diagnostic default: fakedsplit+md5sig (shape 6 sans -S: fragment/flight/app all-zero in 96144)
     // Clean cascade (fake-free, server-safe at any TTL): the
     // ladder lives in the FIRST group - the 96096 leading -An had
     // left the --hosts group empty. Detect subgroups engage only
@@ -266,6 +267,8 @@ import java.util.*;
         else if (googlevideoShape == 5) addGroupRaw(out, new String[] { "googlevideo.com" }, withRcvbuf(CASCADE_CLEAN));
         else if (googlevideoShape == 4) addGroupRaw(out, new String[] { "googlevideo.com" },
             "--split", "0+h", "--fake", "0+he", "--fake-offset", "0+h", "--ttl", "3", "--fake-sni", "www.google.com", "--fake-tls-mod", "orig", "--autottl", "1:3-12", "--rcvbuf", "256:131072");
+        else if (googlevideoShape == 7) addGroupRaw(out, new String[] { "googlevideo.com" },
+            "--split", "0+h", "--fake", "0+he", "--fake-offset", "0+h", "--ttl", "3", "--fake-sni", "www.google.com", "--fake-tls-mod", "orig", "--autottl", "1:3-12", "-S");
         else addHostfakeGroup(out, new String[] { "googlevideo.com" }, "1:3-12");
         addGroup(out, YOUTUBE, youtube < 0 ? 1 : youtube);
         addVariantGroup(out, DISCORD, gatewayVariant);
