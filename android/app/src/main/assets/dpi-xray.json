@@ -1,1 +1,88 @@
-{"log":{"loglevel":"warning"},"dns":{"servers":[{"address":"https://1.1.1.1/dns-query","disableIPv6":true},{"address":"https://8.8.8.8/dns-query","disableIPv6":true},{"address":"1.1.1.1","disableIPv6":true},{"address":"8.8.8.8","disableIPv6":true}]},"inbounds":[{"tag":"tun-socks","listen":"127.0.0.1","port":19991,"protocol":"socks","settings":{"auth":"noauth","udp":true}},{"listen":"127.0.0.1","port":19992,"protocol":"http"}],"outbounds":[{"protocol":"socks","settings":{"servers":[{"address":"127.0.0.1","port":19993}]}},{"tag":"dns-out","protocol":"dns"}],"routing":{"rules":[{"type":"field","inboundTag":["tun-socks"],"port":"53","network":"tcp,udp","outboundTag":"dns-out"}]}}
+{
+  "log": {
+    "loglevel": "warning"
+  },
+  "dns": {
+    "servers": [
+      {
+        "address": "https://1.1.1.1/dns-query",
+        "disableIPv6": true
+      },
+      {
+        "address": "https://8.8.8.8/dns-query",
+        "disableIPv6": true
+      },
+      {
+        "address": "1.1.1.1",
+        "disableIPv6": true
+      },
+      {
+        "address": "8.8.8.8",
+        "disableIPv6": true
+      }
+    ]
+  },
+  "inbounds": [
+    {
+      "tag": "tun-socks",
+      "listen": "127.0.0.1",
+      "port": 19991,
+      "protocol": "socks",
+      "settings": {
+        "auth": "noauth",
+        "udp": true
+      }
+    },
+    {
+      "listen": "127.0.0.1",
+      "port": 19992,
+      "protocol": "http"
+    }
+  ],
+  "outbounds": [
+    {
+      "protocol": "socks",
+      "settings": {
+        "servers": [
+          {
+            "address": "127.0.0.1",
+            "port": 19993
+          }
+        ]
+      }
+    },
+    {
+      "tag": "dns-out",
+      "protocol": "dns"
+    },
+    {
+      "tag": "capture",
+      "protocol": "dokodemo-door",
+      "settings": {
+        "address": "127.0.0.1",
+        "port": 18443,
+        "network": "tcp"
+      }
+    }
+  ],
+  "routing": {
+    "rules": [
+      {
+        "type": "field",
+        "domain": [
+          "domain:googlevideo.com"
+        ],
+        "outboundTag": "capture"
+      },
+      {
+        "type": "field",
+        "inboundTag": [
+          "tun-socks"
+        ],
+        "port": "53",
+        "network": "tcp,udp",
+        "outboundTag": "dns-out"
+      }
+    ]
+  }
+}

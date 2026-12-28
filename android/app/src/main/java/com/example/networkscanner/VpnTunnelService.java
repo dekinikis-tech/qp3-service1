@@ -492,6 +492,7 @@ import hev.htproxy.TProxyService;
                 stopSelf(startId);
                 return START_NOT_STICKY;
                 }
+            startHelloCapture();
             connectThread = new Thread(this :: runTunnel, "vpn-connect");
             connectThread.start();
             return START_NOT_STICKY;
@@ -1144,10 +1145,14 @@ import hev.htproxy.TProxyService;
             // padding may break byedpi's fake-hello build. The
             // BoringSSL-whole attempt (0 bytes in 96138) is
             // dropped to pay for it.
-            planIp = new int[] { 0, 0, 0, 1 };
-            planKind = new int[] { 0, 2, 1, 1 };
+            // Third attempt dials by HOSTNAME (ipIdx -1):
+            // Xray's own resolver (DoH) may return different
+            // IPs than the carrier DNS behind ipv4All - the
+            // app always connects by name through Xray.
+            planIp = new int[] { 0, 0, -1, 0 };
+            planKind = new int[] { 0, 2, 2, 1 };
             planSeg = new boolean[] { true, true, true, true };
-            planWait = new long[] { 3500, 3500, 3500, 3000 };
+            planWait = new long[] { 3500, 3500, 3500, 3500 };
             }
         StringBuilder log = new StringBuilder();
         boolean haveBest = false;
@@ -1155,9 +1160,10 @@ import hev.htproxy.TProxyService;
             int ipIdx = planIp[a];
             if (ipIdx >= ips.length) continue;
             byte[] attemptHello = planKind[a] == 0 ? javaHello : planKind[a] == 2 ? plainHello : boringHello;
-            HelloFlight r = helloFlightOnce(host, direct, ips[ipIdx], planSeg[a], planWait[a], attemptHello, realHello);
+            InetAddress ipArg = ipIdx < 0 ? null : ips[ipIdx];
+            HelloFlight r = helloFlightOnce(host, direct, ipArg, planSeg[a], planWait[a], attemptHello, realHello);
             if (log.length() > 0) log.append("; ");
-            log.append("IP").append(ipIdx + 1).append(planKind[a] == 0 ? " Java" : planKind[a] == 2 ? " Java-plain" : " Boring").append(planSeg[a] ? " сегмент" : " целиком").append(": ");
+            log.append(ipIdx < 0 ? "хост" : "IP" + (ipIdx + 1)).append(planKind[a] == 0 ? " Java" : planKind[a] == 2 ? " Java-plain" : " Boring").append(planSeg[a] ? " сегмент" : " целиком").append(": ");
             if (r.desc != null && r.desc.contains("полных записей")) log.append(r.bytes).append(" байт");
             else log.append(r.desc);
             if (!haveBest || r.bytes > best.bytes || (r.bytes == best.bytes && r.done && !best.done)) {
@@ -1297,6 +1303,69 @@ import hev.htproxy.TProxyService;
             try { if (ssl != null) ssl.close(); } catch (Exception ignored) { }
             try { sock.close(); } catch (Exception ignored) { }
             }
+        }
+    // Temporary diagnostic (96131, remove after blueprint is
+    // known): Xray routes *.googlevideo.com to this loopback
+    // listener via dokodemo-door purely to capture the app's
+    // real ClientHello STRUCTURE (cipher/extension blueprint
+    // via AdaptiveProbe.describeClientHello - no randoms, key
+    // shares or cookies are journaled). Our own probes during
+    // startup are captured too (numbered lines, Java hellos
+    // are recognizable by length/ciphers); the app's come
+    // after tunnel-ready when the user opens a video.
+    private volatile boolean helloCaptureStarted = false;
+    private void startHelloCapture() {
+        if (helloCaptureStarted) return;
+        helloCaptureStarted = true;
+        Thread t = new Thread(() -> {
+            java.net.ServerSocket srv = null;
+            try {
+                srv = new java.net.ServerSocket(18443, 16, java.net.InetAddress.getByName("127.0.0.1"));
+                int got = 0;
+                while (got < 60 && !stopping) {
+                    srv.setSoTimeout(600000);
+                    Socket c;
+                    try {
+                        c = srv.accept();
+                        } catch (Exception e) {
+                        break;
+                        }
+                    try {
+                        c.setSoTimeout(3000);
+                        java.io.InputStream in = c.getInputStream();
+                        java.io.ByteArrayOutputStream buf = new java.io.ByteArrayOutputStream();
+                        byte[] tmp = new byte[8192];
+                        long deadline = System.nanoTime() + 3000000000L;
+                        while (buf.size() < 16384 && System.nanoTime() < deadline) {
+                            int n;
+                            try {
+                                n = in.read(tmp);
+                                } catch (Exception e) {
+                                break;
+                                }
+                            if (n <= 0) break;
+                            buf.write(tmp, 0, n);
+                            byte[] b = buf.toByteArray();
+                            if (b.length >= 5 && b[0] == 22) {
+                                int rl = ((b[3] & 255) << 8) | (b[4] & 255);
+                                if (b.length >= 5 + rl) break;
+                                }
+                            }
+                        got++;
+                        audit("Cronet hello (захват 96131) #" + got + ": " + AdaptiveProbe.describeClientHello(buf.toByteArray()));
+                        } catch (Exception ignored) {
+                        } finally {
+                        try { c.close(); } catch (Exception ignored) { }
+                        }
+                    }
+                } catch (Exception e) {
+                audit("Cronet hello захват: слушатель не поднялся (" + e.getClass().getSimpleName() + ")");
+                } finally {
+                if (srv != null) try { srv.close(); } catch (Exception ignored) { }
+                }
+            }, "hello-capture");
+        t.setDaemon(true);
+        t.start();
         }
     private String quicProbeReport(boolean direct) {
         long started = System.nanoTime();

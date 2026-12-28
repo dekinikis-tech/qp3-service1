@@ -261,6 +261,99 @@ import java.nio.charset.StandardCharsets;
             return false;
             }
         }
+    // Structural blueprint of a ClientHello (96131 capture):
+    // record length, session-id length, cipher list, and
+    // extension types+lengths in order with readable lists
+    // (ALPN names, groups, versions, signature algorithms,
+    // key-share groups+sizes). Randoms and key material are
+    // never included - this is a fingerprint blueprint only.
+    static String describeClientHello(byte[] h) {
+        try {
+            if (h == null || h.length < 50 || h[0] != 22) return "не ClientHello (" + (h == null ? 0 : h.length) + " байт)";
+            StringBuilder sb = new StringBuilder();
+            int recLen = ((h[3] & 255) << 8) | (h[4] & 255);
+            sb.append("record=").append(recLen).append(", total=").append(h.length);
+            int p = 9 + 2 + 32;
+            int sidLen = h[p] & 255;
+            sb.append(", sid=").append(sidLen);
+            p += 1 + sidLen;
+            int csLen = ((h[p] & 255) << 8) | (h[p + 1] & 255);
+            p += 2;
+            sb.append(", ciphers=[");
+            boolean first = true;
+            for (int i = 0; i + 1 < csLen; i += 2) {
+                if (!first) sb.append(",");
+                first = false;
+                sb.append(String.format("%02x%02x", h[p + i] & 255, h[p + i + 1] & 255));
+                }
+            sb.append("]");
+            p += csLen;
+            int compLen = h[p] & 255;
+            sb.append(", comp=");
+            for (int i = 0; i < compLen; i++) sb.append(h[p + 1 + i] & 255);
+            p += 1 + compLen;
+            int extLen = ((h[p] & 255) << 8) | (h[p + 1] & 255);
+            p += 2;
+            int extEnd = Math.min(p + extLen, h.length);
+            sb.append(", ext=[");
+            boolean firstE = true;
+            while (p + 4 <= extEnd) {
+                int type = ((h[p] & 255) << 8) | (h[p + 1] & 255);
+                int elen = ((h[p + 2] & 255) << 8) | (h[p + 3] & 255);
+                p += 4;
+                if (!firstE) sb.append(",");
+                firstE = false;
+                sb.append(type).append(":").append(elen);
+                if (type == 16 && elen >= 2) {
+                    sb.append("{");
+                    int lp = p + 2;
+                    int lend = Math.min(p + elen, h.length);
+                    boolean fa = true;
+                    while (lp < lend) {
+                        int l = h[lp] & 255;
+                        if (!fa) sb.append("|");
+                        fa = false;
+                        sb.append(new String(h, lp + 1, Math.max(0, Math.min(l, lend - lp - 1)), java.nio.charset.StandardCharsets.US_ASCII));
+                        lp += 1 + l;
+                        }
+                    sb.append("}");
+                    }
+                if (type == 10 && elen >= 2) {
+                    sb.append("{");
+                    for (int i = p + 2; i + 1 < p + elen && i + 1 < h.length; i += 2) sb.append(String.format("%02x%02x,", h[i] & 255, h[i + 1] & 255));
+                    sb.append("}");
+                    }
+                if (type == 43 && elen >= 1) {
+                    sb.append("{");
+                    int vl = h[p] & 255;
+                    for (int i = p + 1; i + 1 < p + 1 + vl && i + 1 < p + elen && i + 1 < h.length; i += 2) sb.append(String.format("%02x%02x,", h[i] & 255, h[i + 1] & 255));
+                    sb.append("}");
+                    }
+                if (type == 13 && elen >= 2) {
+                    sb.append("{");
+                    for (int i = p + 2; i + 1 < p + elen && i + 1 < h.length; i += 2) sb.append(String.format("%02x%02x,", h[i] & 255, h[i + 1] & 255));
+                    sb.append("}");
+                    }
+                if (type == 51 && elen >= 2) {
+                    sb.append("{ks:");
+                    int kp = p + 2;
+                    int kend = Math.min(p + elen, h.length);
+                    while (kp + 4 <= kend) {
+                        int grp = ((h[kp] & 255) << 8) | (h[kp + 1] & 255);
+                        int kl = ((h[kp + 2] & 255) << 8) | (h[kp + 3] & 255);
+                        sb.append(String.format("%04x:%d,", grp, kl));
+                        kp += 4 + kl;
+                        }
+                    sb.append("}");
+                    }
+                p += elen;
+                }
+            sb.append("]");
+            return sb.toString();
+            } catch (Exception e) {
+            return "разбор не удался (" + e.getClass().getSimpleName() + ")";
+            }
+        }
     static byte[] captureClientHello(String host, boolean tls12Only) {
         java.net.ServerSocket dummy = null;
         javax.net.ssl.SSLSocket ssl = null;
