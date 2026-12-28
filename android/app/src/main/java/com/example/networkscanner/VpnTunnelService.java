@@ -1331,7 +1331,7 @@ import hev.htproxy.TProxyService;
                 srv.bind(new java.net.InetSocketAddress(java.net.InetAddress.getByName("127.0.0.1"), 18443), 16);
                 helloCaptureSrv = srv;
                 int got = 0;
-                while (got < 80 && !stopping) {
+                while (got < 200 && !stopping) {
                     srv.setSoTimeout(60000);
                     Socket c;
                     try {

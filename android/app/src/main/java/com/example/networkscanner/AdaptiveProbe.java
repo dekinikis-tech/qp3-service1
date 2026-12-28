@@ -304,6 +304,11 @@ import java.nio.charset.StandardCharsets;
                 if (!firstE) sb.append(",");
                 firstE = false;
                 sb.append(type).append(":").append(elen);
+                if (type == 0 && elen >= 5) {
+                    int nl = ((h[p + 3] & 255) << 8) | (h[p + 4] & 255);
+                    int navail = Math.min(nl, Math.max(0, Math.min(p + elen, h.length) - (p + 5)));
+                    sb.append("{").append(new String(h, p + 5, navail, java.nio.charset.StandardCharsets.US_ASCII)).append("}");
+                    }
                 if (type == 16 && elen >= 2) {
                     sb.append("{");
                     int lp = p + 2;
