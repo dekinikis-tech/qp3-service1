@@ -144,6 +144,20 @@ final class VideoFragmentProbe {
     static boolean hasCachedFragment() {
         return lastFragmentUrl != null;
         }
+    // Host of the cached playback URL (96126): flight probes target
+    // the rr* host the page actually issued instead of the
+    // redirector (app flows receive the 1554-byte flight on rr*
+    // hosts while redirector probes got 0 bytes on every hello).
+    // The host itself is never logged.
+    static String lastFragmentHost() {
+        if (lastFragmentUrl == null) return null;
+        int schemeEnd = lastFragmentUrl.indexOf("://");
+        if (schemeEnd < 0) return null;
+        int pathStart = lastFragmentUrl.indexOf('/', schemeEnd + 3);
+        if (pathStart < 0) return null;
+        String host = lastFragmentUrl.substring(schemeEnd + 3, pathStart);
+        return host.isEmpty() ? null : host;
+        }
     static Outcome probeCachedFragment(int proxyPort, boolean plainRetry) {
         long started = System.nanoTime();
         if (lastFragmentUrl == null) return new Outcome(false, false, 0, -1, 0, "нет закэшированной ссылки на видео");

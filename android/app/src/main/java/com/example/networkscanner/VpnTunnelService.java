@@ -751,8 +751,8 @@ import hev.htproxy.TProxyService;
             }
         audit("QUIC напрямую (без туннеля): " + quicProbeReport(true));
         audit("QUIC через цепочку туннеля: " + quicProbeReport(false));
-        audit("googlevideo TLS напрямую: " + helloFlightReport("redirector.googlevideo.com", true));
-        audit("googlevideo TLS через цепочку: " + helloFlightReport("redirector.googlevideo.com", false));
+        audit("googlevideo TLS напрямую: " + helloFlightReport(flightHost(), true));
+        audit("googlevideo TLS через цепочку: " + helloFlightReport(flightHost(), false));
         }
     private static long baselineMs(long started) {
         return TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started);
@@ -940,6 +940,7 @@ import hev.htproxy.TProxyService;
             byte[] hello = AdaptiveProbe.captureClientHello(host, false);
             boolean realHello = hello != null;
             if (hello == null) hello = AdaptiveProbe.largeClientHello(host, 1200, true);
+            else hello = AdaptiveProbe.padClientHello(hello, 1500);
             int helloLen = hello.length;
             OutputStream out;
             InputStream in;
@@ -1037,6 +1038,12 @@ import hev.htproxy.TProxyService;
             } finally {
             try { sock.close(); } catch (Exception ignored) { }
             }
+        }
+    // rr* host from the playback URL issued this run when
+    // available, else the redirector (96126).
+    private String flightHost() {
+        String host = VideoFragmentProbe.lastFragmentHost();
+        return host != null ? host : "redirector.googlevideo.com";
         }
     private String helloFlightReport(String host, boolean direct) {
         return helloFlight(host, direct).desc;
@@ -1737,7 +1744,7 @@ import hev.htproxy.TProxyService;
                 // the full fragment probe. Best flight wins; two
                 // candidates without improvement stop the battery.
                 final long gvBatteryStart = System.nanoTime();
-                HelloFlight curFlight = helloFlight("redirector.googlevideo.com", false);
+                HelloFlight curFlight = helloFlight(flightHost(), false);
                 audit("Проверка видео (googlevideo: " + gvName.get() + "): flight " + curFlight.desc);
                 long bestBytes = curFlight.bytes;
                 boolean bestDone = curFlight.done;
@@ -1758,7 +1765,7 @@ import hev.htproxy.TProxyService;
                         audit("Проверка видео (googlevideo: " + gvName.get() + "): установка не удалась (" + installFailure.getMessage() + "); кандидат пропущен");
                         continue;
                         }
-                    HelloFlight hf = helloFlight("redirector.googlevideo.com", false);
+                    HelloFlight hf = helloFlight(flightHost(), false);
                     audit("Проверка видео (googlevideo: " + gvName.get() + "): flight " + hf.desc);
                     boolean improved = (hf.done && !bestDone) || (hf.done == bestDone && hf.bytes > bestBytes);
                     if (improved) {
