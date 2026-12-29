@@ -260,8 +260,7 @@ import java.nio.charset.StandardCharsets;
         gcm.init(javax.crypto.Cipher.ENCRYPT_MODE, new javax.crypto.spec.SecretKeySpec(key, "AES"), new javax.crypto.spec.GCMParameterSpec(128, iv));
         gcm.updateAAD(headerBytes);
         byte[] cipherText = gcm.doFinal(plain);
-        byte[] sample = new byte[16];
-        System.arraycopy(cipherText, 0, sample, 2, 14);
+        byte[] sample = java.util.Arrays.copyOf(cipherText, 16); // ciphertext start, PN excluded (96152)
         javax.crypto.Cipher ecb = javax.crypto.Cipher.getInstance("AES/ECB/NoPadding");
         ecb.init(javax.crypto.Cipher.ENCRYPT_MODE, new javax.crypto.spec.SecretKeySpec(hpKey, "AES"));
         byte[] mask = ecb.doFinal(sample);
