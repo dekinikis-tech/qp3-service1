@@ -633,11 +633,11 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          R=pc-result.txt; : > $R
+          R="$GITHUB_WORKSPACE/pc-result.txt"; : > $R
           echo "=== pc-bundle $(date -u +%FT%TZ) sha=$GITHUB_SHA" >> $R
           sudo apt-get update -qq >> $R 2>&1 && sudo apt-get install -y -qq gcc-mingw-w64-x86-64 make zip >> $R 2>&1 || echo "APT-FAIL" >> $R
           git clone --depth 1 --branch v0.17.3 https://github.com/hufrea/byedpi byedpi-src >> $R 2>&1 || echo "CLONE-FAIL" >> $R
-          cd byedpi-src && make windows CC=x86_64-w64-mingw32-gcc WIN_LDFLAGS="-lws2_32 -lmswsock -static" >> $R 2>&1 || echo "BUILD-FAIL" >> $R
+          cd byedpi-src && make windows CC=x86_64-w64-mingw32-gcc WIN_LDFLAGS="-lws2_32 -lmswsock -static -static-libgcc -static-libstdc++" >> $R 2>&1 || echo "BUILD-FAIL" >> $R
           ls -la ciadpi.exe >> $R 2>&1 || echo "EXE-MISSING" >> $R
           file ciadpi.exe >> $R 2>&1 || true
           x86_64-w64-mingw32-objdump -p ciadpi.exe | grep -i "DLL Name" >> $R 2>&1 || true
@@ -718,7 +718,7 @@ jobs:
           print("ZIP qp3-pc-bundle.zip size=" + str(len(data)) + " sha256=" + hashlib.sha256(data).hexdigest())
           print("ZIP-CONTENT:", ", ".join(sorted(os.listdir("bundle"))))
           PYEOF
-          if ! gh release view pc-latest >/dev/null 2>&1; then gh release create pc-latest --prerelease --title "QP3 PC bundle (byedpi, one-off)" --notes "Windows byedpi bundle with the phone app's working YouTube strategies: byedpi.exe (upstream v17.3, mingw build), youtube.bat, discord.bat, README.txt." >> $R 2>&1 || echo "RELCREATE-FAIL" >> $R; fi
+          if ! gh release view pc-latest >/dev/null 2>&1; then gh release create pc-latest --prerelease --title "QP3 PC bundle (byedpi, one-off)" --notes "Windows byedpi bundle with the phone app's working YouTube strategies: byedpi.exe (upstream v0.17.3, mingw build), youtube.bat, discord.bat, README.txt." >> $R 2>&1 || echo "RELCREATE-FAIL" >> $R; fi
           for aid in $(gh api "repos/$GITHUB_REPOSITORY/releases/tags/pc-latest" --jq '.assets[].id' 2>/dev/null); do gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/assets/$aid" >/dev/null 2>&1 || true; done
           gh release upload pc-latest qp3-pc-bundle.zip --clobber >> $R 2>&1 || echo "UPLOAD-FAIL" >> $R
           echo "ASSET-URL https://github.com/$GITHUB_REPOSITORY/releases/download/pc-latest/qp3-pc-bundle.zip" >> $R
