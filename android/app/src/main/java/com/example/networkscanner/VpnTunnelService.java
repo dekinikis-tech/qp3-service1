@@ -777,7 +777,7 @@ import hev.htproxy.TProxyService;
             rout.write(new byte[] { 5, 1, 0 });
             rout.flush();
             java.io.InputStream rin = raw.getInputStream();
-            if (rin.read() != 5 || rin.read() != 0) return -1;
+            if (!java.util.Arrays.equals(QuickStrategy.exact(rin, 2), new byte[] { 5, 0 })) return -1;
             byte[] addr = ip.getAddress();
             if (addr.length != 4) return -1;
             byte[] req = new byte[10];
@@ -786,18 +786,17 @@ import hev.htproxy.TProxyService;
             req[8] = 0; req[9] = (byte) 443;
             rout.write(req);
             rout.flush();
-            byte[] head = new byte[4];
-            if (rin.read(head) != 4 || head[1] != 0) return -1;
-            int skip = head[3] == 1 ? 4 : head[3] == 4 ? 16 : 0;
-            if (head[3] == 3) { int len = rin.read(); skip = len > 0 ? len : 0; }
-            byte[] tail = new byte[skip + 2];
-            int got = 0;
-            while (got < tail.length) { int n = rin.read(tail, got, tail.length - got); if (n < 0) break; got += n; }
+            byte[] head = QuickStrategy.exact(rin, 4);
+            if (head[1] != 0) return -1;
+            int skip = head[3] == 1 ? 4 : head[3] == 4 ? 16 : head[3] == 3 ? (QuickStrategy.exact(rin, 1)[0] & 255) : -1;
+            if (skip < 0) return -1;
+            QuickStrategy.exact(rin, skip + 2);
             javax.net.ssl.SSLSocketFactory factory = (javax.net.ssl.SSLSocketFactory) javax.net.ssl.SSLContext.getDefault().getSocketFactory();
             ssl = (javax.net.ssl.SSLSocket) factory.createSocket(raw, host, 443, true);
             raw = null; // ownership transferred to ssl
-            ssl.setSoTimeout(4000);
+            ssl.setSoTimeout(12000); // desync flights lag seconds (helloFlightOnce patience)
             ssl.startHandshake();
+            ssl.setSoTimeout(4000);
             String http = "GET " + path + " HTTP/1.1\r\nHost: " + host + "\r\nRange: bytes=0-65535\r\nUser-Agent: Mozilla/5.0\r\nConnection: close\r\n\r\n";
             ssl.getOutputStream().write(http.getBytes("UTF-8"));
             ssl.getOutputStream().flush();
@@ -2076,6 +2075,41 @@ import hev.htproxy.TProxyService;
         // gateway winner (old DpiRules principle, measured by
         // the walk already running - no extra probes).
         if (!stopping) {
+            // 96160: hostname media walk for variants never
+            // measured for media (8 cascade+rcvbuf, 0 clean
+            // cascade); the other variants' media stalls are
+            // already recorded in gwMediaBestBytes above.
+            if (gwMediaBestBytes < 65536) {
+                int mediaBeforeHostWalk = mediaVariant[0];
+                for (int cand : new int[] { 8, 0 }) {
+                    if (stopping) break;
+                    mediaVariant[0] = cand;
+                    try {
+                        ops.install(r.youtube, r.discord);
+                        checkStopped();
+                        } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                        throw e;
+                        } catch (Exception installFailure) {
+                        checkStopped();
+                        continue;
+                        }
+                    int bytes = discordMediaBytes();
+                    audit("Discord MEDIA walk: вариант " + (cand + 1) + ": " + bytes + "Б");
+                    if (bytes > gwMediaBestBytes) { gwMediaBestBytes = bytes; gwMediaBestVariant = cand; }
+                    if (bytes >= 65536) break;
+                    }
+                mediaVariant[0] = mediaBeforeHostWalk;
+                try {
+                    ops.install(r.youtube, r.discord);
+                    } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw e;
+                    } catch (Exception installFailure) {
+                    checkStopped();
+                    audit("Discord MEDIA walk: переустановка не удалась (" + installFailure.getMessage() + ")");
+                    }
+                }
             // 96158: media matrix (variant x pinned IP) - the
             // hostname media probe stalls at ~1.6KB on every
             // variant while app media flows get no server reply
@@ -2100,13 +2134,17 @@ import hev.htproxy.TProxyService;
                         } catch (Exception dnsFailure) {
                         mediaIps = ipv4All("media.discordapp.net");
                         }
+                    boolean matrixAlive = false;
                     try {
                         java.util.List < InetAddress > ctrlIps = PreviewAuto.dns("discord.com");
-                        if (!ctrlIps.isEmpty()) audit("Discord MEDIA matrix control discord.com IP1: " + mediaIpBytes(ctrlIps.get(0), "discord.com", "/") + "Б");
+                        int ctrlBytes = ctrlIps.isEmpty() ? -1 : mediaIpBytes(ctrlIps.get(0), "discord.com", "/");
+                        audit("Discord MEDIA matrix control discord.com IP1: " + ctrlBytes + "Б");
+                        matrixAlive = ctrlBytes > 0;
                         } catch (Throwable ctrlFailure) {
                         audit("Discord MEDIA matrix control: ошибка (" + ctrlFailure.getClass().getSimpleName() + ")");
                         }
-                    for (int cand : new int[] { 1, 8, 6, 3 }) {
+                    if (!matrixAlive) audit("Discord MEDIA matrix: пропущена — контроль по IP мёртв, IP-путь невалиден");
+                    for (int cand : new int[] { 1, 8, 6, 3 }) { if (!matrixAlive) break;
                         if (stopping) break;
                         mediaVariant[0] = cand;
                         try {
