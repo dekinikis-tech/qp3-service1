@@ -760,6 +760,62 @@ import hev.htproxy.TProxyService;
             return -1;
             }
         }
+    // 96158: IP-pinned media download through the final chain
+    // (SOCKS ATYP=1 to the given IP, SNI media.discordapp.net):
+    // the old selection paired method x IP, and hostname probes
+    // may be landing on a cut anycast IP while others pass.
+    private int mediaIpBytes(InetAddress ip) {
+        if (stopping || ip == null) return -1;
+        int total = 0;
+        java.net.Socket raw = null;
+        javax.net.ssl.SSLSocket ssl = null;
+        try {
+            raw = new java.net.Socket();
+            raw.connect(new java.net.InetSocketAddress("127.0.0.1", 19991), 4000);
+            raw.setSoTimeout(4000);
+            java.io.OutputStream rout = raw.getOutputStream();
+            rout.write(new byte[] { 5, 1, 0 });
+            rout.flush();
+            java.io.InputStream rin = raw.getInputStream();
+            if (rin.read() != 5 || rin.read() != 0) return -1;
+            byte[] addr = ip.getAddress();
+            if (addr.length != 4) return -1;
+            byte[] req = new byte[10];
+            req[0] = 5; req[1] = 1; req[2] = 0; req[3] = 1;
+            System.arraycopy(addr, 0, req, 4, 4);
+            req[8] = 0; req[9] = (byte) 443;
+            rout.write(req);
+            rout.flush();
+            byte[] head = new byte[4];
+            if (rin.read(head) != 4 || head[1] != 0) return -1;
+            int skip = head[3] == 1 ? 4 : head[3] == 4 ? 16 : 0;
+            if (head[3] == 3) { int len = rin.read(); skip = len > 0 ? len : 0; }
+            byte[] tail = new byte[skip + 2];
+            int got = 0;
+            while (got < tail.length) { int n = rin.read(tail, got, tail.length - got); if (n < 0) break; got += n; }
+            javax.net.ssl.SSLSocketFactory factory = (javax.net.ssl.SSLSocketFactory) javax.net.ssl.SSLContext.getDefault().getSocketFactory();
+            ssl = (javax.net.ssl.SSLSocket) factory.createSocket(raw, "media.discordapp.net", 443, true);
+            raw = null; // ownership transferred to ssl
+            ssl.setSoTimeout(4000);
+            ssl.startHandshake();
+            String http = "GET /stickers/1216467563744198836.gif HTTP/1.1\r\nHost: media.discordapp.net\r\nRange: bytes=0-65535\r\nUser-Agent: Mozilla/5.0\r\nConnection: close\r\n\r\n";
+            ssl.getOutputStream().write(http.getBytes("UTF-8"));
+            ssl.getOutputStream().flush();
+            byte[] buf = new byte[8192];
+            try {
+                int n;
+                while (total < 65536 && (n = ssl.getInputStream().read(buf)) >= 0) total += n;
+                } catch (Exception readFailure) {
+                // stall/timeout: total so far is the measurement
+                }
+            return total > 0 ? total : -1;
+            } catch (Exception e) {
+            return total > 0 ? total : -1;
+            } finally {
+            try { if (ssl != null) ssl.close(); } catch (Exception ignored) { }
+            try { if (raw != null) raw.close(); } catch (Exception ignored) { }
+            }
+        }
     private boolean tgRelayFinalOk() {
         // Two relay bases per variant (96086): a single dead base
         // must not condemn a working desync shape.
@@ -1926,7 +1982,7 @@ import hev.htproxy.TProxyService;
         // The time budgets below still bound the walk.
         java.util.ArrayList < Integer > gwOrder = new java.util.ArrayList < > ();
         gwOrder.add(ServicePlanner.gatewayVariant);
-        for (int v : new int[] { 4, 5, 6, 7, 3, 2, 1, 0 }) if (v != ServicePlanner.gatewayVariant) gwOrder.add(v);
+        for (int v : new int[] { 4, 3, 2, 1, 0 }) if (v != ServicePlanner.gatewayVariant) gwOrder.add(v);
         for (int gwStep = 0; gwStep < gwOrder.size() && !stopping; gwStep++) {
             if (gwStep > 0) {
                 // Own walk budget (96113): the old OR with the global
@@ -1935,7 +1991,7 @@ import hev.htproxy.TProxyService;
                 // saved variant and variant 4 - the same starvation
                 // class as the googlevideo A/B 150s cap). 90s bounds
                 // ~5 dead variants at full timeouts.
-                if (TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - gwWalkStart) > 90000) break;
+                if (TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - gwWalkStart) > 75000) break;
                 int next = gwOrder.get(gwStep);
                 ServicePlanner.gatewayVariant = next;
                 gwVariant[0] = next;
@@ -1983,10 +2039,13 @@ import hev.htproxy.TProxyService;
             if (gwSusBytes > gwRestBestBytes) { gwRestBestBytes = gwSusBytes; gwRestBestVariant = ServicePlanner.gatewayVariant; }
             if (gwMediaBytes > gwMediaBestBytes) { gwMediaBestBytes = gwMediaBytes; gwMediaBestVariant = ServicePlanner.gatewayVariant; }
             if (gwScore == 4) break;
-            // 96157: saved variant plus up to six trials - the
-            // old light candidates (5/6/7 internal) now sit at
-            // the front of the order; the 90s budget still bounds.
-            if (gwStep >= 6) break;
+            // Startup cut (96121): saved variant plus at most
+            // three trials (4/3/2 in preference order); variants
+            // 1/0 stayed dead in every recent journal and the
+            // full walk burned ~60s. The 75s budget still bounds.
+            // 96158: light candidates moved to the media matrix
+            // below instead of burning gateway-walk trials.
+            if (gwStep >= 3) break;
             }
         if (!stopping && ServicePlanner.gatewayVariant != gwBestVariant) {
             ServicePlanner.gatewayVariant = gwBestVariant;
@@ -2017,6 +2076,61 @@ import hev.htproxy.TProxyService;
         // gateway winner (old DpiRules principle, measured by
         // the walk already running - no extra probes).
         if (!stopping) {
+            // 96158: media matrix (variant x pinned IP) - the
+            // hostname media probe stalls at ~1.6KB on every
+            // variant while app media flows get no server reply
+            // at all; the 0.65-era selection paired method with
+            // a specific IP. Runs only when the walk found no
+            // passing media variant.
+            if (gwMediaBestBytes < 65536) {
+                int mediaBeforeMatrix = mediaVariant[0];
+                int matrixBestBytes = -1;
+                int matrixBestVariant = -1;
+                StringBuilder mb = new StringBuilder();
+                try {
+                    InetAddress[] mediaIps = ipv4All("media.discordapp.net");
+                    for (int cand : new int[] { 1, 6, 3 }) {
+                        if (stopping) break;
+                        mediaVariant[0] = cand;
+                        try {
+                            ops.install(r.youtube, r.discord);
+                            checkStopped();
+                            } catch (InterruptedException e) {
+                            Thread.currentThread().interrupt();
+                            throw e;
+                            } catch (Exception installFailure) {
+                            checkStopped();
+                            continue;
+                            }
+                        for (int ii = 0; ii < mediaIps.length && ii < 3; ii++) {
+                            if (stopping) break;
+                            int bytes = mediaIpBytes(mediaIps[ii]);
+                            if (mb.length() > 0) mb.append("; ");
+                            mb.append("v").append(cand + 1).append(" IP").append(ii + 1).append(": ").append(bytes).append("Б");
+                            if (bytes > matrixBestBytes) { matrixBestBytes = bytes; matrixBestVariant = cand; }
+                            if (bytes >= 65536) break;
+                            }
+                        if (matrixBestBytes >= 65536) break;
+                        }
+                    audit("Discord MEDIA matrix: " + mb + " | лучший " + matrixBestBytes + "Б вариант " + (matrixBestVariant + 1));
+                    } catch (Throwable t) {
+                    audit("Discord MEDIA matrix: ошибка (" + t.getClass().getSimpleName() + ")");
+                    }
+                mediaVariant[0] = mediaBeforeMatrix;
+                if (matrixBestBytes >= 65536 && matrixBestVariant >= 0) {
+                    gwMediaBestBytes = matrixBestBytes;
+                    gwMediaBestVariant = matrixBestVariant;
+                    }
+                try {
+                    ops.install(r.youtube, r.discord);
+                    } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw e;
+                    } catch (Exception installFailure) {
+                    checkStopped();
+                    audit("Discord MEDIA matrix: переустановка после матрицы не удалась (" + installFailure.getMessage() + ")");
+                    }
+                }
             if (gwRestBestBytes >= 40960 && gwRestBestVariant >= 0 && gwRestBestVariant != gwBestVariant) {
                 restVariant[0] = gwRestBestVariant;
                 audit("Discord REST: вариант " + (gwRestBestVariant + 1) + " отдельно (страница " + gwRestBestBytes + "Б)");
