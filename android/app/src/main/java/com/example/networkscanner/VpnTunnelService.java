@@ -2270,7 +2270,22 @@ import hev.htproxy.TProxyService;
                         long cachedAge = System.currentTimeMillis() - adaptiveChoice.getLong("at", 0);
                         int cachedYoutube = adaptiveChoice.getInt("youtube", -1);
                         String cachedNet = adaptiveChoice.getString("net", "");
-                        if (cachedYoutube >= 0 && currentTransport().equals(cachedNet) && cachedAge >= 0 && cachedAge < 12L * 60 * 60 * 1000) {
+                        // 96155 PIN (user request): YouTube fixed at
+                        // the 96154-proven pair (page method index 1
+                        // = display #2, youtubei index 8 = display
+                        // #9). Preliminary YouTube/youtubei probing
+                        // is skipped entirely; Discord preliminary
+                        // becomes -1 exactly as in the 96154 journal
+                        // (it never confirmed there), and the
+                        // final-chain Discord gateway walk + TG
+                        // relay check in verifyAdaptiveFinal run
+                        // unchanged. Unpin by removing this branch.
+                        if (true) {
+                            ServicePlanner.youtubeiMethod = 8;
+                            v = new ServiceSelector.Selection(1, -1, 0, false, java.util.Collections.singletonList(1), java.util.Collections.emptyList());
+                            fromCache = true;
+                            if (!stopping && checkGeneration == sessionStartId) audit("Подбор: YouTube зафиксирован (способ 2, youtubei способ 9); предварительные пробы YouTube пропущены, Discord и Telegram проверяются как раньше");
+                            } else if (cachedYoutube >= 0 && currentTransport().equals(cachedNet) && cachedAge >= 0 && cachedAge < 12L * 60 * 60 * 1000) {
                             ServicePlanner.youtubeiMethod = adaptiveChoice.getInt("youtubei", 8);
                             v = new ServiceSelector.Selection(cachedYoutube, -1, 0, false, java.util.Collections.singletonList(cachedYoutube), java.util.Collections.emptyList());
                             fromCache = true;
