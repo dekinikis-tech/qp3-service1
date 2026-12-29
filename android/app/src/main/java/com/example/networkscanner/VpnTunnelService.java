@@ -980,7 +980,7 @@ import hev.htproxy.TProxyService;
     // Single flight attempt (96127): one IP, optionally segmented
     // send. desc keeps the old full format on the success path;
     // connect/SOCKS failures get short tags the orchestrator logs.
-    private HelloFlight helloFlightOnce(String host, boolean direct, InetAddress ip, boolean segmented, long firstWaitMs, byte[] hello, boolean realHello) {
+    private HelloFlight helloFlightOnce(String host, boolean direct, InetAddress ip, boolean segmented, long firstWaitMs, long segDelayMs, byte[] hello, boolean realHello) {
         HelloFlight hf = new HelloFlight();
         long started = System.nanoTime();
         Socket sock = new Socket();
@@ -1041,7 +1041,7 @@ import hev.htproxy.TProxyService;
                 int cut = 43;
                 out.write(hello, 0, cut);
                 out.flush();
-                try { Thread.sleep(60); } catch (InterruptedException ignored) { }
+                try { Thread.sleep(segDelayMs); } catch (InterruptedException ignored) { }
                 out.write(hello, cut, helloLen - cut);
                 out.flush();
                 } else {
@@ -1148,11 +1148,13 @@ import hev.htproxy.TProxyService;
         int[] planKind;
         boolean[] planSeg;
         long[] planWait;
+        long[] planSegDelay;
         if (direct) {
-            planIp = new int[] { 0, -2, -2, -3, 0, 1 };
-            planKind = new int[] { 3, 3, 4, 5, 0, 1 };
-            planSeg = new boolean[] { false, false, false, false, true, true };
-            planWait = new long[] { 2500, 2500, 2500, 2500, 3000, 2500 };
+            planIp = new int[] { 0, -2, -2, -3, 0, 0, 1 };
+            planKind = new int[] { 3, 3, 4, 5, 7, 0, 1 };
+            planSeg = new boolean[] { false, false, false, false, true, true, true };
+            planWait = new long[] { 2500, 2500, 2500, 2500, 4000, 3000, 2500 };
+            planSegDelay = new long[] { 60, 60, 60, 60, 1500, 60, 60 };
             } else {
             // Chain adds the UNPADDED captured hello (96130):
             // every raw flight since 96126 sent a padded hello;
@@ -1167,6 +1169,7 @@ import hev.htproxy.TProxyService;
             planKind = new int[] { 3, 3, 4, 2, 0, 2, 1 };
             planSeg = new boolean[] { false, false, false, false, true, true, false };
             planWait = new long[] { 3500, 3500, 3500, 3500, 3500, 3500, 3500 };
+            planSegDelay = new long[] { 60, 60, 60, 60, 60, 60, 60 };
             }
         StringBuilder log = new StringBuilder();
         boolean haveBest = false;
@@ -1176,18 +1179,18 @@ import hev.htproxy.TProxyService;
             if (ipIdx >= ips.length) continue;
             if (ipIdx == -2 && foreignIp == null) continue;
             if (ipIdx == -3 && gv6 == null) { if (log.length() > 0) log.append("; "); log.append("IPv6: нет адреса"); continue; }
-            byte[] attemptHello = planKind[a] == 0 ? javaHello : planKind[a] == 2 ? plainHello : planKind[a] == 3 ? foreignHello : planKind[a] == 4 || planKind[a] == 5 ? plainHello : boringHello;
+            byte[] attemptHello = planKind[a] == 0 ? javaHello : planKind[a] == 2 ? plainHello : planKind[a] == 3 ? foreignHello : planKind[a] == 4 || planKind[a] == 5 || planKind[a] == 7 ? plainHello : boringHello;
             InetAddress ipArg = ipIdx == -3 ? gv6 : ipIdx == -2 ? foreignIp : ipIdx < 0 ? null : ips[ipIdx];
-            HelloFlight r = helloFlightOnce(host, direct, ipArg, planSeg[a], planWait[a], attemptHello, realHello);
+            HelloFlight r = helloFlightOnce(host, direct, ipArg, planSeg[a], planWait[a], planSegDelay[a], attemptHello, realHello);
             if (log.length() > 0) log.append("; ");
-            log.append(ipIdx == -3 ? "IP6" : ipIdx == -2 ? "YT-IP" : ipIdx < 0 ? "хост" : "IP" + (ipIdx + 1)).append(planKind[a] == 0 ? " Java" : planKind[a] == 2 ? " Java-plain" : planKind[a] == 3 ? " Foreign" : planKind[a] == 4 || planKind[a] == 5 ? " RealSNI" : " Boring").append(planSeg[a] ? " сегмент" : " целиком").append(": ");
+            log.append(ipIdx == -3 ? "IP6" : ipIdx == -2 ? "YT-IP" : ipIdx < 0 ? "хост" : "IP" + (ipIdx + 1)).append(planKind[a] == 0 ? " Java" : planKind[a] == 2 ? " Java-plain" : planKind[a] == 3 ? " Foreign" : planKind[a] == 7 ? " Delay" : planKind[a] == 4 || planKind[a] == 5 ? " RealSNI" : " Boring").append(planSeg[a] ? " сегмент" : " целиком").append(": ");
             if (r.desc != null && r.desc.contains("полных записей")) log.append(r.bytes).append(" байт");
             else log.append(r.desc);
-            if (planKind[a] == 3 && ipIdx == 0) foreignBytes = r.bytes; else if (planKind[a] != 4 && planKind[a] != 5 && (!haveBest || r.bytes > best.bytes || (r.bytes == best.bytes && r.done && !best.done))) {
+            if (planKind[a] == 3 && ipIdx == 0) foreignBytes = r.bytes; else if (planKind[a] != 4 && planKind[a] != 5 && planKind[a] != 7 && (!haveBest || r.bytes > best.bytes || (r.bytes == best.bytes && r.done && !best.done))) {
                 best = r;
                 haveBest = true;
                 }
-            if (planKind[a] != 3 && planKind[a] != 4 && planKind[a] != 5 && r.bytes >= 1400) break;
+            if (planKind[a] != 3 && planKind[a] != 4 && planKind[a] != 5 && planKind[a] != 7 && r.bytes >= 1400) break;
             }
         if (!haveBest) { best.desc = "нет IPv4 адреса"; return best; }
         best.desc = log + (foreignBytes >= 0 ? " | чужой-SNI: " + foreignBytes + " Б" : "") + " | лучший: " + best.bytes + " байт, полных записей " + best.records + ", ServerHelloDone " + (best.done ? "есть" : "нет") + ", hello: Java " + javaHello.length + "/plain " + plainHello.length + "/Boring " + boringHello.length + " байт, SNI " + (sniOk ? "ok" : "НЕ ok") + " за " + baselineMs(started) + " мс";
