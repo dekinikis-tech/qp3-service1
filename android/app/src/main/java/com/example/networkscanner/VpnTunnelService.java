@@ -1194,7 +1194,7 @@ import hev.htproxy.TProxyService;
             log.append(ipIdx == -3 ? "IP6" : ipIdx == -2 ? "YT-IP" : ipIdx < 0 ? "хост" : "IP" + (ipIdx + 1)).append(planKind[a] == 0 ? " Java" : planKind[a] == 2 ? " Java-plain" : planKind[a] == 3 ? " Foreign" : planKind[a] == 7 ? " Delay" : planKind[a] == 4 || planKind[a] == 5 ? " RealSNI" : " Boring").append(planSeg[a] ? " сегмент" : " целиком").append(": ");
             if (r.desc != null && r.desc.contains("полных записей")) log.append(r.bytes).append(" байт");
             else log.append(r.desc);
-            if (planKind[a] == 3 && ipIdx == 0) foreignBytes = r.bytes; else if (planKind[a] != 4 && planKind[a] != 5 && planKind[a] != 7 && (!haveBest || r.bytes > best.bytes || (r.bytes == best.bytes && r.done && !best.done))) {
+            if (planKind[a] == 3 && ipIdx == 0) foreignBytes = r.bytes; else if (planKind[a] != 3 && planKind[a] != 4 && planKind[a] != 5 && planKind[a] != 7 && (!haveBest || r.bytes > best.bytes || (r.bytes == best.bytes && r.done && !best.done))) {
                 best = r;
                 haveBest = true;
                 }
@@ -2084,7 +2084,7 @@ import hev.htproxy.TProxyService;
         // winner - which must not skip the shape battery again.
         directBaselineAudit();
         if (!stopping) {
-            java.util.function.Supplier<String> gvName = () -> gvShape[0] == 1 ? "disoob#9" : gvShape[0] == 3 ? "fakedsplit" : gvShape[0] == 4 ? "хостфейк+rcvbuf" : gvShape[0] == 5 ? "каскад+rcvbuf" : gvShape[0] == 6 ? "хостфейк-полный" : gvShape[0] == 7 ? "хостфейк+md5" : gvShape[0] == 2 ? "каскад" : "хостфейк";
+            java.util.function.Supplier<String> gvName = () -> "общий метод YouTube (откат 96154)";
             // Fresh mobile/TV probe attempts for the battery (96113):
             // the selector phase had spent the shared per-process
             // budget, so candidates were judged desktop-only.
@@ -2117,8 +2117,9 @@ import hev.htproxy.TProxyService;
             // the whole 19992 leg resetting for ~45 s) skip every
             // candidate - the rcvbuf shape went unmeasured for the
             // third time, behind a different guard each time.
-            if (!gvOk) {
-                // Flight-based battery (96121): every previous A/B
+            if (!gvOk) audit("googlevideo: 96154 откат — батарея форм отключена (shape не применяется, googlevideo под общим методом YouTube)");
+            if (false) {
+                // Flight-based battery (96121) [96154: retired by rollback]: every previous A/B
                 // measured candidates through the full
                 // page->fragment probe, which dies at the
                 // www.youtube.com page stage (a group the
@@ -2302,19 +2303,14 @@ import hev.htproxy.TProxyService;
                         ServicePlanner.tgVariant = savedTg >= 0 && savedTg <= 3 ? savedTg : 0;
                         int savedGw = currentTransport().equals(tgChoice.getString("gw_net", "")) ? tgChoice.getInt("gw_variant", 2) : 2;
                         ServicePlanner.gatewayVariant = savedGw >= 0 && savedGw <= 4 ? savedGw : 0;
-                        // 96134 DIAGNOSTIC (see FIXES-0.96.md):
-                        // force shape 3 (fakedsplit + md5sig; 96144 shape 6 sans -S failed fragment+flight+app, and the same fakedsplit+md5 passes the Discord gateway on this carrier)
-                        // fakedsplit). The 96143 capture proved
-                        // the 1554/1567 'wall' is the CLIENT
-                        // hello size (recv counts client bytes;
-                        // server replies are zero for every
-                        // client incl. the app) - DPI kills the
-                        // flow on the reassembled SNI under
-                        // segment hostfake. Fakedsplit sends one
-                        // complete decoy hello packet first; it
-                        // was never measured because the flight
-                        // battery stops after two stale shapes.
-                        ServicePlanner.googlevideoShape = 3;
+                        // 96154 ROLLBACK TEST: the 96134/96145 force
+                        // of googlevideoShape=3 (fakedsplit) is
+                        // removed. 96105 recorded fakedsplit
+                        // breaking googlevideo even on Wi-Fi, and
+                        // the planner no longer installs any
+                        // dedicated googlevideo group (see
+                        // ServicePlanner.build), so the field is
+                        // inert; default 0 stands.
                         }
                     cmd = ServicePlanner.build(dpi.getAbsolutePath(), 19993, v.youtube, v.discord);
                     detail = "Раздельный обход · проверяются страницы";

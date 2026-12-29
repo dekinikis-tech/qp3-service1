@@ -56,13 +56,14 @@ public class ServicePlannerTest {
         assertFalse(seg.contains("--fake-sni"));
     }
 
-    @Test public void voiceAndQuicGroupsLeadThePlan() {
+    @Test public void voiceGroupsLeadThePlan() {
         ArrayList<String> tokens = build();
         int yi = indexOfToken(tokens, "youtubei.googleapis.com");
         assertTrue(yi > 0);
         assertTrue(tokens.indexOf("-Ku") >= 0 && tokens.indexOf("-Ku") < yi);
-        int qu = tokens.indexOf("-Kq");
-        assertTrue(qu >= 0 && qu < yi);
+        // 96154 rollback: QUIC fake group retired, plain relay.
+        assertFalse(tokens.contains("-Kq"));
+        assertFalse(tokens.contains("--quic-rand"));
         assertFalse(tokens.contains("--quic-upgrade"));
         // Both voice ranges present before the youtubei group.
         assertTrue(tokens.contains("19294-19344"));
@@ -121,52 +122,25 @@ public class ServicePlannerTest {
         assertTrue(segment(build(), "discord.com").contains("-At,r,s"));
     }
 
-    @Test public void googlevideoGroupUsesHostfake() {
-        // 96105: default shape 0 is the segment hostfake again
-        // (fakedsplit is shape 3; it broke googlevideo/TLS).
+    @Test public void googlevideoFallsUnderYoutubeGroup() {
+        // 96154 rollback: no dedicated googlevideo group; the
+        // host rides in the YOUTUBE group (ytimg.com sibling)
+        // under the page-selected method (fallback #2 here).
         String seg = segment(build(), "googlevideo.com");
-        assertTrue(seg.contains("--split 0+h"));
-        assertTrue(seg.contains("--fake-sni"));
-        assertTrue(seg.contains("--autottl 1:3-12"));
+        assertTrue(seg.contains("ytimg.com"));
+        assertFalse(seg.contains("--fake-sni"));
+        assertFalse(seg.contains("--fake 0+ne"));
     }
 
-    @Test public void googlevideoShapesProduceDistinctGroups() {
-        // 96098: the startup A/B flips googlevideoShape; each
-        // shape must land in the FIRST googlevideo group.
-        ServicePlanner.googlevideoShape = 1;
-        assertTrue(segment(build(), "googlevideo.com").contains("-q1+s"));
-        ServicePlanner.googlevideoShape = 2;
-        String seg = segment(build(), "googlevideo.com");
-        assertTrue(seg.contains("-d35+s"));
-        assertFalse(seg.contains("--fake-sni"));
+    @Test public void googlevideoShapeNoLongerAffectsPlan() {
+        // 96154 rollback: googlevideoShape is inert - every
+        // value yields the identical googlevideo segment.
         ServicePlanner.googlevideoShape = 0;
-        assertTrue(segment(build(), "googlevideo.com").contains("--split 0+h"));
-        assertTrue(segment(build(), "googlevideo.com").contains("--fake-sni"));
-        // 96105: shape 3 is fakedsplit (kept for Discord/TG).
-        ServicePlanner.googlevideoShape = 3;
-        String ff = segment(build(), "googlevideo.com");
-        assertTrue(ff.contains("--fake 0+ne"));
-        assertTrue(ff.contains("hostfake"));
-        // 96108: shape 4 = segment hostfake + userspace wssize
-        // (--rcvbuf b:rest), the upstream youtube-ws return-path
-        // segmentation mechanism for googlevideo.
-        ServicePlanner.googlevideoShape = 4;
-        String rc = segment(build(), "googlevideo.com");
-        assertTrue(rc.contains("--rcvbuf"));
-        assertTrue(rc.contains("256:131072"));
-        assertTrue(rc.contains("--fake-sni"));
-        // 96112: shape 5 = clean cascade (multidisorder half of
-        // upstream ws-disorder2) + rcvbuf (wssize half).
-        ServicePlanner.googlevideoShape = 5;
-        String rc5 = segment(build(), "googlevideo.com");
-        assertTrue(rc5.contains("--rcvbuf"));
-        assertTrue(rc5.contains("-d35+s"));
-        // 96116: shape 6 = full-hello hostfake without md5sig.
-        ServicePlanner.googlevideoShape = 6;
-        String rc6 = segment(build(), "googlevideo.com");
-        assertTrue(rc6.contains("--fake 0+ne"));
-        assertTrue(rc6.contains("hostfake"));
-        assertTrue(rc6.contains("--autottl"));
+        String base = segment(build(), "googlevideo.com");
+        for (int shape = 1; shape <= 7; shape++) {
+            ServicePlanner.googlevideoShape = shape;
+            assertEquals(base, segment(build(), "googlevideo.com"));
+        }
     }
 
     @Test public void gatewayVariantsProduceDistinctGroups() {
@@ -228,12 +202,12 @@ public class ServicePlannerTest {
     }
 
     @Test public void catchAllRelaysQuicPlain() {
-        // 96114: QUIC to 443 relays plain through the -Kq group; the
-        // v2 upgrade decoy is gone (carrier QUIC passage untested
-        // before because the local Xray decoy intercepted first).
+        // 96154 rollback: no QUIC desync group at all - UDP/443
+        // relays plain (the 96116 -Kq fake-Initial group and the
+        // earlier v2 upgrade decoy are both gone).
         ArrayList<String> tokens = build();
-        assertTrue(tokens.contains("-Kq"));
-        assertTrue(tokens.contains("--quic-rand"));
+        assertFalse(tokens.contains("-Kq"));
+        assertFalse(tokens.contains("--quic-rand"));
         assertFalse(tokens.contains("--quic-upgrade"));
         assertTrue(tokens.lastIndexOf("--tlsrec") > tokens.indexOf("--ipset"));
     }

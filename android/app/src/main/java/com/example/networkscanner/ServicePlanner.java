@@ -61,7 +61,7 @@ import java.util.*;
     // All ClientHello-only shapes stalled the fragment
     // probe at HTTP 200/0 bytes on different days; the phone
     // picks empirically and remembers per network type.
-    static volatile int googlevideoShape = 3; // 96145 diagnostic default: fakedsplit+md5sig (shape 6 sans -S: fragment/flight/app all-zero in 96144)
+    static volatile int googlevideoShape = 0; // 96154 rollback: dedicated shapes retired, field kept for saved-choice compatibility; was: fakedsplit+md5sig (shape 6 sans -S: fragment/flight/app all-zero in 96144)
     // Clean cascade (fake-free, server-safe at any TTL): the
     // ladder lives in the FIRST group - the 96096 leading -An had
     // left the --hosts group empty. Detect subgroups engage only
@@ -178,7 +178,7 @@ import java.util.*;
     public static ArrayList < String > build(String engine, int port, int youtube, int discord) {
         if (engine == null || engine.isEmpty() || port < 1 || port > 65535 || youtube < - 1 || youtube >= METHODS.length || discord < - 1 || discord >= METHODS.length) throw new IllegalArgumentException();
         ArrayList < String > out = new ArrayList < > (Arrays.asList(engine, "--ip", "127.0.0.1", "--port", Integer.toString(port)));
-        // Discord voice UDP fakes and the QUIC-upgrade decoy come
+        // Discord voice UDP fakes come
         // FIRST (96096): the engine's UDP group pick takes the
         // first group passing layer-3/4 checks and never consults
         // --hosts, so any earlier proto=0 group (youtubei etc.)
@@ -188,16 +188,14 @@ import java.util.*;
         // is unaffected.
         out.add("-Ku"); out.add("-V"); out.add("19294-19344"); out.add("-a"); out.add("6"); out.add("--auto"); out.add("none");
         out.add("-Ku"); out.add("-V"); out.add("50000-60000"); out.add("-a"); out.add("6"); out.add("--auto"); out.add("none");
-        // 96116: QUIC fake Initials before the real packet (the
-        // 96114 plain relay went nowhere: TSPU tears QUIC at the
-        // server Initial/ServerHello for googlevideo - Flowseal
-        // #19083, prostoy23rus report - so plain QUIC dies too).
-        // Community-proven fork syntax (ByeDPIAndroid #267 Yota/MTS
-        // reports, Zapret-Zen QUIC scheme): 10 fake UDP packets
-        // with randomized QUIC CIDs/tails (--quic-rand, fork's
-        // randomize_quic_initial) desync the DPI's QUIC tracking;
-        // the real Initial follows untouched.
-        out.add("-Kq"); out.add("-V"); out.add("443"); out.add("-a"); out.add("10"); out.add("--quic-rand"); out.add("--auto"); out.add("none");
+        // 96154 ROLLBACK TEST: the 96116 QUIC fake-Initial group
+        // (-Kq -a 10 --quic-rand) is retired - QUIC/443 now
+        // relays plain, as before 96116. The group engaged on
+        // every app UDP/443 flow (desync UDP x127 in the 96152
+        // journal) while video stayed dead, and the user reports
+        // video worked in the pre-96116-era builds. Whether
+        // endpoints answer real Initials is still measured by
+        // the valid-QUIC probe in VpnTunnelService.
         // Evidence 2026-12-26 00:29 (96067 journal): when Discord stayed
         // unconfirmed, its hosts fell through to ByeDPI's catch-all group
         // with no desync at all; the carrier let TCP and the first server
@@ -250,26 +248,18 @@ import java.util.*;
         else if (youtubeiMethod == 10) addFakedsplitGroup(out, new String[] { "youtubei.googleapis.com" }, "1:3-12");
         else addGroup(out, new String[] { "youtubei.googleapis.com" }, youtubeiMethod);
         addVariantGroup(out, new String[] { "gateway.discord.gg", "discord.gg" }, gatewayVariant);
-        // Video CDN hosts get hostfake+autottl (96097): the 96096
-        // journal shows the video probe reaching googlevideo
-        // (HTTP 200) then stalling at 0 body bytes, every app
-        // flow closing at recv=1567 after long waits - the
-        // carrier reassembles the ClientHello once the disoob
-        // hole is retransmitted and kills the identified flow.
-        // A decoy the DPI actually sees (delta 1) makes the whole
-        // transfer anonymous. Placed before the YOUTUBE group so
-        // the specific hosts win first match.
-        if (googlevideoShape == 1) addGroup(out, new String[] { "googlevideo.com" }, 8);
-        else if (googlevideoShape == 2) addGroupRaw(out, new String[] { "googlevideo.com" }, CASCADE_CLEAN);
-        else if (googlevideoShape == 3) addFakedsplitGroup(out, new String[] { "googlevideo.com" }, "1:3-12");
-        else if (googlevideoShape == 6) addGroupRaw(out, new String[] { "googlevideo.com" },
-            "--fake", "0+ne", "--fake-offset", "0", "--fake-sni", "www.google.com", "--fake-tls-mod", "hostfake", "--ttl", "4", "--autottl", "1:3-12");
-        else if (googlevideoShape == 5) addGroupRaw(out, new String[] { "googlevideo.com" }, withRcvbuf(CASCADE_CLEAN));
-        else if (googlevideoShape == 4) addGroupRaw(out, new String[] { "googlevideo.com" },
-            "--split", "0+h", "--fake", "0+he", "--fake-offset", "0+h", "--ttl", "3", "--fake-sni", "www.google.com", "--fake-tls-mod", "orig", "--autottl", "1:3-12", "--rcvbuf", "256:131072");
-        else if (googlevideoShape == 7) addGroupRaw(out, new String[] { "googlevideo.com" },
-            "--split", "0+h", "--fake", "0+he", "--fake-offset", "0+h", "--ttl", "3", "--fake-sni", "www.google.com", "--fake-tls-mod", "orig", "--autottl", "1:3-12", "-S");
-        else addHostfakeGroup(out, new String[] { "googlevideo.com" }, "1:3-12");
+        // 96154 ROLLBACK TEST: no dedicated googlevideo group.
+        // The original simple planner (d9507b4) carried
+        // googlevideo.com inside YOUTUBE under the page-selected
+        // method; dedicated shapes arrived later (96096 segment
+        // hostfake, 96103 fakedsplit, 96145 forced shape 3 at
+        // startup despite 96105 recording that fakedsplit broke
+        // googlevideo even on Wi-Fi) while the UI/image path
+        // (youtubei #9, catch-all) was being repaired - video
+        // dead, images perfect. googlevideo.com stays in the
+        // YOUTUBE hosts below and falls under that group again;
+        // googlevideoShape no longer reaches the plan (the
+        // startup battery is disabled with this rollback).
         addGroup(out, YOUTUBE, youtube < 0 ? 1 : youtube);
         addVariantGroup(out, DISCORD, gatewayVariant);
         // Telegram relay hosts (bridge pool SNI *.web.telegram.org
