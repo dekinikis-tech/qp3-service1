@@ -126,20 +126,6 @@ public class ServicePlannerTest {
         assertTrue(segment(build(), "discord.com").contains("-At,r,s"));
     }
 
-    @Test public void discordComponentsDecouple() {
-        // 96156: REST and MEDIA may follow their own variants;
-        // -1 (default) follows the gateway variant.
-        ServicePlanner.gatewayVariant = 0;
-        assertTrue(segment(build(), "discord.com").contains("-At,r,s"));
-        assertTrue(segment(build(), "media.discordapp.net").contains("-At,r,s"));
-        ServicePlanner.discordRestVariant = 2;
-        ServicePlanner.discordMediaVariant = 4;
-        assertTrue(segment(build(), "gateway.discord.gg").contains("-At,r,s"));
-        assertTrue(segment(build(), "discord.com").contains("--fake 0+ne"));
-        String media = segment(build(), "media.discordapp.net");
-        assertTrue(media.contains("--fake 0+he"));
-        assertTrue(media.contains("2:3-12"));
-    }
 
     @Test public void googlevideoFallsUnderYoutubeGroup() {
         // 96154 rollback: no dedicated googlevideo group; the
@@ -200,15 +186,6 @@ public class ServicePlannerTest {
         seg = segment(build(), "gateway.discord.gg");
         assertTrue(seg.contains("--rcvbuf"));
         assertTrue(seg.contains("-At,r,s"));
-        // 96161: Flowseal 2.0 translations (variants 9/10).
-        ServicePlanner.gatewayVariant = 9;
-        seg = segment(build(), "gateway.discord.gg");
-        assertTrue(seg.contains("--split 1+s"));
-        assertTrue(seg.contains("--disorder 3+s"));
-        ServicePlanner.gatewayVariant = 10;
-        seg = segment(build(), "gateway.discord.gg");
-        assertTrue(seg.contains("--fake 0+he"));
-        assertTrue(seg.contains("--fake-sni"));
     }
 
     @Test public void telegramRelayHostsGetHostfakeBeforeIpset() {

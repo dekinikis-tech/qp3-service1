@@ -852,12 +852,7 @@ import hev.htproxy.TProxyService;
             }
         audit("QUIC напрямую (без туннеля): " + quicProbeReport(true));
         audit("QUIC через цепочку туннеля: " + quicProbeReport(false));
-        audit("QUIC-valid напрямую (googlevideo): " + quicValidProbeReport(true, flightHost()));
-        audit("QUIC-valid через цепочку (googlevideo): " + quicValidProbeReport(false, flightHost()));
-        audit("QUIC-valid через цепочку (youtubei контроль): " + quicValidProbeReport(false, "youtubei.googleapis.com"));
-        audit("QUIC-valid напрямую (youtubei контроль): " + quicValidProbeReport(true, "youtubei.googleapis.com"));
-        audit("QUIC-valid напрямую (www контроль): " + quicValidProbeReport(true, "www.youtube.com"));
-        audit("QUIC-valid через цепочку (www контроль): " + quicValidProbeReport(false, "www.youtube.com"));
+        // 96162: QUIC-valid startup probes removed (never answered in 96151-96161 incl. www control; ~24s saved). quicValidProbeReport kept unused.
         audit("googlevideo TLS напрямую: " + helloFlightReport(flightHost(), true));
         audit("googlevideo TLS через цепочку: " + helloFlightReport(flightHost(), false));
         audit("googlevideo фрагмент по цепочке (стадии): " + chainFragmentStagesReport());
@@ -1619,11 +1614,11 @@ import hev.htproxy.TProxyService;
         final int[] mediaVariant = { ServicePlanner.discordMediaVariant };
         final boolean discordPinned = true; // 96161: Flowseal 2.0 pin, no Discord walk/matrix
         if (discordPinned) {
-            gwVariant[0] = 9; restVariant[0] = 9; mediaVariant[0] = 10;
-            ServicePlanner.gatewayVariant = 9;
-            ServicePlanner.discordRestVariant = 9;
-            ServicePlanner.discordMediaVariant = 10;
-            audit("Discord: зафиксирован по Flowseal 2.0 (Gateway/REST split@1+disorder, MEDIA hostfake); подбор Discord пропущен");
+            gwVariant[0] = 1; restVariant[0] = -1; mediaVariant[0] = -1;
+            ServicePlanner.gatewayVariant = 1;
+            ServicePlanner.discordRestVariant = -1;
+            ServicePlanner.discordMediaVariant = -1;
+            audit("Discord: зафиксирован простейший вариант (disoob, одна группа на все хосты Discord); подбор Discord пропущен");
             }
         final int[] tgVariant = { ServicePlanner.tgVariant };
         final int[] yiVariant = { ServicePlanner.youtubeiMethod };
@@ -2537,15 +2532,18 @@ import hev.htproxy.TProxyService;
                         ServicePlanner.discordRestVariant = savedRest >= 0 && savedRest <= 7 ? savedRest : -1;
                         int savedMedia = currentTransport().equals(tgChoice.getString("gw_net", "")) ? tgChoice.getInt("media_variant", -1) : -1;
                         ServicePlanner.discordMediaVariant = savedMedia >= 0 && savedMedia <= 8 ? savedMedia : -1;
-                        // 96161 PIN: Discord fixed to the Flowseal
-                        // 2.0 translation (variants 9/9/10); saved
-                        // variants and the whole Discord walk are
-                        // bypassed (unpin: remove these lines and
-                        // the discordPinned gates in
-                        // verifyAdaptiveFinal).
-                        ServicePlanner.gatewayVariant = 9;
-                        ServicePlanner.discordRestVariant = 9;
-                        ServicePlanner.discordMediaVariant = 10;
+                        // 96162 PIN (simplified): Discord fixed to
+                        // the simplest proven variant (internal 1 =
+                        // disoob, the one that held Gateway sustained
+                        // and showed online in-app in 96158-96160);
+                        // the Flowseal translation (96161, variants
+                        // 9/10) proved worse - everything timed out.
+                        // One group for all Discord hosts again;
+                        // walk/matrix remain gated off. Unpin:
+                        // remove these lines + discordPinned gates.
+                        ServicePlanner.gatewayVariant = 1;
+                        ServicePlanner.discordRestVariant = -1;
+                        ServicePlanner.discordMediaVariant = -1;
                         // 96154 ROLLBACK TEST: the 96134/96145 force
                         // of googlevideoShape=3 (fakedsplit) is
                         // removed. 96105 recorded fakedsplit
