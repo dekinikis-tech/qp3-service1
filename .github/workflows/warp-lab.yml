@@ -1,0 +1,155 @@
+name: warp-lab
+# Manual lab only (workflow_dispatch): exercises the ACTUAL WarpAccount.java
+# against the real Cloudflare registration API and the generated xray
+# wireguard outbound against a real tunnel. Does not publish anything.
+on:
+  workflow_dispatch:
+jobs:
+  warp-lab:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Raw registration cross-check (python)
+        run: |
+          pip install -q cryptography
+          python3 - <<'PYEOF'
+          import base64, json, urllib.request, uuid
+          from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
+          from cryptography.hazmat.primitives import serialization
+          priv = X25519PrivateKey.generate()
+          pub = priv.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+          body = {
+              "key": base64.b64encode(pub).decode(),
+              "install_id": str(uuid.uuid4()),
+              "fcm_token": str(uuid.uuid4()),
+              "tos": "2026-12-29T00:00:00Z",
+              "type": "Android",
+              "model": "warp-lab-runner",
+              "locale": "en_US",
+              "warp_enabled": True,
+          }
+          req = urllib.request.Request(
+              "https://api.cloudflareclient.com/v0a884/reg",
+              data=json.dumps(body).encode(),
+              headers={"Content-Type": "application/json", "User-Agent": "okhttp/3.12.1"},
+              method="POST")
+          with urllib.request.urlopen(req, timeout=20) as r:
+              data = json.loads(r.read().decode())
+          print("RAW top-level keys:", sorted(data.keys()))
+          cfg = data.get("config", {})
+          print("RAW config keys:", sorted(cfg.keys()))
+          print("RAW interface:", json.dumps(cfg.get("interface", {}))[:400])
+          peers = cfg.get("peers", [])
+          print("RAW peers[0] keys:", sorted(peers[0].keys()) if peers else "NONE")
+          if peers:
+              print("RAW peers[0].endpoint:", json.dumps(peers[0].get("endpoint"))[:300])
+              print("RAW peers[0].public_key prefix:", str(peers[0].get("public_key"))[:16])
+          PYEOF
+      - name: Java harness against real API (actual shipping code)
+        run: |
+          set -e
+          mkdir -p lab/stub/android/os lab/src/com/example/networkscanner
+          cat > lab/stub/android/os/Build.java <<'EOF'
+          package android.os;
+          public class Build { public static String MODEL = "warp-lab-runner"; }
+          EOF
+          cat > lab/src/com/example/networkscanner/WarpLabMain.java <<'EOF'
+          package com.example.networkscanner;
+          public class WarpLabMain {
+              public static void main(String[] args) throws Exception {
+                  java.io.File dir = new java.io.File(args[0]);
+                  dir.mkdirs();
+                  WarpAccount.Account a = WarpAccount.ensure(dir);
+                  System.out.println("ACCOUNT v4=" + a.v4 + " v6=" + a.v6);
+                  System.out.println("ACCOUNT endpoint=" + a.endpoint);
+                  System.out.println("ACCOUNT peerKey=" + a.peerKey);
+                  System.out.println("ACCOUNT reserved=" + a.r0 + "," + a.r1 + "," + a.r2);
+                  System.out.println("ACCOUNT secretKeyLen=" + a.secretKey.length());
+                  String outbound = WarpAccount.buildOutboundJson(a);
+                  System.out.println("OUTBOUND_JSON=" + outbound);
+                  try (java.io.FileWriter w = new java.io.FileWriter(new java.io.File(dir, "outbound.json"))) {
+                      w.write(outbound);
+                  }
+                  WarpAccount.Account b = WarpAccount.ensure(dir);
+                  System.out.println("CACHE_OK=" + (b != null && b.peerKey.equals(a.peerKey)));
+              }
+          }
+          EOF
+          curl -sL -o lab/json.jar https://repo1.maven.org/maven2/org/json/json/20240303/json-20240303.jar
+          SRC=android/app/src/main/java/com/example/networkscanner/WarpAccount.java
+          javac -cp lab/json.jar -d lab/classes lab/stub/android/os/Build.java "$SRC" lab/src/com/example/networkscanner/WarpLabMain.java
+          java -cp lab/classes:lab/json.jar com.example.networkscanner.WarpLabMain "$(pwd)/lab/acct" | tee lab/harness.log
+          grep -q "CACHE_OK=true" lab/harness.log && echo "HARNESS PASS" || { echo "HARNESS CACHE FAIL"; exit 1; }
+      - name: Xray config test + real tunnel
+        run: |
+          set -x
+          curl -sL -o xray.zip https://github.com/XTLS/Xray-core/releases/latest/download/Xray-linux-64.zip
+          unzip -qo xray.zip -d xraybin
+          ./xraybin/xray version || true
+          python3 - <<'PYEOF'
+          import json
+          warp = json.loads(open("lab/acct/outbound.json").read())
+          DISCORD = ["discord.gg","discord.com","discordapp.com","discordapp.net","discord.media","discordcdn.com","discordcdn.net"]
+          cfg = {
+            "log": {"loglevel": "warning"},
+            "dns": {"servers": [{"address": "https://1.1.1.1/dns-query", "disableIPv6": True}]},
+            "inbounds": [{"tag": "tun-socks", "listen": "127.0.0.1", "port": 19991,
+                          "protocol": "socks", "settings": {"auth": "noauth", "udp": True},
+                          "sniffing": {"enabled": True, "destOverride": ["tls", "http"]}}],
+            "outbounds": [
+              {"protocol": "freedom", "tag": "direct"},
+              warp,
+            ],
+            "routing": {"rules": [
+              {"type": "field", "domain": ["domain:" + d for d in DISCORD], "outboundTag": "warp"}
+            ]},
+          }
+          open("lab/xray.json", "w").write(json.dumps(cfg))
+          print("CONFIG WRITTEN")
+          PYEOF
+          ./xraybin/xray run -test -c lab/xray.json || ./xraybin/xray -test -c lab/xray.json || true
+          ./xraybin/xray run -c lab/xray.json > lab/xray.log 2>&1 &
+          XPID=$!
+          sleep 3
+          echo "--- trace via socks (discord-routed host cloudflare trace is direct control)"
+          curl -s --max-time 15 --socks5-hostname 127.0.0.1:19991 https://www.cloudflare.com/cdn-cgi/trace || echo "TRACE-CONTROL-FAIL"
+          echo "--- warp check: trace2 via warp-routed fake discord domain is dns-only; use cf trace through warp by rule override below"
+          echo "--- discord.com via socks:"
+          curl -s -o /dev/null -w "discord.com HTTP %{http_code}\n" --max-time 20 --socks5-hostname 127.0.0.1:19991 https://discord.com/ || echo "DISCORD-FAIL"
+          echo "--- gateway.discord.gg via socks:"
+          curl -s -o /dev/null -w "gateway HTTP %{http_code}\n" --max-time 20 --socks5-hostname 127.0.0.1:19991 https://gateway.discord.gg/ || echo "GATEWAY-FAIL"
+          echo "--- example.com control via socks (direct):"
+          curl -s -o /dev/null -w "example HTTP %{http_code}\n" --max-time 15 --socks5-hostname 127.0.0.1:19991 https://example.com/ || echo "EXAMPLE-FAIL"
+          kill $XPID || true
+          echo "--- xray log tail:"; tail -n 20 lab/xray.log || true
+      - name: Egress-through-warp proof (discord domain rule to cf trace)
+        run: |
+          set -x
+          python3 - <<'PYEOF'
+          import json
+          warp = json.loads(open("lab/acct/outbound.json").read())
+          # route everything through warp to prove egress IP is Cloudflare WARP
+          cfg = {
+            "log": {"loglevel": "warning"},
+            "inbounds": [{"tag": "tun-socks", "listen": "127.0.0.1", "port": 19991,
+                          "protocol": "socks", "settings": {"auth": "noauth", "udp": True},
+                          "sniffing": {"enabled": True, "destOverride": ["tls", "http"]}}],
+            "outbounds": [warp],
+            "routing": {"rules": []},
+          }
+          open("lab/xray-allwarp.json", "w").write(json.dumps(cfg))
+          print("ALLWARP CONFIG WRITTEN")
+          PYEOF
+          ./xraybin/xray run -c lab/xray-allwarp.json > lab/xray2.log 2>&1 &
+          XPID=$!
+          sleep 3
+          echo "--- egress trace (expect warp=on):"
+          curl -s --max-time 20 --socks5-hostname 127.0.0.1:19991 https://www.cloudflare.com/cdn-cgi/trace | tee lab/trace.txt || echo "ALLWARP-TRACE-FAIL"
+          grep -q "warp=on" lab/trace.txt && echo "WARP-EGRESS PASS" || { echo "WARP-EGRESS FAIL"; cat lab/trace.txt; exit 1; }
+          kill $XPID || true
+          tail -n 10 lab/xray2.log || true
