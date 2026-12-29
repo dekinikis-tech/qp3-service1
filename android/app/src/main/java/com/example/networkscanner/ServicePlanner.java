@@ -181,7 +181,7 @@ import java.util.*;
         else if (variant == 11) addHostfakeGroup(out, hosts, "1:3-12");
         else addGroupRaw(out, hosts, CASCADE_CLEAN);
         }
-    // 96164 DISCORD LADDER: the engine's own race + trigger
+    // 96164 DISCORD LADDER (v2 in 96166 below): the engine's own race + trigger
     // learning ladder, replacing every pinned single variant
     // (96161 Flowseal translation, 96162 disoob pin, 96163 hostfake
     // delta1 pin - all dead or unchanged in the app). Fork
@@ -215,25 +215,57 @@ import java.util.*;
     // Persistent host-cache file (set by VpnTunnelService to an
     // app-private absolute path); null = in-memory cache only.
     static volatile String hostCacheFile = null;
-    static void addLadderGroup(ArrayList < String > out, String[] hosts, String nextDetect, String... flags) {
+    static void addLadderGroup(ArrayList < String > out, String[] hosts, String name, String nextDetect, String... flags) {
         out.add("--hosts");
         out.add(":" + String.join(" ", hosts));
+        // Group name for the engine dump ("group: N (name), ..."):
+        // the journal summarizer prints it, ending the group-id
+        // guessing of the 96165 journal (g13 with 37 calls was
+        // unidentifiable). Fork case '#' sets dp->str (verified).
+        out.add("--comment");
+        out.add(name);
         Collections.addAll(out, flags);
         out.add("--auto-mode");
         out.add("o,s");
         out.add("--auto");
         out.add(nextDetect);
         }
+    // 96166 ladder v2. 96165 journal verdict (user: Discord dead):
+    // the race fired (rung2 hostfake beat rung1 disoob on
+    // gateway.discord.gg, host-cache learned it, g4 calls=14 vs
+    // g3=7) yet app flows still died: gateway/discord.com/media
+    // close-while-waiting with downstream recv cut at ~0.5-2.5KB
+    // (517B probe signature since 96067, gateway 2540-2666B,
+    // media 960B), and rungs 3-5 got ZERO calls - once the first
+    // ServerHello bytes arrive the trigger path is unreachable
+    // (can_reconn needs pre-response state), so fallthrough
+    // rungs never engage for downstream cuts. Only the race
+    // pair (rung1 vs rung2) plus the cache placement matter.
+    // Therefore: race pair = hostfake delta2 (the rung proven to
+    // win races and be learned) vs disoob, BOTH with --rcvbuf
+    // return-path segmentation (the one fork mechanism aimed at
+    // the downstream flight, absent from the 96164 ladder) so
+    // whichever rung wins the race, the flight is window-split.
+    // Plain hostfake is demoted to a pre-response fallthrough
+    // rung (no rcvbuf) where it cannot win the race and pin a
+    // return-cut loser into the cache.
     static void addDiscordLadder(ArrayList < String > out) {
-        addLadderGroup(out, DISCORD_ALL, "t,r,s,c", "-q1+s", "-s25+s", "-o5+s");
-        addLadderGroup(out, DISCORD_ALL, "t,r,s,c",
+        addLadderGroup(out, DISCORD_ALL, "ladder1-hf-rcvbuf", "t,r,s,c",
+            "--split", "0+h", "--fake", "0+he", "--fake-offset", "0+h", "--ttl", "3",
+            "--fake-sni", "www.google.com", "--fake-tls-mod", "orig", "--autottl", "2:3-12",
+            "--rcvbuf", "256:131072");
+        addLadderGroup(out, DISCORD_ALL, "ladder2-disoob-rcvbuf", "t,r,s,c",
+            "-q1+s", "-s25+s", "-o5+s", "--rcvbuf", "256:131072");
+        addLadderGroup(out, DISCORD_ALL, "ladder3-fakedsplit-rcvbuf", "t,r,s,c",
+            "--fake", "0+ne", "--fake-offset", "0", "--fake-sni", "www.google.com",
+            "--fake-tls-mod", "hostfake", "-S", "--ttl", "4", "--autottl", "2:3-12",
+            "--rcvbuf", "256:131072");
+        addLadderGroup(out, DISCORD_ALL, "ladder4-hf-plain", "t,r,s,c",
             "--split", "0+h", "--fake", "0+he", "--fake-offset", "0+h", "--ttl", "3",
             "--fake-sni", "www.google.com", "--fake-tls-mod", "orig", "--autottl", "2:3-12");
-        addLadderGroup(out, DISCORD_ALL, "t,r,s,c",
-            "--fake", "0+ne", "--fake-offset", "0", "--fake-sni", "www.google.com",
-            "--fake-tls-mod", "hostfake", "-S", "--ttl", "4", "--autottl", "2:3-12");
-        addLadderGroup(out, DISCORD_ALL, "t,r,s,c", CASCADE_CLEAN);
-        addLadderGroup(out, DISCORD_ALL, "n", "--oob", "1", "--tlsrec", "-5+se");
+        addLadderGroup(out, DISCORD_ALL, "ladder5-cascade-rcvbuf", "t,r,s,c",
+            withRcvbuf(CASCADE_CLEAN));
+        addLadderGroup(out, DISCORD_ALL, "ladder6-oob-tlsrec", "n", "--oob", "1", "--tlsrec", "-5+se");
         }
     // Flags + userspace-wssize rcvbuf appended (96112): the fork
     // validates the initial window b in [256, 1048576] and the
@@ -411,6 +443,8 @@ import java.util.*;
         // unaffected, earlier groups still win.
         out.add("--tlsrec");
         out.add("1+s");
+        out.add("--comment");
+        out.add("catchall");
         out.add("--auto");
         out.add("n");
         // (Voice/QUIC UDP groups sit at the head of build() since 96096;

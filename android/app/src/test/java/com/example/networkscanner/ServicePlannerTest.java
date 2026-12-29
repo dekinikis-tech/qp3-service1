@@ -92,13 +92,15 @@ public class ServicePlannerTest {
     @Test public void hostfakeGroupsUseAutottl() {
         // 96096: fixed TTL reached nearby anycast edges and broke
         // sustained flows; the engine now measures hops per IP.
-        // 96164: hostfake autottl delta2 is ladder rung 2,
+        // 96166: hostfake autottl delta2 leads the ladder
+        // (rung 1, the rung that won races in the 96165 journal),
         // fakedsplit+md5sig is rung 3.
         List<String> ladder = discordLadderSegments(build());
-        assertEquals(5, ladder.size());
-        assertTrue(ladder.get(1).contains("--fake 0+he"));
-        assertTrue(ladder.get(1).contains("--fake-sni"));
-        assertTrue(ladder.get(1).contains("--autottl 2:3-12"));
+        assertEquals(6, ladder.size());
+        assertTrue(ladder.get(0).contains("--fake 0+he"));
+        assertTrue(ladder.get(0).contains("--fake-sni"));
+        assertTrue(ladder.get(0).contains("--autottl 2:3-12"));
+        assertTrue(ladder.get(0).contains("--rcvbuf 256:131072"));
         assertTrue(ladder.get(2).contains("--fake 0+ne"));
         assertTrue(ladder.get(2).contains("hostfake"));
         assertTrue(ladder.get(2).contains("--autottl 2:3-12"));
@@ -112,8 +114,8 @@ public class ServicePlannerTest {
         // leaving the --hosts group empty (plain passthrough) and
         // putting the ladder into an unlimited group that shadowed
         // every later group. It also carried -t10/-b1500/-f-1/-S.
-        // 96164: the clean cascade is ladder rung 4.
-        String seg = discordLadderSegments(build()).get(3);
+        // 96166: the clean cascade is ladder rung 5.
+        String seg = discordLadderSegments(build()).get(4);
         assertTrue(seg.contains("-d1"));
         assertTrue(seg.contains("-d35+s"));
         assertTrue(seg.contains("-At,r,s"));
@@ -144,10 +146,23 @@ public class ServicePlannerTest {
         assertEquals(a, discordLadderSegments(build()));
         ServicePlanner.gatewayVariant = 11;
         assertEquals(a, discordLadderSegments(build()));
-        // Rung order = evidence order (96157 online disoob first,
-        // light oob+tlsrec last).
-        assertTrue(a.get(0).contains("-q1+s"));
-        assertTrue(a.get(4).contains("--tlsrec -5+se"));
+        // Rung order = 96165 journal evidence (hostfake won the
+        // gateway race and was learned): HF+rcvbuf first, disoob
+        // second, light oob+tlsrec last.
+        assertTrue(a.get(0).contains("--fake 0+he"));
+        assertTrue(a.get(1).contains("-q1+s"));
+        assertTrue(a.get(5).contains("--tlsrec -5+se"));
+        // 96166: rcvbuf return segmentation on the race pair and
+        // fallthrough rungs 3/5; plain hostfake rung 4 excluded.
+        assertTrue(a.get(0).contains("--rcvbuf"));
+        assertTrue(a.get(1).contains("--rcvbuf"));
+        assertTrue(a.get(2).contains("--rcvbuf"));
+        assertFalse(a.get(3).contains("--rcvbuf"));
+        assertTrue(a.get(4).contains("--rcvbuf"));
+        assertFalse(a.get(5).contains("--rcvbuf"));
+        // Group names land in the engine dump for journal mapping.
+        assertTrue(a.get(0).contains("--comment ladder1-hf-rcvbuf"));
+        assertTrue(a.get(5).contains("--comment ladder6-oob-tlsrec"));
     }
 
     @Test public void discordLadderChainsAutoDetect() {
@@ -170,9 +185,9 @@ public class ServicePlannerTest {
                 assertTrue(tokens.get(i + 1).contains("discordcdn.com"));
             }
         }
-        assertEquals(5, autos.size());
-        for (int i = 0; i < 4; i++) assertEquals("t,r,s,c", autos.get(i));
-        assertEquals("n", autos.get(4));
+        assertEquals(6, autos.size());
+        for (int i = 0; i < 5; i++) assertEquals("t,r,s,c", autos.get(i));
+        assertEquals("n", autos.get(5));
         // Ladder precedes Telegram groups, ipset and catch-all.
         int ladder = indexOfToken(tokens, "gateway.discord.gg");
         assertTrue(ladder < tokens.indexOf("--ipset"));
