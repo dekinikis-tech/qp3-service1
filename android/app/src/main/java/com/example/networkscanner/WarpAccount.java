@@ -1,0 +1,332 @@
+package com.example.networkscanner;
+
+import android.os.Build;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.math.BigInteger;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.security.SecureRandom;
+import java.time.Instant;
+import java.util.Base64;
+import java.util.UUID;
+
+/**
+ * Cloudflare WARP (WireGuard) account for the Discord relay egress.
+ *
+ * <p>96167: lab work (LAB-REPORT-96166.md) showed every ClientHello shaping
+ * rung either leaks the SNI to a reassembling DPI (r1/catchall/cascade),
+ * hides it only from a non-faithful one (r2 disoob, r6 oob), or depends on
+ * fork-only fake generation. On the phone all of them are dead and the
+ * flows stall right after the ServerHello flight starts, which points at a
+ * DPI verdict that does not depend on the ClientHello shape alone. The
+ * relay therefore changes the egress instead of the hello: Discord hosts
+ * go through a WireGuard tunnel to Cloudflare (no account, no own server),
+ * so the carrier sees only UDP to a Cloudflare endpoint and the Discord
+ * destinations appear from Cloudflare IPs. Everything else (YouTube
+ * baseline above all) keeps the previous path untouched.
+ *
+ * <p>Registration is the public WARP client API (same flow as wgcf):
+ * generate an X25519 keypair locally, POST the public key to
+ * api.cloudflareclient.com, persist the returned interface addresses,
+ * reserved bytes and peer endpoint next to the key. minSdk is 29, so the
+ * curve is done with a small pure-Java RFC 7748 ladder (BigInteger).
+ */
+final class WarpAccount {
+    private WarpAccount() {
+    }
+
+    /** Suffix-matched by the xray routing rule (domain: semantics). */
+    static final String[] DISCORD_DOMAINS = {
+        "discord.gg", "discord.com", "discordapp.com", "discordapp.net",
+        "discord.media", "discordcdn.com", "discordcdn.net"
+    };
+
+    private static final String REG_URL = "https://api.cloudflareclient.com/v0a884/reg";
+    private static final String FALLBACK_ENDPOINT = "engage.cloudflareclient.com:2408";
+    private static final String ACCOUNT_FILE = "warp-account.json";
+
+    static final class Account {
+        String secretKey = "";
+        String v4 = "";
+        String v6 = "";
+        String peerKey = "";
+        String endpoint = "";
+        int r0;
+        int r1;
+        int r2;
+    }
+
+    static Account cached(File filesDir) {
+        try {
+            File f = new File(filesDir, ACCOUNT_FILE);
+            if (!f.isFile()) {
+                return null;
+            }
+            String text;
+            try (InputStream in = new FileInputStream(f);
+                 ByteArrayOutputStream data = new ByteArrayOutputStream()) {
+                byte[] b = new byte[4096];
+                int n;
+                while ((n = in.read(b)) != -1) {
+                    data.write(b, 0, n);
+                }
+                text = data.toString("UTF-8");
+            }
+            JSONObject o = new JSONObject(text);
+            Account a = new Account();
+            a.secretKey = o.optString("secretKey", "");
+            a.v4 = o.optString("v4", "");
+            a.v6 = o.optString("v6", "");
+            a.peerKey = o.optString("peerKey", "");
+            a.endpoint = o.optString("endpoint", "");
+            a.r0 = o.optInt("r0", 0);
+            a.r1 = o.optInt("r1", 0);
+            a.r2 = o.optInt("r2", 0);
+            if (a.secretKey.isEmpty() || a.peerKey.isEmpty() || a.endpoint.isEmpty()) {
+                return null;
+            }
+            return a;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    static Account ensure(File filesDir) throws Exception {
+        Account a = cached(filesDir);
+        if (a != null) {
+            return a;
+        }
+        a = register();
+        save(filesDir, a);
+        return a;
+    }
+
+    private static void save(File filesDir, Account a) throws Exception {
+        JSONObject o = new JSONObject()
+            .put("secretKey", a.secretKey)
+            .put("v4", a.v4)
+            .put("v6", a.v6)
+            .put("peerKey", a.peerKey)
+            .put("endpoint", a.endpoint)
+            .put("r0", a.r0)
+            .put("r1", a.r1)
+            .put("r2", a.r2);
+        File f = new File(filesDir, ACCOUNT_FILE);
+        try (OutputStream out = new FileOutputStream(f)) {
+            out.write(o.toString().getBytes(StandardCharsets.UTF_8));
+        }
+    }
+
+    private static Account register() throws Exception {
+        byte[] secret = new byte[32];
+        new SecureRandom().nextBytes(secret);
+        String pub = Base64.getEncoder().encodeToString(publicKey(secret));
+        JSONObject body = new JSONObject()
+            .put("key", pub)
+            .put("install_id", UUID.randomUUID().toString())
+            .put("fcm_token", UUID.randomUUID().toString())
+            .put("tos", Instant.now().toString())
+            .put("type", "Android")
+            .put("model", Build.MODEL == null ? "android" : Build.MODEL)
+            .put("locale", "en_US")
+            .put("warp_enabled", true);
+        byte[] payload = body.toString().getBytes(StandardCharsets.UTF_8);
+        HttpURLConnection c = (HttpURLConnection) new URL(REG_URL).openConnection();
+        c.setRequestMethod("POST");
+        c.setDoOutput(true);
+        c.setConnectTimeout(6000);
+        c.setReadTimeout(6000);
+        c.setRequestProperty("Content-Type", "application/json");
+        c.setRequestProperty("Accept", "application/json");
+        c.setRequestProperty("User-Agent", "okhttp/3.12.1");
+        try (OutputStream out = c.getOutputStream()) {
+            out.write(payload);
+        }
+        int code = c.getResponseCode();
+        String text;
+        try (InputStream in = code >= 200 && code < 300 ? c.getInputStream() : c.getErrorStream();
+             ByteArrayOutputStream data = new ByteArrayOutputStream()) {
+            if (in != null) {
+                byte[] b = new byte[4096];
+                int n;
+                while ((n = in.read(b)) != -1) {
+                    data.write(b, 0, n);
+                }
+            }
+            text = data.toString("UTF-8");
+        }
+        if (code < 200 || code >= 300) {
+            throw new Exception("WARP reg HTTP " + code);
+        }
+        JSONObject root = new JSONObject(text);
+        JSONObject cfg = root.optJSONObject("config");
+        if (cfg == null) {
+            throw new Exception("WARP reg: no config");
+        }
+        Account a = new Account();
+        a.secretKey = Base64.getEncoder().encodeToString(secret);
+        JSONObject iface = cfg.optJSONObject("interface");
+        JSONObject addrs = iface == null ? null : iface.optJSONObject("addresses");
+        if (addrs != null) {
+            a.v4 = addrs.optString("v4", "");
+            a.v6 = addrs.optString("v6", "");
+        }
+        if (iface != null) {
+            JSONArray res = iface.optJSONArray("reserved");
+            if (res != null && res.length() >= 3) {
+                a.r0 = res.optInt(0, 0);
+                a.r1 = res.optInt(1, 0);
+                a.r2 = res.optInt(2, 0);
+            }
+        }
+        JSONArray peers = cfg.optJSONArray("peers");
+        if (peers != null && peers.length() > 0) {
+            JSONObject peer = peers.getJSONObject(0);
+            a.peerKey = peer.optString("public_key", "");
+            Object ep = peer.opt("endpoint");
+            if (ep instanceof JSONObject) {
+                JSONObject e = (JSONObject) ep;
+                String host = e.optString("host", "");
+                if (host.isEmpty()) {
+                    host = e.optString("v4", "");
+                }
+                int port = e.optInt("port", 2408);
+                a.endpoint = host.isEmpty() ? FALLBACK_ENDPOINT : host + ":" + port;
+            } else if (ep instanceof String && !((String) ep).isEmpty()) {
+                a.endpoint = (String) ep;
+            }
+        }
+        if (a.peerKey.isEmpty()) {
+            a.endpoint = FALLBACK_ENDPOINT;
+            throw new Exception("WARP reg: no peer key");
+        }
+        if (a.endpoint.isEmpty()) {
+            a.endpoint = FALLBACK_ENDPOINT;
+        }
+        if (a.v4.isEmpty() && a.v6.isEmpty()) {
+            throw new Exception("WARP reg: no interface address");
+        }
+        return a;
+    }
+
+    /** Xray wireguard outbound JSON (manual build: unit-testable off-Android). */
+    static String buildOutboundJson(Account a) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("{\"tag\":\"warp\",\"protocol\":\"wireguard\",\"settings\":{");
+        sb.append("\"secretKey\":\"").append(esc(a.secretKey)).append("\",");
+        sb.append("\"address\":[");
+        boolean first = true;
+        if (a.v4 != null && !a.v4.isEmpty()) {
+            sb.append("\"").append(esc(a.v4)).append("\"");
+            first = false;
+        }
+        if (a.v6 != null && !a.v6.isEmpty()) {
+            if (!first) {
+                sb.append(",");
+            }
+            sb.append("\"").append(esc(a.v6)).append("\"");
+        }
+        sb.append("],");
+        sb.append("\"noKernelTun\":true,\"mtu\":1280,");
+        sb.append("\"reserved\":[").append(a.r0).append(",").append(a.r1).append(",").append(a.r2).append("],");
+        sb.append("\"remoteDNS\":[\"1.1.1.1\",\"1.0.0.1\"],");
+        sb.append("\"peers\":[{\"endpoint\":\"").append(esc(a.endpoint))
+            .append("\",\"publicKey\":\"").append(esc(a.peerKey))
+            .append("\",\"allowedIPs\":[\"0.0.0.0/0\",\"::/0\"]}]");
+        sb.append("}}");
+        return sb.toString();
+    }
+
+    private static String esc(String s) {
+        if (s == null) {
+            return "";
+        }
+        return s.replace("\\", "\\\\").replace("\"", "\\\"");
+    }
+
+    static byte[] publicKey(byte[] secret32) {
+        byte[] u = new byte[32];
+        u[0] = 9;
+        return x25519(secret32, u);
+    }
+
+    /** RFC 7748 X25519 with BigInteger (minSdk 29 has no X25519 provider). */
+    static byte[] x25519(byte[] scalar, byte[] u) {
+        byte[] k = scalar.clone();
+        k[0] &= (byte) 248;
+        k[31] &= (byte) 127;
+        k[31] |= (byte) 64;
+        BigInteger p = BigInteger.ONE.shiftLeft(255).subtract(BigInteger.valueOf(19));
+        BigInteger a24 = BigInteger.valueOf(121665);
+        byte[] uc = u.clone();
+        uc[31] &= (byte) 127;
+        BigInteger x1 = decodeLE(uc);
+        BigInteger x2 = BigInteger.ONE;
+        BigInteger z2 = BigInteger.ZERO;
+        BigInteger x3 = x1;
+        BigInteger z3 = BigInteger.ONE;
+        int swap = 0;
+        for (int t = 254; t >= 0; t--) {
+            int bit = (k[t >> 3] >> (t & 7)) & 1;
+            swap ^= bit;
+            if (swap != 0) {
+                BigInteger tmp = x2; x2 = x3; x3 = tmp;
+                tmp = z2; z2 = z3; z3 = tmp;
+            }
+            swap = bit;
+            BigInteger A = x2.add(z2).mod(p);
+            BigInteger AA = A.multiply(A).mod(p);
+            BigInteger B = x2.subtract(z2).mod(p);
+            BigInteger BB = B.multiply(B).mod(p);
+            BigInteger E = AA.subtract(BB).mod(p);
+            BigInteger C = x3.add(z3).mod(p);
+            BigInteger D = x3.subtract(z3).mod(p);
+            BigInteger DA = D.multiply(A).mod(p);
+            BigInteger CB = C.multiply(B).mod(p);
+            x3 = DA.add(CB).multiply(DA.add(CB)).mod(p);
+            BigInteger daCb = DA.subtract(CB).mod(p);
+            z3 = x1.multiply(daCb.multiply(daCb).mod(p)).mod(p);
+            x2 = AA.multiply(BB).mod(p);
+            z2 = E.multiply(AA.add(a24.multiply(E)).mod(p)).mod(p);
+        }
+        if (swap != 0) {
+            BigInteger tmp = x2; x2 = x3; x3 = tmp;
+            tmp = z2; z2 = z3; z3 = tmp;
+        }
+        BigInteger res = x2.multiply(z2.modInverse(p)).mod(p);
+        return encodeLE(res);
+    }
+
+    private static BigInteger decodeLE(byte[] b) {
+        byte[] rev = new byte[b.length];
+        for (int i = 0; i < b.length; i++) {
+            rev[i] = b[b.length - 1 - i];
+        }
+        return new BigInteger(1, rev);
+    }
+
+    private static byte[] encodeLE(BigInteger v) {
+        byte[] be = v.toByteArray();
+        byte[] out = new byte[32];
+        int srcPos = Math.max(0, be.length - 32);
+        int len = Math.min(be.length, 32);
+        for (int i = 0; i < len; i++) {
+            out[i] = be[be.length - 1 - i];
+        }
+        // bytes above the significant range stay zero; drop any sign byte
+        if (be.length > 32) {
+            System.arraycopy(be, srcPos, out, 0, 0);
+        }
+        return out;
+    }
+}

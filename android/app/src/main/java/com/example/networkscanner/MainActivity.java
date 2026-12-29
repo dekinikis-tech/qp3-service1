@@ -2021,7 +2021,6 @@ public class MainActivity extends Activity {
             return;
             }
         try {
-            File f = new File(getCacheDir(), "vpn-config.json");
             JSONObject cfg;
             try(InputStream in = getAssets().open("dpi-xray.json"); ByteArrayOutputStream data = new ByteArrayOutputStream()) {
                 byte[] b = new byte[ 4096];
@@ -2043,6 +2042,56 @@ public class MainActivity extends Activity {
             // (ServicePlanner). If the carrier blackholes UDP/443 the
             // apps fall back to TCP on their own after QUIC timeout -
             // no worse than the dead TCP-only status quo.
+            // 96167: WARP relay for Discord only (LAB-REPORT-96166.md).
+            // Cached account applies synchronously; first run registers in
+            // the background and finishes on the UI thread. Failure simply
+            // keeps the previous byedpi path (no regression vs 96166).
+            WarpAccount.Account warp = WarpAccount.cached(getFilesDir());
+            if (warp != null) {
+                finishEmergency(cfg, warp, null);
+                } else {
+                Toast.makeText(this, "Подключаю релей Cloudflare для Discord (первый раз)…", Toast.LENGTH_SHORT).show();
+                vpnRequestPending = true;
+                new Thread(() -> {
+                    WarpAccount.Account na = null;
+                    String werr = null;
+                    try { na = WarpAccount.ensure(getFilesDir()); } catch (Exception e) { werr = e.toString(); }
+                    final WarpAccount.Account fa = na;
+                    final String fe = werr;
+                    ui.post(() -> { if (!isFinishing() && !isDestroyed()) finishEmergency(cfg, fa, fe); });
+                    }, "warp-reg").start();
+                }
+            } catch (Exception e) {
+            vpnRequestPending = false;
+            VpnTunnelService.selectedKey = "";
+            VpnTunnelService.state = "Ошибка VPN";
+            VpnTunnelService.detail = "Не удалось запустить экстренный режим";
+            new File(getCacheDir(), "vpn-config.json").delete();
+            journal("Экстренный режим: ошибка подготовки " + safeError(e));
+            }
+        }
+    void applyWarp(JSONObject cfg, WarpAccount.Account a) throws Exception {
+        cfg.getJSONArray("outbounds").put(new JSONObject(WarpAccount.buildOutboundJson(a)));
+        JSONArray rules = cfg.getJSONObject("routing").getJSONArray("rules");
+        JSONArray domains = new JSONArray();
+        for (String d : WarpAccount.DISCORD_DOMAINS) domains.put("domain:" + d);
+        rules.put(1, new JSONObject().put("type", "field").put("domain", domains).put("outboundTag", "warp"));
+        JSONArray inbounds = cfg.getJSONArray("inbounds");
+        for (int i = 0; i < inbounds.length(); i++) {
+            JSONObject ib = inbounds.getJSONObject(i);
+            if ("tun-socks".equals(ib.optString("tag"))) {
+                ib.put("sniffing", new JSONObject().put("enabled", true).put("destOverride", new JSONArray().put("tls").put("http")));
+                }
+            }
+        }
+    void finishEmergency(JSONObject cfg, WarpAccount.Account warp, String warpErr) {
+        try {
+            vpnRequestPending = false;
+            File f = new File(getCacheDir(), "vpn-config.json");
+            if (warp != null) {
+                try { applyWarp(cfg, warp); } catch (Exception e) { warp = null; warpErr = e.toString(); }
+                }
+            journal(warp != null ? "WARP: релей Discord включён (Cloudflare); YouTube прежним путём" : "WARP: релей недоступен (" + warpErr + "), Discord через движок");
             try(FileOutputStream out = new FileOutputStream(f)) {
                 out.write(cfg.toString().getBytes(StandardCharsets.UTF_8));
                 out.getFD().sync();
@@ -2056,7 +2105,7 @@ public class MainActivity extends Activity {
                 vpnRequestPending = false; if (!VpnTunnelService.active && VpnTunnelService.state.equals("Подключение…") && "LOCAL_DPI".equals(VpnTunnelService.selectedKey)) {
                     VpnTunnelService.state = "Ошибка VPN"; VpnTunnelService.selectedKey = ""; VpnTunnelService.detail = "Экстренный режим не запустился"; new File(getCacheDir(), "vpn-config.json").delete(); }
                 }, 3000);
-            journal("Экстренный режим: " + (selectedEmergencyProfile < 0 ? "умный подбор" : "вариант " + (selectedEmergencyProfile + 1) + " · " + ScoutProfiles.NAMES[ selectedEmergencyProfile]) + "; UDP 443: QUIC через движок, DNS " + (prefs.getBoolean("dpi_ipv4_only", true) ? "IPv4" : "режим по умолчанию") + ", удалённого VPN-сервера нет");
+            journal("Экстренный режим: " + (selectedEmergencyProfile < 0 ? "умный подбор" : "вариант " + (selectedEmergencyProfile + 1) + " · " + ScoutProfiles.NAMES[ selectedEmergencyProfile]) + "; UDP 443: QUIC через движок, DNS " + (prefs.getBoolean("dpi_ipv4_only", true) ? "IPv4" : "режим по умолчанию"));
             } catch (Exception e) {
             vpnRequestPending = false;
             VpnTunnelService.selectedKey = "";

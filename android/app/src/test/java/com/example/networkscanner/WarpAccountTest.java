@@ -1,0 +1,69 @@
+package com.example.networkscanner;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
+
+import java.io.File;
+import java.nio.file.Files;
+
+import org.junit.Test;
+
+public class WarpAccountTest {
+    private static byte[] hex(String s) {
+        byte[] out = new byte[s.length() / 2];
+        for (int i = 0; i < out.length; i++) {
+            out[i] = (byte) Integer.parseInt(s.substring(i * 2, i * 2 + 2), 16);
+        }
+        return out;
+    }
+
+    private static String hex(byte[] b) {
+        StringBuilder sb = new StringBuilder();
+        for (byte x : b) {
+            sb.append(String.format("%02x", x));
+        }
+        return sb.toString();
+    }
+
+    // RFC 7748 section 6.1 test vectors.
+    @Test public void x25519AlicePublic() {
+        byte[] alice = hex("77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a");
+        assertEquals("8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a",
+            hex(WarpAccount.publicKey(alice)));
+    }
+
+    @Test public void x25519SharedSecret() {
+        byte[] alice = hex("77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a");
+        byte[] bobPub = hex("de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f");
+        assertEquals("4a5d9d5ba4ce2de1728e3bf480350f25e07e21c947d19e3376f09b3c1e161742",
+            hex(WarpAccount.x25519(alice, bobPub)));
+    }
+
+    @Test public void outboundJsonShape() {
+        WarpAccount.Account a = new WarpAccount.Account();
+        a.secretKey = "AAAA";
+        a.v4 = "172.16.0.2";
+        a.v6 = "fd01:db8::2";
+        a.peerKey = "bmXOCg==";
+        a.endpoint = "engage.cloudflareclient.com:2408";
+        a.r0 = 17;
+        a.r1 = 29;
+        a.r2 = 43;
+        String j = WarpAccount.buildOutboundJson(a);
+        assertTrue(j.contains("\"tag\":\"warp\""));
+        assertTrue(j.contains("\"protocol\":\"wireguard\""));
+        assertTrue(j.contains("\"secretKey\":\"AAAA\""));
+        assertTrue(j.contains("\"172.16.0.2\""));
+        assertTrue(j.contains("\"fd01:db8::2\""));
+        assertTrue(j.contains("\"noKernelTun\":true"));
+        assertTrue(j.contains("\"reserved\":[17,29,43]"));
+        assertTrue(j.contains("\"endpoint\":\"engage.cloudflareclient.com:2408\""));
+        assertTrue(j.contains("\"publicKey\":\"bmXOCg==\""));
+    }
+
+    @Test public void cachedMissingIsNull() throws Exception {
+        File dir = Files.createTempDirectory("warp-test").toFile();
+        assertNull(WarpAccount.cached(dir));
+    }
+}
