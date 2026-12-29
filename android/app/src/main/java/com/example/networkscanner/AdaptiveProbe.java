@@ -163,6 +163,117 @@ import java.nio.charset.StandardCharsets;
     // key_share(x25519 fake point)/psk_modes/supported_versions/
     // compress_certificate, 32B session id. Enough for a flight
     // measurement (server answers; ECDHE never completes).
+    // Valid QUIC v1 client Initial (96151): HKDF initial secrets
+    // from a random DCID, CRYPTO frame carrying the handshake
+    // bytes (TLS record header stripped by caller), AEAD with
+    // PN=0, header protection, padded to >=1200 bytes. Lets the
+    // journal tell a real server Initial flight from VN/silence.
+    private static byte[] quicHkdfExtract(byte[] salt, byte[] ikm) throws Exception {
+        javax.crypto.Mac mac = javax.crypto.Mac.getInstance("HmacSHA256");
+        mac.init(new javax.crypto.spec.SecretKeySpec(salt, "HmacSHA256"));
+        return mac.doFinal(ikm);
+        }
+    private static byte[] quicHkdfExpand(byte[] prk, byte[] info, int len) throws Exception {
+        javax.crypto.Mac mac = javax.crypto.Mac.getInstance("HmacSHA256");
+        mac.init(new javax.crypto.spec.SecretKeySpec(prk, "HmacSHA256"));
+        byte[] out = new byte[len];
+        byte[] t = new byte[0];
+        int done = 0;
+        int counter = 1;
+        while (done < len) {
+            mac.update(t);
+            mac.update(info);
+            mac.update((byte) counter);
+            t = mac.doFinal();
+            mac.reset();
+            int take = Math.min(t.length, len - done);
+            System.arraycopy(t, 0, out, done, take);
+            done += take;
+            counter++;
+            }
+        return out;
+        }
+    private static byte[] quicExpandLabel(byte[] secret, String label, int len) throws Exception {
+        byte[] lb = label.getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+        java.io.ByteArrayOutputStream info = new java.io.ByteArrayOutputStream();
+        info.write((len >> 8) & 255);
+        info.write(len & 255);
+        info.write(6 + lb.length);
+        info.write("tls13 ".getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+        info.write(lb);
+        info.write(0);
+        return quicHkdfExpand(secret, info.toByteArray(), len);
+        }
+    private static void quicWriteVarint(java.io.ByteArrayOutputStream out, long v) {
+        if (v < 64) {
+            out.write((int) v);
+            } else if (v < 16384) {
+            out.write(0x40 | ((int) (v >> 8) & 63));
+            out.write((int) (v & 255));
+            } else if (v < 1073741824L) {
+            out.write(0x80 | ((int) (v >> 24) & 63));
+            out.write((int) (v >> 16) & 255);
+            out.write((int) (v >> 8) & 255);
+            out.write((int) (v & 255));
+            } else {
+            out.write(0xC0 | ((int) (v >> 56) & 63));
+            for (int i = 48; i >= 0; i -= 8) out.write((int) (v >> i) & 255);
+            }
+        }
+    static byte[] quicClientInitial(byte[] handshake) throws Exception {
+        java.security.SecureRandom rnd = new java.security.SecureRandom();
+        byte[] dcid = new byte[8];
+        byte[] scid = new byte[8];
+        rnd.nextBytes(dcid);
+        rnd.nextBytes(scid);
+        byte[] salt = new byte[20];
+        String saltHex = "38762cf7f55934b34d179ae6a4c80cadccbb7f0a";
+        for (int i = 0; i < 20; i++) salt[i] = (byte) Integer.parseInt(saltHex.substring(2 * i, 2 * i + 2), 16);
+        byte[] initialSecret = quicHkdfExtract(salt, dcid);
+        byte[] clientSecret = quicExpandLabel(initialSecret, "client in", 32);
+        byte[] key = quicExpandLabel(clientSecret, "quic key", 16);
+        byte[] iv = quicExpandLabel(clientSecret, "quic iv", 12);
+        byte[] hpKey = quicExpandLabel(clientSecret, "quic hp", 16);
+        java.io.ByteArrayOutputStream crypto = new java.io.ByteArrayOutputStream();
+        crypto.write(6);
+        quicWriteVarint(crypto, 0);
+        quicWriteVarint(crypto, handshake.length);
+        crypto.write(handshake);
+        int headerLen = 28; // fixed field sizes, 2-byte length varint, 2-byte PN
+        int plainLen = Math.max(1200 - headerLen - 16, crypto.size());
+        byte[] plain = new byte[plainLen];
+        System.arraycopy(crypto.toByteArray(), 0, plain, 0, crypto.size());
+        int lengthValue = 2 + plainLen + 16;
+        java.io.ByteArrayOutputStream header = new java.io.ByteArrayOutputStream();
+        header.write(0xC0);
+        header.write(new byte[] { 0, 0, 0, 1 });
+        header.write(8);
+        header.write(dcid);
+        header.write(8);
+        header.write(scid);
+        header.write(0);
+        quicWriteVarint(header, lengthValue);
+        header.write(0);
+        header.write(0);
+        byte[] headerBytes = header.toByteArray();
+        javax.crypto.Cipher gcm = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding");
+        gcm.init(javax.crypto.Cipher.ENCRYPT_MODE, new javax.crypto.spec.SecretKeySpec(key, "AES"), new javax.crypto.spec.GCMParameterSpec(128, iv));
+        gcm.updateAAD(headerBytes);
+        byte[] cipherText = gcm.doFinal(plain);
+        byte[] sample = new byte[16];
+        System.arraycopy(cipherText, 0, sample, 2, 14);
+        javax.crypto.Cipher ecb = javax.crypto.Cipher.getInstance("AES/ECB/NoPadding");
+        ecb.init(javax.crypto.Cipher.ENCRYPT_MODE, new javax.crypto.spec.SecretKeySpec(hpKey, "AES"));
+        byte[] mask = ecb.doFinal(sample);
+        byte[] packet = new byte[headerBytes.length + cipherText.length];
+        System.arraycopy(headerBytes, 0, packet, 0, headerBytes.length);
+        System.arraycopy(cipherText, 0, packet, headerBytes.length, cipherText.length);
+        int pnOff = headerBytes.length - 2;
+        packet[0] = (byte) (packet[0] ^ (mask[0] & 0x0F));
+        packet[pnOff] = (byte) (packet[pnOff] ^ mask[1]);
+        packet[pnOff + 1] = (byte) (packet[pnOff + 1] ^ mask[2]);
+        return packet;
+        }
     static byte[] boringsslClientHello(String host) {
         try {
             java.io.ByteArrayOutputStream ext = new java.io.ByteArrayOutputStream();

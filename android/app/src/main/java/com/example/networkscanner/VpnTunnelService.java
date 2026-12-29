@@ -372,6 +372,8 @@ import hev.htproxy.TProxyService;
                         kept.add(line);
                         } else if (line.contains("Connection timed out (addr=")) {
                         incr(timeoutByIp, between(line, "addr=", ")"));
+                        } else if (line.contains("QUIC")) {
+                        kept.add(line);
                         } else if (line.contains("gateway.discord.gg") || line.contains("youtubei.googleapis.com")) {
                         kept.add(line);
                         } else if (line.contains("autottl") && autoLines.size() < 8) {
@@ -795,6 +797,9 @@ import hev.htproxy.TProxyService;
             }
         audit("QUIC напрямую (без туннеля): " + quicProbeReport(true));
         audit("QUIC через цепочку туннеля: " + quicProbeReport(false));
+        audit("QUIC-valid напрямую (googlevideo): " + quicValidProbeReport(true, flightHost()));
+        audit("QUIC-valid через цепочку (googlevideo): " + quicValidProbeReport(false, flightHost()));
+        audit("QUIC-valid через цепочку (youtubei контроль): " + quicValidProbeReport(false, "youtubei.googleapis.com"));
         audit("googlevideo TLS напрямую: " + helloFlightReport(flightHost(), true));
         audit("googlevideo TLS через цепочку: " + helloFlightReport(flightHost(), false));
         audit("googlevideo фрагмент по цепочке (стадии): " + chainFragmentStagesReport());
@@ -1363,6 +1368,112 @@ import hev.htproxy.TProxyService;
             if (socket != null) {
                 try { socket.close(); } catch (Exception ignored) { }
                 }
+            }
+        }
+    // Valid QUIC v1 Initial probe (96151): the 27-byte replies so
+    // far come from quicProbeReport's deliberately unsupported
+    // version-2 packet to www.youtube.com and prove nothing about
+    // googlevideo. This sends a cryptographically valid Initial
+    // (AdaptiveProbe.quicClientInitial) direct (protected) and via
+    // the chain (SOCKS UDP associate through Xray to the byedpi
+    // QUIC group), then classifies the reply by version field:
+    // v1 = the server decrypted our Initial (any payload, even
+    // an alert), VN = version negotiation, plus byte count.
+    private String quicValidProbeReport(boolean direct, String host) {
+        long started = System.nanoTime();
+        try {
+            InetAddress ip = null;
+            InetAddress[] ips = ipv4All(host);
+            if (ips.length > 0) ip = ips[0];
+            if (ip == null) return "нет IPv4 адреса за " + baselineMs(started) + " мс";
+            byte[] hello = AdaptiveProbe.boringsslClientHello(host);
+            if (hello == null || hello.length < 10) return "hello не построен за " + baselineMs(started) + " мс";
+            byte[] hs = java.util.Arrays.copyOfRange(hello, 5, hello.length);
+            byte[] pkt = AdaptiveProbe.quicClientInitial(hs);
+            byte[] resp;
+            if (direct) {
+                DatagramSocket socket = new DatagramSocket();
+                try {
+                    if (!protect(socket)) return "protect отклонён";
+                    socket.setSoTimeout(4000);
+                    socket.send(new DatagramPacket(pkt, pkt.length, ip, 443));
+                    byte[] buf = new byte[4096];
+                    DatagramPacket rp = new DatagramPacket(buf, buf.length);
+                    socket.receive(rp);
+                    resp = java.util.Arrays.copyOfRange(buf, 0, rp.getLength());
+                    } finally {
+                    try { socket.close(); } catch (Exception ignored) { }
+                    }
+                } else {
+                resp = quicViaChain(ip, pkt);
+                }
+            String cls = "прочее";
+            if (resp.length >= 5 && (resp[0] & 0x80) != 0) {
+                long v = ((resp[1] & 255L) << 24) | ((resp[2] & 255L) << 16) | ((resp[3] & 255L) << 8) | (resp[4] & 255L);
+                cls = v == 1 ? "Initial v1" : v == 0 ? "VN" : "версия " + v;
+                } else if (resp.length > 0 && (resp[0] & 0x80) == 0) {
+                cls = "short hdr";
+                }
+            return "ответ " + resp.length + " Б, " + cls + " за " + baselineMs(started) + " мс";
+            } catch (SocketTimeoutException e) {
+            return "тайм-аут за " + baselineMs(started) + " мс";
+            } catch (Exception e) {
+            return "ошибка " + e.getClass().getSimpleName() + " за " + baselineMs(started) + " мс";
+            }
+        }
+    private byte[] quicViaChain(InetAddress ip, byte[] pkt) throws Exception {
+        Socket tcp = new Socket();
+        DatagramSocket udp = null;
+        try {
+            tcp.connect(new InetSocketAddress("127.0.0.1", 19991), 2000);
+            tcp.setSoTimeout(3000);
+            java.io.OutputStream out = tcp.getOutputStream();
+            java.io.InputStream in = tcp.getInputStream();
+            out.write(new byte[] { 5, 1, 0 });
+            out.flush();
+            if (!java.util.Arrays.equals(QuickStrategy.exact(in, 2), new byte[] { 5, 0 })) throw new java.io.IOException("SOCKS greeting");
+            out.write(new byte[] { 5, 3, 0, 1, 0, 0, 0, 0, 0, 0 });
+            out.flush();
+            byte[] head = QuickStrategy.exact(in, 4);
+            if (head[1] != 0) throw new java.io.IOException("UDP associate " + head[1]);
+            InetAddress relayIp;
+            int relayPort;
+            if (head[3] == 1) {
+                byte[] a = QuickStrategy.exact(in, 6);
+                relayIp = InetAddress.getByAddress(java.util.Arrays.copyOf(a, 4));
+                relayPort = ((a[4] & 255) << 8) | (a[5] & 255);
+                } else if (head[3] == 3) {
+                int l = QuickStrategy.exact(in, 1)[0] & 255;
+                byte[] a = QuickStrategy.exact(in, l + 2);
+                relayIp = InetAddress.getByName(new String(a, 0, l, StandardCharsets.US_ASCII));
+                relayPort = ((a[l] & 255) << 8) | (a[l + 1] & 255);
+                } else if (head[3] == 4) {
+                byte[] a = QuickStrategy.exact(in, 18);
+                relayIp = InetAddress.getByAddress(java.util.Arrays.copyOf(a, 16));
+                relayPort = ((a[16] & 255) << 8) | (a[17] & 255);
+                } else throw new java.io.IOException("associate atyp");
+            if (relayIp.isAnyLocalAddress()) relayIp = InetAddress.getByName("127.0.0.1");
+            udp = new DatagramSocket();
+            udp.setSoTimeout(4000);
+            java.io.ByteArrayOutputStream enc = new java.io.ByteArrayOutputStream();
+            enc.write(new byte[] { 5, 0, 0, 1 });
+            enc.write(ip.getAddress());
+            enc.write((443 >> 8) & 255);
+            enc.write(443 & 255);
+            enc.write(pkt);
+            udp.send(new DatagramPacket(enc.toByteArray(), enc.size(), relayIp, relayPort));
+            byte[] buf = new byte[4096];
+            DatagramPacket rp = new DatagramPacket(buf, buf.length);
+            udp.receive(rp);
+            int off = rp.getOffset();
+            int len = rp.getLength();
+            if (len < 10 || (buf[off + 3] != 1 && buf[off + 3] != 3 && buf[off + 3] != 4)) throw new java.io.IOException("short udp reply");
+            int skip = 4 + (buf[off + 3] == 1 ? 4 : buf[off + 3] == 4 ? 16 : 0) + 2;
+            if (buf[off + 3] == 3) skip = 4 + (buf[off + 4] & 255) + 2;
+            return java.util.Arrays.copyOfRange(buf, off + skip, off + len);
+            } finally {
+            try { tcp.close(); } catch (Exception ignored) { }
+            if (udp != null) try { udp.close(); } catch (Exception ignored) { }
             }
         }
     private static int nextGatewayVariant(int current) {
