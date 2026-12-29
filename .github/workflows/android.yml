@@ -637,9 +637,10 @@ jobs:
           echo "=== pc-bundle $(date -u +%FT%TZ) sha=$GITHUB_SHA" >> $R
           sudo apt-get update -qq >> $R 2>&1 && sudo apt-get install -y -qq gcc-mingw-w64-x86-64 make zip >> $R 2>&1 || echo "APT-FAIL" >> $R
           git clone --depth 1 --branch v0.17.3 https://github.com/hufrea/byedpi byedpi-src >> $R 2>&1 || echo "CLONE-FAIL" >> $R
-          cd byedpi-src && make windows CC=x86_64-w64-mingw32-gcc >> $R 2>&1 || echo "BUILD-FAIL" >> $R
+          cd byedpi-src && make windows CC=x86_64-w64-mingw32-gcc WIN_LDFLAGS="-lws2_32 -lmswsock -static" >> $R 2>&1 || echo "BUILD-FAIL" >> $R
           ls -la ciadpi.exe >> $R 2>&1 || echo "EXE-MISSING" >> $R
           file ciadpi.exe >> $R 2>&1 || true
+          x86_64-w64-mingw32-objdump -p ciadpi.exe | grep -i "DLL Name" >> $R 2>&1 || true
           cd ..
           python3 - <<'PYEOF' >> $R 2>&1 || echo "PACK-FAIL" >> $R
           import os, shutil, zipfile, hashlib
@@ -649,12 +650,17 @@ jobs:
               text = "@echo off\r\nchcp 65001 >nul\r\ntitle " + title + "\r\n"
               text += "echo SOCKS5 proxy: 127.0.0.1:1080 - enable it in your browser, then open YouTube.\r\n"
               text += "echo To stop: just close this window.\r\n"
-              text += '"%~dp0byedpi.exe" ' + args + "\r\npause\r\n"
+              text += '"%~dp0byedpi.exe" ' + args + "\r\n"
+              text += "echo byedpi stopped with code %errorlevel% - if it closed instantly, see README (antivirus/SmartScreen)\r\npause\r\n"
               open("bundle/" + name, "wb").write(text.encode("utf-8"))
           yt = '--ip 127.0.0.1 --port 1080 --hosts :youtubei.googleapis.com -q1+s -s25+s -o5+s --auto n --hosts ":youtube.com youtu.be ytimg.com googlevideo.com ggpht.com suggestqueries.google.com" --oob 1 --tlsrec -5+se --auto n --tlsrec 1+s --auto n'
           bat("youtube.bat", "QP3PC YouTube bypass", yt)
           dc = '--ip 127.0.0.1 --port 1080 --hosts :youtubei.googleapis.com -q1+s -s25+s -o5+s --auto n --hosts ":gateway.discord.gg discord.gg discord.com discordapp.com discordapp.net discord.media discordcdn.com discordcdn.net" -q1+s -s25+s -o5+s --auto n --hosts ":youtube.com youtu.be ytimg.com googlevideo.com ggpht.com suggestqueries.google.com" --oob 1 --tlsrec -5+se --auto n --tlsrec 1+s --auto n'
           bat("discord.bat", "QP3PC YouTube+Discord bypass", dc)
+          alt = '--ip 127.0.0.1 --port 1080 --hosts :youtubei.googleapis.com --split 1+s --disorder 3+s --auto n --hosts ":youtube.com youtu.be ytimg.com googlevideo.com ggpht.com suggestqueries.google.com" --split 1+s --disorder 3+s --auto n --tlsrec 1+s --auto n'
+          bat("youtube-alt.bat", "QP3PC YouTube ALT disorder", alt)
+          auto = '--ip 127.0.0.1 --port 1080 --hosts :youtubei.googleapis.com -q1+s -s25+s -o5+s --auto t --hosts ":youtube.com youtu.be ytimg.com googlevideo.com ggpht.com suggestqueries.google.com" --oob 1 --tlsrec -5+se --auto t --hosts ":youtube.com youtu.be ytimg.com googlevideo.com ggpht.com suggestqueries.google.com" --split 1+s --disorder 3+s --auto t --hosts ":youtube.com youtu.be ytimg.com googlevideo.com ggpht.com suggestqueries.google.com" --disorder 1 --fake -1 --auto t --tlsrec 1+s --auto n'
+          bat("youtube-auto.bat", "QP3PC YouTube AUTO self-tuning", auto)
           readme = """QP3PC - обход блокировок для Windows (byedpi)
           ================================================
 
@@ -687,7 +693,22 @@ jobs:
           - Антивирусы иногда ругаются на byedpi. Это upstream byedpi v0.17.3
             (github.com/hufrea/byedpi), собранный mingw-компилятором в CI.
 
-          Собрано автоматически в CI. Телефонная версия приложения этим не заменяется.
+          Собрано автоматически в CI. ЕСЛИ YOUTUBE НЕ ГРУЗИТСЯ
+0. Сразу после запуска окно батника закрылось или в нём ошибка?
+   Частая причина - антивирус удалил/заблокировал byedpi.exe (неподписанный
+   exe). Проверь, что byedpi.exe на месте в папке; разреши его в антивирусе
+   (добавь папку в исключения) и запусти ещё раз. SmartScreen:
+   "Подробнее" - "Выполнить в любом случае".
+1. Прокси в браузере точно включён? SOCKS5, адрес 127.0.0.1, порт 1080,
+   и DNS через прокси (в Firefox - соответствующая галочка). Без этого
+   браузер ходит мимо byedpi - обхода не будет.
+2. Попробуй youtube-auto.bat (подбирает стратегию сам при обрыве),
+   затем youtube-alt.bat (классический disorder).
+3. Проверка: открой через тот же прокси http://example.com - если сайт
+   открывается, а YouTube нет, напиши, что показывает браузер
+   (бесконечная загрузка / ошибка TLS / "доступ ограничен").
+
+Телефонная версия приложения этим не заменяется.
           """
           open("bundle/README.txt", "w", encoding="utf-8", newline="\r\n").write(readme)
           with zipfile.ZipFile("qp3-pc-bundle.zip", "w", zipfile.ZIP_DEFLATED) as z:
