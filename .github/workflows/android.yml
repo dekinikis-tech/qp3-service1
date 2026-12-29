@@ -656,39 +656,39 @@ jobs:
           dc = '--ip 127.0.0.1 --port 1080 --hosts :youtubei.googleapis.com -q1+s -s25+s -o5+s --auto n --hosts ":gateway.discord.gg discord.gg discord.com discordapp.com discordapp.net discord.media discordcdn.com discordcdn.net" -q1+s -s25+s -o5+s --auto n --hosts ":youtube.com youtu.be ytimg.com googlevideo.com ggpht.com suggestqueries.google.com" --oob 1 --tlsrec -5+se --auto n --tlsrec 1+s --auto n'
           bat("discord.bat", "QP3PC YouTube+Discord bypass", dc)
           readme = """QP3PC - обход блокировок для Windows (byedpi)
-================================================
+          ================================================
 
-ЧТО ВНУТРИ
-byedpi.exe - движок обхода (тот же, что работает внутри телефонного
-приложения VPN Scout). Стратегии в батниках - те самые, что на телефоне
-держат YouTube (youtubei.googleapis.com и youtube.com/googlevideo.com).
+          ЧТО ВНУТРИ
+          byedpi.exe - движок обхода (тот же, что работает внутри телефонного
+          приложения VPN Scout). Стратегии в батниках - те самые, что на телефоне
+          держат YouTube (youtubei.googleapis.com и youtube.com/googlevideo.com).
 
-КАК ПОЛЬЗОВАТЬСЯ
-1. Распакуй zip в любую папку.
-2. Запусти youtube.bat. Окно не закрывать, пока нужен обход.
-3. Включи SOCKS5-прокси 127.0.0.1:1080:
-   - Firefox: Настройки - Основные - Параметры сети - Настроить:
-     тип прокси SOCKS v5, адрес 127.0.0.1, порт 1080, и отметь
-     "использовать прокси-сервер и для DNS".
-   - Chrome: ярлык с ключом --proxy-server="socks5://127.0.0.1:1080"
-     или расширение SwitchyOmega.
-   - Только в браузере надёжнее, чем системный прокси Windows.
-4. Открой YouTube. Закончил - закрой окно батника и выключи прокси.
+          КАК ПОЛЬЗОВАТЬСЯ
+          1. Распакуй zip в любую папку.
+          2. Запусти youtube.bat. Окно не закрывать, пока нужен обход.
+          3. Включи SOCKS5-прокси 127.0.0.1:1080:
+             - Firefox: Настройки - Основные - Параметры сети - Настроить:
+               тип прокси SOCKS v5, адрес 127.0.0.1, порт 1080, и отметь
+               "использовать прокси-сервер и для DNS".
+             - Chrome: ярлык с ключом --proxy-server="socks5://127.0.0.1:1080"
+               или расширение SwitchyOmega.
+             - Только в браузере надёжнее, чем системный прокси Windows.
+          4. Открой YouTube. Закончил - закрой окно батника и выключи прокси.
 
-DISCORD
-discord.bat - тот же YouTube плюс проба для Discord. На телефоне Discord
-этим способом не ожил (там работает только релей через Cloudflare),
-на домашней сети может заработать - попробуй при желании.
+          DISCORD
+          discord.bat - тот же YouTube плюс проба для Discord. На телефоне Discord
+          этим способом не ожил (там работает только релей через Cloudflare),
+          на домашней сети может заработать - попробуй при желании.
 
-ЕСЛИ НЕ РАБОТАЕТ
-- Проверь, что окно батника открыто и порт 1080 не занят другой программой.
-- SmartScreen может предупредить, что издатель неизвестен:
-  "Подробнее" - "Выполнить в любом случае". Это нормально для такой сборки.
-- Антивирусы иногда ругаются на byedpi. Это upstream byedpi v17.3
-  (github.com/hufrea/byedpi), собранный mingw-компилятором в CI.
+          ЕСЛИ НЕ РАБОТАЕТ
+          - Проверь, что окно батника открыто и порт 1080 не занят другой программой.
+          - SmartScreen может предупредить, что издатель неизвестен:
+            "Подробнее" - "Выполнить в любом случае". Это нормально для такой сборки.
+          - Антивирусы иногда ругаются на byedpi. Это upstream byedpi v17.3
+            (github.com/hufrea/byedpi), собранный mingw-компилятором в CI.
 
-Собрано автоматически в CI. Телефонная версия приложения этим не заменяется.
-"""
+          Собрано автоматически в CI. Телефонная версия приложения этим не заменяется.
+          """
           open("bundle/README.txt", "w", encoding="utf-8", newline="\r\n").write(readme)
           with zipfile.ZipFile("qp3-pc-bundle.zip", "w", zipfile.ZIP_DEFLATED) as z:
               for f in sorted(os.listdir("bundle")):
