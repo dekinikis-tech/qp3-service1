@@ -1612,13 +1612,14 @@ import hev.htproxy.TProxyService;
         final int[] gwVariant = { ServicePlanner.gatewayVariant };
         final int[] restVariant = { ServicePlanner.discordRestVariant };
         final int[] mediaVariant = { ServicePlanner.discordMediaVariant };
-        final boolean discordPinned = true; // 96161: Flowseal 2.0 pin, no Discord walk/matrix
+        final boolean discordPinned = true; // 96164: no Java-side Discord walk; the engine races/learns (ServicePlanner ladder)
         if (discordPinned) {
             gwVariant[0] = 11; restVariant[0] = -1; mediaVariant[0] = -1;
             ServicePlanner.gatewayVariant = 11;
             ServicePlanner.discordRestVariant = -1;
             ServicePlanner.discordMediaVariant = -1;
-            audit("Discord: зафиксирован hostfake delta1 по образцу youtubei (одна группа на все хосты Discord); подбор Discord пропущен");
+            ServicePlanner.hostCacheFile = new File(getFilesDir(), "hostcache.txt").getAbsolutePath();
+            audit("Discord: лестница методов в движке (гонка вариантов на живых соединениях приложения + обучение по хосту, кэш hostcache.txt); Java-подбор Discord пропущен");
             }
         final int[] tgVariant = { ServicePlanner.tgVariant };
         final int[] yiVariant = { ServicePlanner.youtubeiMethod };
@@ -2532,17 +2533,19 @@ import hev.htproxy.TProxyService;
                         ServicePlanner.discordRestVariant = savedRest >= 0 && savedRest <= 7 ? savedRest : -1;
                         int savedMedia = currentTransport().equals(tgChoice.getString("gw_net", "")) ? tgChoice.getInt("media_variant", -1) : -1;
                         ServicePlanner.discordMediaVariant = savedMedia >= 0 && savedMedia <= 8 ? savedMedia : -1;
-                        // 96163 PIN: Discord fixed to hostfake
-                        // delta1 (variant 11, youtubei-style) for
-                        // all Discord hosts in one group - the
-                        // large app hellos get a decoy SNI in front
-                        // of the DPI exactly like youtubei. 96162's
-                        // disoob pin (internal 1) left the app
-                        // unchanged. Walk/matrix remain gated off.
-                        // Unpin: remove these lines + discordPinned.
+                        // 96164: pinned single-variant Discord is
+                        // retired - ServicePlanner installs the
+                        // in-engine race/trigger ladder for all
+                        // Discord hosts (gatewayVariant no longer
+                        // reaches the plan; assignments below only
+                        // keep the gated-off walk state consistent).
+                        // 96163's hostfake delta1 pin left Discord
+                        // fully dead in the app. Walk/matrix remain
+                        // gated off by discordPinned.
                         ServicePlanner.gatewayVariant = 11;
                         ServicePlanner.discordRestVariant = -1;
                         ServicePlanner.discordMediaVariant = -1;
+                        ServicePlanner.hostCacheFile = new File(getFilesDir(), "hostcache.txt").getAbsolutePath();
                         // 96154 ROLLBACK TEST: the 96134/96145 force
                         // of googlevideoShape=3 (fakedsplit) is
                         // removed. 96105 recorded fakedsplit

@@ -19,6 +19,7 @@ public class ServicePlannerTest {
         ServicePlanner.googlevideoShape = 0;
         ServicePlanner.discordRestVariant = -1;
         ServicePlanner.discordMediaVariant = -1;
+        ServicePlanner.hostCacheFile = null;
     }
     @After public void restoreStatics() {
         ServicePlanner.youtubeiMethod = 8;
@@ -27,6 +28,20 @@ public class ServicePlannerTest {
         ServicePlanner.googlevideoShape = 0;
         ServicePlanner.discordRestVariant = -1;
         ServicePlanner.discordMediaVariant = -1;
+        ServicePlanner.hostCacheFile = null;
+    }
+
+    /** Segments of every Discord ladder rung (groups whose --hosts value carries gateway.discord.gg). */
+    private static List<String> discordLadderSegments(List<String> tokens) {
+        List<String> segs = new ArrayList<>();
+        for (int i = 0; i + 1 < tokens.size(); i++) {
+            if ("--hosts".equals(tokens.get(i)) && tokens.get(i + 1).contains("gateway.discord.gg")) {
+                int end = i + 1;
+                while (end < tokens.size() && !"--auto".equals(tokens.get(end))) end++;
+                segs.add(String.join(" ", tokens.subList(i, end)));
+            }
+        }
+        return segs;
     }
 
     private static ArrayList<String> build() {
@@ -77,13 +92,16 @@ public class ServicePlannerTest {
     @Test public void hostfakeGroupsUseAutottl() {
         // 96096: fixed TTL reached nearby anycast edges and broke
         // sustained flows; the engine now measures hops per IP.
-        ServicePlanner.gatewayVariant = 2;
-        String seg = segment(build(), "gateway.discord.gg");
-        // 96103: variant 2 is fakedsplit+md5sig.
-        assertTrue(seg.contains("--fake 0+ne"));
-        assertTrue(seg.contains("hostfake"));
-        assertTrue(seg.contains("--fake-sni"));
-        assertTrue(seg.contains("--autottl 2:3-12"));
+        // 96164: hostfake autottl delta2 is ladder rung 2,
+        // fakedsplit+md5sig is rung 3.
+        List<String> ladder = discordLadderSegments(build());
+        assertEquals(5, ladder.size());
+        assertTrue(ladder.get(1).contains("--fake 0+he"));
+        assertTrue(ladder.get(1).contains("--fake-sni"));
+        assertTrue(ladder.get(1).contains("--autottl 2:3-12"));
+        assertTrue(ladder.get(2).contains("--fake 0+ne"));
+        assertTrue(ladder.get(2).contains("hostfake"));
+        assertTrue(ladder.get(2).contains("--autottl 2:3-12"));
         ServicePlanner.youtubeiMethod = 9;
         String yi = segment(build(), "youtubei.googleapis.com");
         assertTrue(yi.contains("--autottl 1:3-12"));
@@ -94,8 +112,8 @@ public class ServicePlannerTest {
         // leaving the --hosts group empty (plain passthrough) and
         // putting the ladder into an unlimited group that shadowed
         // every later group. It also carried -t10/-b1500/-f-1/-S.
-        ServicePlanner.gatewayVariant = 0;
-        String seg = segment(build(), "gateway.discord.gg");
+        // 96164: the clean cascade is ladder rung 4.
+        String seg = discordLadderSegments(build()).get(3);
         assertTrue(seg.contains("-d1"));
         assertTrue(seg.contains("-d35+s"));
         assertTrue(seg.contains("-At,r,s"));
@@ -117,13 +135,57 @@ public class ServicePlannerTest {
         assertTrue(seg.contains("www.google.com"));
     }
 
-    @Test public void discordMainGroupFollowsGatewayVariant() {
-        ServicePlanner.gatewayVariant = 2;
-        assertTrue(segment(build(), "discord.com").contains("--fake 0+ne"));
-        ServicePlanner.gatewayVariant = 1;
-        assertTrue(segment(build(), "discord.com").contains("-q1+s"));
+    @Test public void discordLadderIgnoresPinnedVariant() {
+        // 96164: no pinned variant reaches the plan - the ladder
+        // is identical for every gatewayVariant value.
         ServicePlanner.gatewayVariant = 0;
-        assertTrue(segment(build(), "discord.com").contains("-At,r,s"));
+        List<String> a = discordLadderSegments(build());
+        ServicePlanner.gatewayVariant = 2;
+        assertEquals(a, discordLadderSegments(build()));
+        ServicePlanner.gatewayVariant = 11;
+        assertEquals(a, discordLadderSegments(build()));
+        // Rung order = evidence order (96157 online disoob first,
+        // light oob+tlsrec last).
+        assertTrue(a.get(0).contains("-q1+s"));
+        assertTrue(a.get(4).contains("--tlsrec -5+se"));
+    }
+
+    @Test public void discordLadderChainsAutoDetect() {
+        // Fork semantics (disassembly): "--auto t,r,s,c" marks the
+        // NEXT group as trigger fallback and enables
+        // auto_reconnect/racing; "--auto-mode o,s" must ride on
+        // every rung (onreconn+sort, never noreconn which the
+        // race loop skips).
+        ArrayList<String> tokens = build();
+        List<String> autos = new ArrayList<>();
+        for (int i = 0; i + 1 < tokens.size(); i++) {
+            if ("--hosts".equals(tokens.get(i)) && tokens.get(i + 1).contains("gateway.discord.gg")) {
+                int end = i + 1;
+                while (!"--auto".equals(tokens.get(end))) end++;
+                autos.add(tokens.get(end + 1));
+                assertTrue(String.join(" ", tokens.subList(i, end)).contains("--auto-mode o,s"));
+                // Same full host list on every rung.
+                assertTrue(tokens.get(i + 1).contains("discord.com"));
+                assertTrue(tokens.get(i + 1).contains("discordapp.net"));
+                assertTrue(tokens.get(i + 1).contains("discordcdn.com"));
+            }
+        }
+        assertEquals(5, autos.size());
+        for (int i = 0; i < 4; i++) assertEquals("t,r,s,c", autos.get(i));
+        assertEquals("n", autos.get(4));
+        // Ladder precedes Telegram groups, ipset and catch-all.
+        int ladder = indexOfToken(tokens, "gateway.discord.gg");
+        assertTrue(ladder < tokens.indexOf("--ipset"));
+        assertTrue(ladder < indexOfToken(tokens, "web.telegram.org"));
+    }
+
+    @Test public void hostCacheOptionsAppendedWhenFileSet() {
+        assertFalse(build().contains("--host-cache"));
+        ServicePlanner.hostCacheFile = "/data/user/0/x/files/hostcache.txt";
+        ArrayList<String> tokens = build();
+        assertTrue(tokens.contains("--host-cache"));
+        int i = tokens.indexOf("--host-cache-file");
+        assertTrue(i >= 0 && tokens.get(i + 1).equals("/data/user/0/x/files/hostcache.txt"));
     }
 
 
@@ -148,52 +210,6 @@ public class ServicePlannerTest {
         }
     }
 
-    @Test public void gatewayVariantsProduceDistinctGroups() {
-        ServicePlanner.gatewayVariant = 0;
-        assertTrue(segment(build(), "gateway.discord.gg").contains("-At,r,s"));
-        ServicePlanner.gatewayVariant = 1;
-        assertTrue(segment(build(), "gateway.discord.gg").contains("-q1+s"));
-        ServicePlanner.gatewayVariant = 2;
-        assertTrue(segment(build(), "gateway.discord.gg").contains("--fake 0+ne"));
-        ServicePlanner.gatewayVariant = 3;
-        String seg = segment(build(), "gateway.discord.gg");
-        // 96109: variant 3 is now disoob + rcvbuf (media segment).
-        assertTrue(seg.contains("-q1+s"));
-        assertTrue(seg.contains("--rcvbuf"));
-        assertFalse(seg.contains("-At,r,s"));
-        ServicePlanner.gatewayVariant = 4;
-        seg = segment(build(), "gateway.discord.gg");
-        // 96120: variant 4 = clean hostfake autottl delta 2 (the
-        // 96096 full-score shape, absent from variants since 96085).
-        assertTrue(seg.contains("--fake 0+he"));
-        assertTrue(seg.contains("--autottl"));
-        assertTrue(seg.contains("2:3-12"));
-        assertFalse(seg.contains("-At,r,s"));
-        // 96157: old light DiscordMediaAuto candidates.
-        ServicePlanner.gatewayVariant = 5;
-        seg = segment(build(), "gateway.discord.gg");
-        assertTrue(seg.contains("--oob 1"));
-        assertTrue(seg.contains("--tlsrec -5+se"));
-        ServicePlanner.gatewayVariant = 6;
-        seg = segment(build(), "gateway.discord.gg");
-        assertTrue(seg.contains("--disorder 1"));
-        ServicePlanner.gatewayVariant = 7;
-        seg = segment(build(), "gateway.discord.gg");
-        assertTrue(seg.contains("--oob 1"));
-        assertTrue(seg.contains("--tlsrec 1+s"));
-        // 96159: variant 8 = clean cascade + rcvbuf.
-        ServicePlanner.gatewayVariant = 8;
-        seg = segment(build(), "gateway.discord.gg");
-        assertTrue(seg.contains("--rcvbuf"));
-        assertTrue(seg.contains("-At,r,s"));
-        // 96163: variant 11 = hostfake delta 1.
-        ServicePlanner.gatewayVariant = 11;
-        seg = segment(build(), "gateway.discord.gg");
-        assertTrue(seg.contains("--fake 0+he"));
-        assertTrue(seg.contains("1:3-12"));
-        assertTrue(seg.contains("--fake-sni"));
-    }
-
     @Test public void telegramRelayHostsGetHostfakeBeforeIpset() {
         ArrayList<String> tokens = build();
         int tg = indexOfToken(tokens, "web.telegram.org");
@@ -211,8 +227,11 @@ public class ServicePlannerTest {
         int gw = indexOfToken(tokens, "gateway.discord.gg");
         assertTrue(yt >= 0 && dc >= 0 && gw >= 0);
         assertFalse(tokens.get(yt).contains("youtubei"));
-        assertFalse(tokens.get(dc).contains("gateway.discord.gg"));
-        assertTrue(gw < dc);
+        // 96164: gateway and CDN hosts share the single ladder
+        // host list (same token on every rung).
+        assertEquals(tokens.get(dc), tokens.get(gw));
+        assertTrue(tokens.get(gw).contains("discordcdn.com"));
+        assertTrue(gw < tokens.indexOf("--ipset"));
     }
 
     @Test public void telegramRelayVariantsProduceDistinctGroups() {

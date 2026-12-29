@@ -115,7 +115,7 @@ import java.util.*;
         out.add("--hosts");
         out.add(":" + String.join(" ", hosts));
         Collections.addAll(out, METHODS[ method]);
-        Collections.addAll(out, "--auto", "none");
+        Collections.addAll(out, "--auto", "n");
         }
     // Clean hostfake group (no embedded -Ku segments): a fake
     // ClientHello with decoy SNI spans the real SNI at the DPI
@@ -181,6 +181,60 @@ import java.util.*;
         else if (variant == 11) addHostfakeGroup(out, hosts, "1:3-12");
         else addGroupRaw(out, hosts, CASCADE_CLEAN);
         }
+    // 96164 DISCORD LADDER: the engine's own race + trigger
+    // learning ladder, replacing every pinned single variant
+    // (96161 Flowseal translation, 96162 disoob pin, 96163 hostfake
+    // delta1 pin - all dead or unchanged in the app). Fork
+    // semantics verified by disassembly of libscoutfast.so:
+    //  - "--auto t,r,s,c" ends a group and marks the NEXT group as
+    //    a fallback candidate for torst/redirect/TLS/connect
+    //    triggers; any detect!=0 sets params.auto_reconnect.
+    //  - "--auto-mode o,s" (onreconn+sort) per rung: buffered
+    //    ClientHellos are replayed transparently with the next
+    //    rung on failure, and failing rungs sink in priority.
+    //  - on_tunnel may race rung2 in parallel against rung1
+    //    (first ServerHello wins; the loser is dropped).
+    //  - winners are cached per destination IP (engine cache)
+    //    and per registrable domain (host-cache below), so the
+    //    app's own retries converge on a working rung per host.
+    // Every rung carries the SAME full Discord host list
+    // (gateway included), mirroring the 0.65 per-component idea
+    // without Java probes: gateway.discord.gg, discord.com REST
+    // and media/CDN learn independently via the SLD host-cache.
+    // Rung order = evidence order: disoob held Gateway sustained
+    // and showed online (96157-96160); hostfake delta2 has the
+    // only recorded full probe score (96096); fakedsplit+md5sig
+    // kills its fake at the server at any TTL (96103); clean
+    // cascade is the heavy fallback; light oob+tlsrec last (the
+    // googlevideo-winning METHODS[1] shape, never pinned whole
+    // for Discord). Hostfake delta1 (96163 pin) is excluded: it
+    // regressed the app to fully dead.
+    static final String[] DISCORD_ALL = {
+        "gateway.discord.gg", "discord.gg", "discord.com", "discordapp.com",
+        "discordapp.net", "discord.media", "discordcdn.com", "discordcdn.net" };
+    // Persistent host-cache file (set by VpnTunnelService to an
+    // app-private absolute path); null = in-memory cache only.
+    static volatile String hostCacheFile = null;
+    static void addLadderGroup(ArrayList < String > out, String[] hosts, String nextDetect, String... flags) {
+        out.add("--hosts");
+        out.add(":" + String.join(" ", hosts));
+        Collections.addAll(out, flags);
+        out.add("--auto-mode");
+        out.add("o,s");
+        out.add("--auto");
+        out.add(nextDetect);
+        }
+    static void addDiscordLadder(ArrayList < String > out) {
+        addLadderGroup(out, DISCORD_ALL, "t,r,s,c", "-q1+s", "-s25+s", "-o5+s");
+        addLadderGroup(out, DISCORD_ALL, "t,r,s,c",
+            "--split", "0+h", "--fake", "0+he", "--fake-offset", "0+h", "--ttl", "3",
+            "--fake-sni", "www.google.com", "--fake-tls-mod", "orig", "--autottl", "2:3-12");
+        addLadderGroup(out, DISCORD_ALL, "t,r,s,c",
+            "--fake", "0+ne", "--fake-offset", "0", "--fake-sni", "www.google.com",
+            "--fake-tls-mod", "hostfake", "-S", "--ttl", "4", "--autottl", "2:3-12");
+        addLadderGroup(out, DISCORD_ALL, "t,r,s,c", CASCADE_CLEAN);
+        addLadderGroup(out, DISCORD_ALL, "n", "--oob", "1", "--tlsrec", "-5+se");
+        }
     // Flags + userspace-wssize rcvbuf appended (96112): the fork
     // validates the initial window b in [256, 1048576] and the
     // restore value <= 4194304 (handler disassembly, 96110).
@@ -194,7 +248,7 @@ import java.util.*;
         out.add("--hosts");
         out.add(":" + String.join(" ", hosts));
         Collections.addAll(out, flags);
-        Collections.addAll(out, "--auto", "none");
+        Collections.addAll(out, "--auto", "n");
         }
     public static ArrayList < String > build(String engine, int port, int youtube, int discord) {
         if (engine == null || engine.isEmpty() || port < 1 || port > 65535 || youtube < - 1 || youtube >= METHODS.length || discord < - 1 || discord >= METHODS.length) throw new IllegalArgumentException();
@@ -207,8 +261,8 @@ import java.util.*;
         // below the catch-all never engaged (simulated). These
         // groups are UDP-only (IS_UDP bit), so TCP routing below
         // is unaffected.
-        out.add("-Ku"); out.add("-V"); out.add("19294-19344"); out.add("-a"); out.add("6"); out.add("--auto"); out.add("none");
-        out.add("-Ku"); out.add("-V"); out.add("50000-60000"); out.add("-a"); out.add("6"); out.add("--auto"); out.add("none");
+        out.add("-Ku"); out.add("-V"); out.add("19294-19344"); out.add("-a"); out.add("6"); out.add("--auto"); out.add("n");
+        out.add("-Ku"); out.add("-V"); out.add("50000-60000"); out.add("-a"); out.add("6"); out.add("--auto"); out.add("n");
         // 96154 ROLLBACK TEST: the 96116 QUIC fake-Initial group
         // (-Kq -a 10 --quic-rand) is retired - QUIC/443 now
         // relays plain, as before 96116. The group engaged on
@@ -268,7 +322,10 @@ import java.util.*;
             }
         else if (youtubeiMethod == 10) addFakedsplitGroup(out, new String[] { "youtubei.googleapis.com" }, "1:3-12");
         else addGroup(out, new String[] { "youtubei.googleapis.com" }, youtubeiMethod);
-        addVariantGroup(out, new String[] { "gateway.discord.gg", "discord.gg" }, gatewayVariant);
+        // 96164: Discord ladder (race + trigger learning in the
+        // engine) replaces the pinned gateway/DISCORD variant
+        // groups; gatewayVariant no longer reaches the plan.
+        addDiscordLadder(out);
         // 96154 ROLLBACK TEST: no dedicated googlevideo group.
         // The original simple planner (d9507b4) carried
         // googlevideo.com inside YOUTUBE under the page-selected
@@ -282,7 +339,9 @@ import java.util.*;
         // googlevideoShape no longer reaches the plan (the
         // startup battery is disabled with this rollback).
         addGroup(out, YOUTUBE, youtube < 0 ? 1 : youtube);
-        addVariantGroup(out, DISCORD, gatewayVariant);
+        // (Discord hosts are fully covered by the ladder above;
+        // no second Discord group - duplicate hosts would shadow
+        // ladder rungs in find_dp order.)
         // Telegram relay hosts (bridge pool SNI *.web.telegram.org
         // and CF-proxy kws* base domains): variant from tgVariant
         // (96086 final-chain TLS repair). Hostfake (96085) and the
@@ -314,7 +373,7 @@ import java.util.*;
         out.add("--split");
         out.add("8");
         out.add("--auto");
-        out.add("none");
+        out.add("n");
         // App-specific endpoints get the strong disoob cascade (#9)
         // regardless of the page-selected method. The browser-proven
         // light YouTube method (#2) is only probe-evidenced for
@@ -353,9 +412,17 @@ import java.util.*;
         out.add("--tlsrec");
         out.add("1+s");
         out.add("--auto");
-        out.add("none");
+        out.add("n");
         // (Voice/QUIC UDP groups sit at the head of build() since 96096;
         // here only the TCP catch-all remains, last by design.)
+        // 96164: per-domain winner cache (SNI -> group), persisted
+        // across restarts when a file path is set by the service.
+        // Loaded after parsing, saved periodically by the engine.
+        out.add("--host-cache");
+        if (hostCacheFile != null && !hostCacheFile.isEmpty()) {
+            out.add("--host-cache-file");
+            out.add(hostCacheFile);
+        }
         // Debug level 1: per-connection lines (SNI/host, group, QUIC
         // reject/drop events) into the captured engine log. Level 2 is
         // per-packet and deliberately not used. Voice counters match
