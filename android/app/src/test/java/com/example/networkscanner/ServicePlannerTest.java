@@ -180,7 +180,10 @@ public class ServicePlannerTest {
     }
 
     @Test public void hostCacheOptionsAppendedWhenFileSet() {
-        assertFalse(build().contains("--host-cache"));
+        // --host-cache is unconditional (in-memory learning);
+        // only the persisted file is optional.
+        assertTrue(build().contains("--host-cache"));
+        assertFalse(build().contains("--host-cache-file"));
         ServicePlanner.hostCacheFile = "/data/user/0/x/files/hostcache.txt";
         ArrayList<String> tokens = build();
         assertTrue(tokens.contains("--host-cache"));
