@@ -195,6 +195,11 @@ public class ServicePlannerTest {
         seg = segment(build(), "gateway.discord.gg");
         assertTrue(seg.contains("--oob 1"));
         assertTrue(seg.contains("--tlsrec 1+s"));
+        // 96159: variant 8 = clean cascade + rcvbuf.
+        ServicePlanner.gatewayVariant = 8;
+        seg = segment(build(), "gateway.discord.gg");
+        assertTrue(seg.contains("--rcvbuf"));
+        assertTrue(seg.contains("-At,r,s"));
     }
 
     @Test public void telegramRelayHostsGetHostfakeBeforeIpset() {

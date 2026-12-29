@@ -764,7 +764,7 @@ import hev.htproxy.TProxyService;
     // (SOCKS ATYP=1 to the given IP, SNI media.discordapp.net):
     // the old selection paired method x IP, and hostname probes
     // may be landing on a cut anycast IP while others pass.
-    private int mediaIpBytes(InetAddress ip) {
+    private int mediaIpBytes(InetAddress ip, String host, String path) {
         if (stopping || ip == null) return -1;
         int total = 0;
         java.net.Socket raw = null;
@@ -794,11 +794,11 @@ import hev.htproxy.TProxyService;
             int got = 0;
             while (got < tail.length) { int n = rin.read(tail, got, tail.length - got); if (n < 0) break; got += n; }
             javax.net.ssl.SSLSocketFactory factory = (javax.net.ssl.SSLSocketFactory) javax.net.ssl.SSLContext.getDefault().getSocketFactory();
-            ssl = (javax.net.ssl.SSLSocket) factory.createSocket(raw, "media.discordapp.net", 443, true);
+            ssl = (javax.net.ssl.SSLSocket) factory.createSocket(raw, host, 443, true);
             raw = null; // ownership transferred to ssl
             ssl.setSoTimeout(4000);
             ssl.startHandshake();
-            String http = "GET /stickers/1216467563744198836.gif HTTP/1.1\r\nHost: media.discordapp.net\r\nRange: bytes=0-65535\r\nUser-Agent: Mozilla/5.0\r\nConnection: close\r\n\r\n";
+            String http = "GET " + path + " HTTP/1.1\r\nHost: " + host + "\r\nRange: bytes=0-65535\r\nUser-Agent: Mozilla/5.0\r\nConnection: close\r\n\r\n";
             ssl.getOutputStream().write(http.getBytes("UTF-8"));
             ssl.getOutputStream().flush();
             byte[] buf = new byte[8192];
@@ -2088,8 +2088,25 @@ import hev.htproxy.TProxyService;
                 int matrixBestVariant = -1;
                 StringBuilder mb = new StringBuilder();
                 try {
-                    InetAddress[] mediaIps = ipv4All("media.discordapp.net");
-                    for (int cand : new int[] { 1, 6, 3 }) {
+                    // 96159: IPs from Xray DNS (the resolver the
+                    // chain itself uses via PreviewAuto.dns), not
+                    // the system resolver - 96158 matrix IPs may
+                    // have been a different, dead set.
+                    InetAddress[] mediaIps;
+                    try {
+                        java.util.List < InetAddress > viaXray = PreviewAuto.dns("media.discordapp.net");
+                        mediaIps = viaXray.toArray(new InetAddress[0]);
+                        if (mediaIps.length == 0) mediaIps = ipv4All("media.discordapp.net");
+                        } catch (Exception dnsFailure) {
+                        mediaIps = ipv4All("media.discordapp.net");
+                        }
+                    try {
+                        java.util.List < InetAddress > ctrlIps = PreviewAuto.dns("discord.com");
+                        if (!ctrlIps.isEmpty()) audit("Discord MEDIA matrix control discord.com IP1: " + mediaIpBytes(ctrlIps.get(0), "discord.com", "/") + "Б");
+                        } catch (Throwable ctrlFailure) {
+                        audit("Discord MEDIA matrix control: ошибка (" + ctrlFailure.getClass().getSimpleName() + ")");
+                        }
+                    for (int cand : new int[] { 1, 8, 6, 3 }) {
                         if (stopping) break;
                         mediaVariant[0] = cand;
                         try {
@@ -2104,7 +2121,7 @@ import hev.htproxy.TProxyService;
                             }
                         for (int ii = 0; ii < mediaIps.length && ii < 3; ii++) {
                             if (stopping) break;
-                            int bytes = mediaIpBytes(mediaIps[ii]);
+                            int bytes = mediaIpBytes(mediaIps[ii], "media.discordapp.net", "/stickers/1216467563744198836.gif");
                             if (mb.length() > 0) mb.append("; ");
                             mb.append("v").append(cand + 1).append(" IP").append(ii + 1).append(": ").append(bytes).append("Б");
                             if (bytes > matrixBestBytes) { matrixBestBytes = bytes; matrixBestVariant = cand; }
@@ -2112,7 +2129,7 @@ import hev.htproxy.TProxyService;
                             }
                         if (matrixBestBytes >= 65536) break;
                         }
-                    audit("Discord MEDIA matrix: " + mb + " | лучший " + matrixBestBytes + "Б вариант " + (matrixBestVariant + 1));
+                    audit("Discord MEDIA matrix: " + mb + " | лучший " + matrixBestBytes + "Б вариант " + (matrixBestVariant >= 0 ? String.valueOf(matrixBestVariant + 1) : "нет"));
                     } catch (Throwable t) {
                     audit("Discord MEDIA matrix: ошибка (" + t.getClass().getSimpleName() + ")");
                     }
@@ -2473,7 +2490,7 @@ import hev.htproxy.TProxyService;
                         int savedRest = currentTransport().equals(tgChoice.getString("gw_net", "")) ? tgChoice.getInt("rest_variant", -1) : -1;
                         ServicePlanner.discordRestVariant = savedRest >= 0 && savedRest <= 7 ? savedRest : -1;
                         int savedMedia = currentTransport().equals(tgChoice.getString("gw_net", "")) ? tgChoice.getInt("media_variant", -1) : -1;
-                        ServicePlanner.discordMediaVariant = savedMedia >= 0 && savedMedia <= 7 ? savedMedia : -1;
+                        ServicePlanner.discordMediaVariant = savedMedia >= 0 && savedMedia <= 8 ? savedMedia : -1;
                         // 96154 ROLLBACK TEST: the 96134/96145 force
                         // of googlevideoShape=3 (fakedsplit) is
                         // removed. 96105 recorded fakedsplit
