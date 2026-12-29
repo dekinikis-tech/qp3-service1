@@ -1560,10 +1560,12 @@ import hev.htproxy.TProxyService;
         final int[] activePair = {
             preliminary.youtube, preliminary.discord };
         final int[] gwVariant = { ServicePlanner.gatewayVariant };
+        final int[] restVariant = { ServicePlanner.discordRestVariant };
+        final int[] mediaVariant = { ServicePlanner.discordMediaVariant };
         final int[] tgVariant = { ServicePlanner.tgVariant };
         final int[] yiVariant = { ServicePlanner.youtubeiMethod };
         final int[] gvShape = { ServicePlanner.googlevideoShape };
-        final String[] installedKey = { preliminary.youtube + "|" + preliminary.discord + "|" + gwVariant[0] + "|" + yiVariant[0] + "|" + tgVariant[0] + "|" + gvShape[0] };
+        final String[] installedKey = { preliminary.youtube + "|" + preliminary.discord + "|" + gwVariant[0] + "|" + restVariant[0] + "|" + mediaVariant[0] + "|" + yiVariant[0] + "|" + tgVariant[0] + "|" + gvShape[0] };
         final VideoFragmentProbe.Outcome[] videoCache = { null };
         final int[] videoPair = { -2, -2 };
         final String[] videoStatus = { "не проверялось" };
@@ -1581,10 +1583,12 @@ import hev.htproxy.TProxyService;
             public void install(int y, int d) throws Exception {
                 checkStopped();
                 ServicePlanner.gatewayVariant = gwVariant[0];
+                ServicePlanner.discordRestVariant = restVariant[0];
+                ServicePlanner.discordMediaVariant = mediaVariant[0];
                 ServicePlanner.youtubeiMethod = yiVariant[0];
                 ServicePlanner.tgVariant = tgVariant[0];
                 ServicePlanner.googlevideoShape = gvShape[0];
-                String key = y + "|" + d + "|" + gwVariant[0] + "|" + yiVariant[0] + "|" + tgVariant[0] + "|" + gvShape[0];
+                String key = y + "|" + d + "|" + gwVariant[0] + "|" + restVariant[0] + "|" + mediaVariant[0] + "|" + yiVariant[0] + "|" + tgVariant[0] + "|" + gvShape[0];
                 if (key.equals(installedKey[0]) && bypass != null && bypass.isAlive()) return;
                 // One retry (96094): a transient port-await failure
                 // here used to abort the whole verification with
@@ -1909,6 +1913,7 @@ import hev.htproxy.TProxyService;
         int gwBestVariant = ServicePlanner.gatewayVariant, gwBestScore = -1;
         boolean gwBestOk = false, gwBestWs = false, gwBestSus = false, gwBestMedia = false;
         int gwBestSusBytes = -1, gwBestMediaBytes = -1;
+        int gwRestBestVariant = -1, gwRestBestBytes = -1, gwMediaBestVariant = -1, gwMediaBestBytes = -1;
         long gwWalkStart = System.nanoTime();
         // Full order, saved variant first, then 4/3/2/1/0 (96120:
         // clean hostfake early - the only gateway shape with a
@@ -1972,6 +1977,8 @@ import hev.htproxy.TProxyService;
                 gwBestSusBytes = gwSusBytes;
                 gwBestMediaBytes = gwMediaBytes;
                 }
+            if (gwSusBytes > gwRestBestBytes) { gwRestBestBytes = gwSusBytes; gwRestBestVariant = ServicePlanner.gatewayVariant; }
+            if (gwMediaBytes > gwMediaBestBytes) { gwMediaBestBytes = gwMediaBytes; gwMediaBestVariant = ServicePlanner.gatewayVariant; }
             if (gwScore == 4) break;
             // Startup cut (96121): saved variant plus at most
             // three trials (4/3/2 in preference order); variants
@@ -2001,10 +2008,39 @@ import hev.htproxy.TProxyService;
             dSus = gwBestSus;
             audit("Discord Gateway: оставлен вариант " + (gwBestVariant + 1) + " как лучший по сумме проверок (" + gwBestScore + "/4)");
             }
-        dSus = gwBestSus;
-        audit("Discord Gateway: страница 40 КБ по выбранному варианту: " + dSus + " (" + gwBestSusBytes + "Б)");
-        audit("Discord Gateway: медиа 64 КБ по выбранному варианту: " + gwBestMedia + " (" + gwBestMediaBytes + "Б)");
-        if (gwOk) getSharedPreferences("adaptive_choice", MODE_PRIVATE).edit().putInt("gw_variant", ServicePlanner.gatewayVariant).putString("gw_net", currentTransport()).apply();
+        // 96156: components decoupled - the variant that proved
+        // the 40KB page serves REST hosts, the one that proved
+        // 64KB of media serves media/CDN, each only when it
+        // actually passed its threshold and differs from the
+        // gateway winner (old DpiRules principle, measured by
+        // the walk already running - no extra probes).
+        if (!stopping) {
+            if (gwRestBestBytes >= 40960 && gwRestBestVariant >= 0 && gwRestBestVariant != gwBestVariant) {
+                restVariant[0] = gwRestBestVariant;
+                audit("Discord REST: вариант " + (gwRestBestVariant + 1) + " отдельно (страница " + gwRestBestBytes + "Б)");
+                }
+            if (gwMediaBestBytes >= 65536 && gwMediaBestVariant >= 0 && gwMediaBestVariant != gwBestVariant) {
+                mediaVariant[0] = gwMediaBestVariant;
+                audit("Discord MEDIA: вариант " + (gwMediaBestVariant + 1) + " отдельно (медиа " + gwMediaBestBytes + "Б)");
+                }
+            if (restVariant[0] >= 0 || mediaVariant[0] >= 0) {
+                try {
+                    ops.install(r.youtube, r.discord);
+                    checkStopped();
+                    } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw e;
+                    } catch (Exception installFailure) {
+                    checkStopped();
+                    audit("Discord: раздельная установка компонентов не удалась (" + installFailure.getMessage() + ")");
+                    }
+                audit("Discord: компоненты раздельно — Gateway вариант " + (gwBestVariant + 1) + ", REST " + (restVariant[0] >= 0 ? "вариант " + (restVariant[0] + 1) : "как Gateway") + ", MEDIA " + (mediaVariant[0] >= 0 ? "вариант " + (mediaVariant[0] + 1) : "как Gateway"));
+                }
+            }
+        dSus = restVariant[0] >= 0 ? gwRestBestBytes >= 40960 : gwBestSus;
+        audit("Discord Gateway: страница 40 КБ по выбранному варианту: " + dSus + " (" + (restVariant[0] >= 0 ? gwRestBestBytes : gwBestSusBytes) + "Б)");
+        audit("Discord Gateway: медиа 64 КБ по выбранному варианту: " + (mediaVariant[0] >= 0 ? gwMediaBestBytes >= 65536 : gwBestMedia) + " (" + (mediaVariant[0] >= 0 ? gwMediaBestBytes : gwBestMediaBytes) + "Б)");
+        if (gwOk) getSharedPreferences("adaptive_choice", MODE_PRIVATE).edit().putInt("gw_variant", ServicePlanner.gatewayVariant).putInt("rest_variant", restVariant[0]).putInt("media_variant", mediaVariant[0]).putString("gw_net", currentTransport()).apply();
         // Telegram relay TLS through the final chain (96086):
         // every shape died at recv=517 in the 96085 journal, so
         // walk the remaining relay variants in the real grouped
@@ -2318,6 +2354,10 @@ import hev.htproxy.TProxyService;
                         ServicePlanner.tgVariant = savedTg >= 0 && savedTg <= 3 ? savedTg : 0;
                         int savedGw = currentTransport().equals(tgChoice.getString("gw_net", "")) ? tgChoice.getInt("gw_variant", 2) : 2;
                         ServicePlanner.gatewayVariant = savedGw >= 0 && savedGw <= 4 ? savedGw : 0;
+                        int savedRest = currentTransport().equals(tgChoice.getString("gw_net", "")) ? tgChoice.getInt("rest_variant", -1) : -1;
+                        ServicePlanner.discordRestVariant = savedRest >= 0 && savedRest <= 4 ? savedRest : -1;
+                        int savedMedia = currentTransport().equals(tgChoice.getString("gw_net", "")) ? tgChoice.getInt("media_variant", -1) : -1;
+                        ServicePlanner.discordMediaVariant = savedMedia >= 0 && savedMedia <= 4 ? savedMedia : -1;
                         // 96154 ROLLBACK TEST: the 96134/96145 force
                         // of googlevideoShape=3 (fakedsplit) is
                         // removed. 96105 recorded fakedsplit

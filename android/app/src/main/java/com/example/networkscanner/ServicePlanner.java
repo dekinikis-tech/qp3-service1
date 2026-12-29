@@ -7,6 +7,10 @@ import java.util.*;
         "web.telegram.org", "pclead.co.uk", "offshor.co.uk", "cakeisalie.co.uk", "noskomnadzor.co.uk", "lovetrue.co.uk", "sorokdva.co.uk", "pyatdesyatdva.co.uk", "kartoshka.co.uk", "sorokodin.co.uk", "pyatdesyatodin.co.uk", "notelega.co.uk", "ebally.co.uk", "nebally.co.uk", "havegreatday.co.uk", "pomogite.co.uk", "fixtelega.co.uk", "sadnews.co.uk", "onedaychamp.co.uk", "stopblocking.co.uk", "nothingthere.co.uk" };
     static final String[] DISCORD = {
         "discord.com", "discordapp.com", "discordapp.net", "discord.media", "discordcdn.com", "discordcdn.net" };
+    static final String[] DISCORD_REST = {
+        "discord.com", "discordapp.com", "discordapp.net" };
+    static final String[] DISCORD_MEDIA = {
+        "media.discordapp.net", "cdn.discordapp.com", "media.discordapp.com", "discord.media", "discordcdn.com", "discordcdn.net" };
     // Method for youtubei.googleapis.com, set by the large-hello
     // probe in AdaptiveProbe (default 8 = #9, the proven fallback).
     static volatile int youtubeiMethod = 8;
@@ -42,6 +46,13 @@ import java.util.*;
     // drops the fake on MD5 mismatch at any TTL; the real
     // hello follows untouched.
     static volatile int gatewayVariant = 2;
+    // 96156: Discord components decoupled (old DpiRules separate
+    // selection revived in the current planner): REST hosts and
+    // media/CDN hosts may follow their own variants, chosen by
+    // the final-chain walk's per-component measurements. -1 =
+    // follow gatewayVariant (pre-96156 behaviour).
+    static volatile int discordRestVariant = -1;
+    static volatile int discordMediaVariant = -1;
     // googlevideo desync shape, A/B-tested on the device at
     // startup (96098): 0=segment hostfake delta1 (default,
     // 96105: fakedsplit broke googlevideo even on Wi-Fi - TLS
@@ -261,7 +272,10 @@ import java.util.*;
         // googlevideoShape no longer reaches the plan (the
         // startup battery is disabled with this rollback).
         addGroup(out, YOUTUBE, youtube < 0 ? 1 : youtube);
-        addVariantGroup(out, DISCORD, gatewayVariant);
+        // 96156: media/CDN group before REST (explicit media
+        // subdomains also suffix-match the REST hosts).
+        addVariantGroup(out, DISCORD_MEDIA, discordMediaVariant >= 0 ? discordMediaVariant : gatewayVariant);
+        addVariantGroup(out, DISCORD_REST, discordRestVariant >= 0 ? discordRestVariant : gatewayVariant);
         // Telegram relay hosts (bridge pool SNI *.web.telegram.org
         // and CF-proxy kws* base domains): variant from tgVariant
         // (96086 final-chain TLS repair). Hostfake (96085) and the

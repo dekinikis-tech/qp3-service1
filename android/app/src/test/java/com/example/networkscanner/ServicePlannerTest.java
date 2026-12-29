@@ -17,12 +17,16 @@ public class ServicePlannerTest {
         ServicePlanner.gatewayVariant = 0;
         ServicePlanner.tgVariant = 0;
         ServicePlanner.googlevideoShape = 0;
+        ServicePlanner.discordRestVariant = -1;
+        ServicePlanner.discordMediaVariant = -1;
     }
     @After public void restoreStatics() {
         ServicePlanner.youtubeiMethod = 8;
         ServicePlanner.gatewayVariant = 0;
         ServicePlanner.tgVariant = 0;
         ServicePlanner.googlevideoShape = 0;
+        ServicePlanner.discordRestVariant = -1;
+        ServicePlanner.discordMediaVariant = -1;
     }
 
     private static ArrayList<String> build() {
@@ -120,6 +124,21 @@ public class ServicePlannerTest {
         assertTrue(segment(build(), "discord.com").contains("-q1+s"));
         ServicePlanner.gatewayVariant = 0;
         assertTrue(segment(build(), "discord.com").contains("-At,r,s"));
+    }
+
+    @Test public void discordComponentsDecouple() {
+        // 96156: REST and MEDIA may follow their own variants;
+        // -1 (default) follows the gateway variant.
+        ServicePlanner.gatewayVariant = 0;
+        assertTrue(segment(build(), "discord.com").contains("-At,r,s"));
+        assertTrue(segment(build(), "media.discordapp.net").contains("-At,r,s"));
+        ServicePlanner.discordRestVariant = 2;
+        ServicePlanner.discordMediaVariant = 4;
+        assertTrue(segment(build(), "gateway.discord.gg").contains("-At,r,s"));
+        assertTrue(segment(build(), "discord.com").contains("--fake 0+ne"));
+        String media = segment(build(), "media.discordapp.net");
+        assertTrue(media.contains("--fake 0+he"));
+        assertTrue(media.contains("2:3-12"));
     }
 
     @Test public void googlevideoFallsUnderYoutubeGroup() {
