@@ -1617,6 +1617,14 @@ import hev.htproxy.TProxyService;
         final int[] gwVariant = { ServicePlanner.gatewayVariant };
         final int[] restVariant = { ServicePlanner.discordRestVariant };
         final int[] mediaVariant = { ServicePlanner.discordMediaVariant };
+        final boolean discordPinned = true; // 96161: Flowseal 2.0 pin, no Discord walk/matrix
+        if (discordPinned) {
+            gwVariant[0] = 9; restVariant[0] = 9; mediaVariant[0] = 10;
+            ServicePlanner.gatewayVariant = 9;
+            ServicePlanner.discordRestVariant = 9;
+            ServicePlanner.discordMediaVariant = 10;
+            audit("Discord: зафиксирован по Flowseal 2.0 (Gateway/REST split@1+disorder, MEDIA hostfake); подбор Discord пропущен");
+            }
         final int[] tgVariant = { ServicePlanner.tgVariant };
         final int[] yiVariant = { ServicePlanner.youtubeiMethod };
         final int[] gvShape = { ServicePlanner.googlevideoShape };
@@ -1982,7 +1990,7 @@ import hev.htproxy.TProxyService;
         java.util.ArrayList < Integer > gwOrder = new java.util.ArrayList < > ();
         gwOrder.add(ServicePlanner.gatewayVariant);
         for (int v : new int[] { 4, 3, 2, 1, 0 }) if (v != ServicePlanner.gatewayVariant) gwOrder.add(v);
-        for (int gwStep = 0; gwStep < gwOrder.size() && !stopping; gwStep++) {
+        for (int gwStep = 0; gwStep < gwOrder.size() && !stopping && !discordPinned; gwStep++) {
             if (gwStep > 0) {
                 // Own walk budget (96113): the old OR with the global
                 // verifyStart>65s cap expired before variants 3/2/1
@@ -2079,7 +2087,7 @@ import hev.htproxy.TProxyService;
             // measured for media (8 cascade+rcvbuf, 0 clean
             // cascade); the other variants' media stalls are
             // already recorded in gwMediaBestBytes above.
-            if (gwMediaBestBytes < 65536) {
+            if (!discordPinned && gwMediaBestBytes < 65536) {
                 int mediaBeforeHostWalk = mediaVariant[0];
                 for (int cand : new int[] { 8, 0 }) {
                     if (stopping) break;
@@ -2116,7 +2124,7 @@ import hev.htproxy.TProxyService;
             // at all; the 0.65-era selection paired method with
             // a specific IP. Runs only when the walk found no
             // passing media variant.
-            if (gwMediaBestBytes < 65536) {
+            if (!discordPinned && gwMediaBestBytes < 65536) {
                 int mediaBeforeMatrix = mediaVariant[0];
                 int matrixBestBytes = -1;
                 int matrixBestVariant = -1;
@@ -2529,6 +2537,15 @@ import hev.htproxy.TProxyService;
                         ServicePlanner.discordRestVariant = savedRest >= 0 && savedRest <= 7 ? savedRest : -1;
                         int savedMedia = currentTransport().equals(tgChoice.getString("gw_net", "")) ? tgChoice.getInt("media_variant", -1) : -1;
                         ServicePlanner.discordMediaVariant = savedMedia >= 0 && savedMedia <= 8 ? savedMedia : -1;
+                        // 96161 PIN: Discord fixed to the Flowseal
+                        // 2.0 translation (variants 9/9/10); saved
+                        // variants and the whole Discord walk are
+                        // bypassed (unpin: remove these lines and
+                        // the discordPinned gates in
+                        // verifyAdaptiveFinal).
+                        ServicePlanner.gatewayVariant = 9;
+                        ServicePlanner.discordRestVariant = 9;
+                        ServicePlanner.discordMediaVariant = 10;
                         // 96154 ROLLBACK TEST: the 96134/96145 force
                         // of googlevideoShape=3 (fakedsplit) is
                         // removed. 96105 recorded fakedsplit

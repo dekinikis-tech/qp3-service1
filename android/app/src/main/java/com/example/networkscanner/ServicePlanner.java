@@ -179,6 +179,16 @@ import java.util.*;
         // 96159: clean cascade + rcvbuf (return-path segmentation
         // candidate for media, whose body stalls at ~1.6KB).
         else if (variant == 8) addGroupRaw(out, hosts, withRcvbuf(CASCADE_CLEAN));
+        // 96161: Flowseal 2.0 general.bat translations.
+        // Domain TLS (gateway/API): multisplit pos=1 seqovl=568
+        // pattern tls_4pda -> stream split1+disorder+oob; the
+        // seqovl packet overlap itself has no fork equivalent.
+        else if (variant == 9) addGroupRaw(out, hosts, "--split", "1+s", "--disorder", "3+s", "--oob", "1+s");
+        // Discord Media: multisplit pos=1 seqovl=681 pattern
+        // tls_google -> hostfake fake-hello segment (SNI
+        // www.google.com) with autottl delta 1, the closest fork
+        // mechanism to the seqovl fake segment.
+        else if (variant == 10) addHostfakeGroup(out, hosts, "1:3-12");
         else addGroupRaw(out, hosts, CASCADE_CLEAN);
         }
     // Flags + userspace-wssize rcvbuf appended (96112): the fork

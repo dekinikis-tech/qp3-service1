@@ -200,6 +200,15 @@ public class ServicePlannerTest {
         seg = segment(build(), "gateway.discord.gg");
         assertTrue(seg.contains("--rcvbuf"));
         assertTrue(seg.contains("-At,r,s"));
+        // 96161: Flowseal 2.0 translations (variants 9/10).
+        ServicePlanner.gatewayVariant = 9;
+        seg = segment(build(), "gateway.discord.gg");
+        assertTrue(seg.contains("--split 1+s"));
+        assertTrue(seg.contains("--disorder 3+s"));
+        ServicePlanner.gatewayVariant = 10;
+        seg = segment(build(), "gateway.discord.gg");
+        assertTrue(seg.contains("--fake 0+he"));
+        assertTrue(seg.contains("--fake-sni"));
     }
 
     @Test public void telegramRelayHostsGetHostfakeBeforeIpset() {
