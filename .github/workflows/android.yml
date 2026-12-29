@@ -86,7 +86,7 @@ jobs:
           def attempt():
               priv = X25519PrivateKey.generate()
               pub = priv.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
-              sec = priv.private_bytes(serialization.Encoding.Raw, serialization.PrivateFormat.Raw)
+              sec = priv.private_bytes(serialization.Encoding.Raw, serialization.PrivateFormat.Raw, serialization.NoEncryption())
               body = json.dumps({"key": base64.b64encode(pub).decode(), "install_id": str(uuid.uuid4()), "fcm_token": str(uuid.uuid4()), "tos": "2026-12-29T00:00:00Z", "type": "Android", "model": "warp-lab-runner", "locale": "en_US", "warp_enabled": True}).encode()
               req = urllib.request.Request("https://api.cloudflareclient.com/v0a884/reg", data=body, headers={"Content-Type": "application/json", "Accept": "application/json", "User-Agent": "okhttp/3.12.1"}, method="POST")
               with urllib.request.urlopen(req, timeout=30) as r:
@@ -434,7 +434,7 @@ jobs:
           if peers:
               print("RAW peers[0].endpoint:", json.dumps(peers[0].get("endpoint"))[:300])
               print("RAW peers[0].public_key prefix:", str(peers[0].get("public_key"))[:20])
-          sec = priv.private_bytes(serialization.Encoding.Raw, serialization.PrivateFormat.Raw)
+          sec = priv.private_bytes(serialization.Encoding.Raw, serialization.PrivateFormat.Raw, serialization.NoEncryption())
           _addrs = cfg.get("interface", {}).get("addresses", {})
           _ep = peers[0].get("endpoint", {}) if peers else {}
           _host = _ep.get("host", "")
@@ -503,6 +503,14 @@ jobs:
           python3 - <<'PYEOF' >> $R 2>&1 || echo "CFGGEN-FAIL" >> $R
           import json
           warp = json.loads(open("lab/acct/outbound.json").read())
+          try:
+              import socket as _s
+              _ip = _s.gethostbyname("engage.cloudflareclient.com")
+              _port = warp["settings"]["peers"][0]["endpoint"].rsplit(":", 1)[-1]
+              warp["settings"]["peers"][0]["endpoint"] = _ip + ":" + _port
+              print("LAB endpoint forced IPv4:", warp["settings"]["peers"][0]["endpoint"])
+          except Exception as e:
+              print("LAB endpoint force failed:", e)
           DISCORD = ["discord.gg","discord.com","discordapp.com","discordapp.net","discord.media","discordcdn.com","discordcdn.net"]
           cfg = {"log": {"loglevel": "warning"}, "dns": {"servers": [{"address": "https://1.1.1.1/dns-query", "disableIPv6": True}]}, "inbounds": [{"tag": "tun-socks", "listen": "127.0.0.1", "port": 19991, "protocol": "socks", "settings": {"auth": "noauth", "udp": True}, "sniffing": {"enabled": True, "destOverride": ["tls", "http"]}}], "outbounds": [{"protocol": "freedom", "tag": "direct"}, warp], "routing": {"rules": [{"type": "field", "domain": ["domain:" + d for d in DISCORD], "outboundTag": "warp"}]}}
           open("lab/xray.json", "w").write(json.dumps(cfg))
