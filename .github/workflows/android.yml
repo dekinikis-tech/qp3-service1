@@ -415,6 +415,23 @@ jobs:
           ./xraybin/xray run -c lab/xray.json > lab/xray.log 2>&1 &
           XPID=$!
           sleep 3
+          echo "--- JAVA proxy registration via lab xray socks (engine-path plumbing):" >> $R
+          cat > lab/src/com/example/networkscanner/WarpProxyMain.java <<'EOF'
+          package com.example.networkscanner;
+          public class WarpProxyMain {
+              public static void main(String[] args) throws Exception {
+                  java.io.File dir = new java.io.File(args[0]);
+                  dir.mkdirs();
+                  java.net.Proxy px = new java.net.Proxy(java.net.Proxy.Type.SOCKS, new java.net.InetSocketAddress("127.0.0.1", 19991));
+                  WarpAccount.Account a = WarpAccount.ensure(dir, px, "lab-proxy", 2, m -> System.out.println("REGLOG " + m));
+                  System.out.println("ACCOUNT-PROXY endpoint=" + a.endpoint);
+                  System.out.println("CACHE-PROXY-OK=" + (WarpAccount.cached(dir) != null));
+              }
+          }
+          EOF
+          javac -cp lab/classes:lab/json.jar -d lab/classes lab/src/com/example/networkscanner/WarpProxyMain.java >> $R 2>&1 || echo "JAVAC-PROXY-FAIL" >> $R
+          java -cp lab/classes:lab/json.jar com.example.networkscanner.WarpProxyMain "$(pwd)/lab/acct2" >> $R 2>&1 || echo "HARNESS-PROXY-FAIL" >> $R
+          grep -q "CACHE-PROXY-OK=true" $R && echo "HARNESS PROXY PASS" >> $R || echo "HARNESS PROXY FAIL" >> $R
           echo "--- discord routing tests (sniffing+domain->warp):" >> $R
           curl -s -o /dev/null -w "discord.com HTTP %{http_code} " --max-time 20 --socks5-hostname 127.0.0.1:19991 https://discord.com/ >> $R 2>&1 || echo "DISCORD-FAIL" >> $R
           curl -s -o /dev/null -w "gateway HTTP %{http_code} " --max-time 20 --socks5-hostname 127.0.0.1:19991 https://gateway.discord.gg/ >> $R 2>&1 || echo "GATEWAY-FAIL" >> $R

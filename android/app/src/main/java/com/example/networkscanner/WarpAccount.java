@@ -13,12 +13,14 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.math.BigInteger;
 import java.net.HttpURLConnection;
+import java.net.Proxy;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
 import java.time.Instant;
 import java.util.Base64;
 import java.util.UUID;
+import java.util.function.Consumer;
 
 /**
  * Cloudflare WARP (WireGuard) account for the Discord relay egress.
@@ -102,13 +104,42 @@ final class WarpAccount {
     }
 
     static Account ensure(File filesDir) throws Exception {
+        return ensure(filesDir, null, "прямо", 3, null);
+    }
+
+    /**
+     * Register (or load cached) with retries. The first phone run (96171)
+     * died with a 6s read timeout on a mobile carrier - radio wakeup
+     * latency alone can exceed that, and a carrier DPI may also stall the
+     * api.cloudflareclient.com SNI. Timeouts are now 15s/30s, attempts
+     * retry with backoff, and the caller can route the registration
+     * through the byedpi engine SOCKS (proxy != null), whose desync path
+     * already carries YouTube on this carrier.
+     */
+    static Account ensure(File filesDir, Proxy proxy, String label, int attempts,
+                          Consumer<String> log) throws Exception {
         Account a = cached(filesDir);
         if (a != null) {
             return a;
         }
-        a = register();
-        save(filesDir, a);
-        return a;
+        Exception last = null;
+        for (int i = 1; i <= attempts; i++) {
+            try {
+                a = register(proxy);
+                save(filesDir, a);
+                return a;
+            } catch (Exception e) {
+                last = e;
+                if (log != null) {
+                    log.accept("WARP reg (" + label + ") попытка " + i + "/" + attempts + ": " + e);
+                    }
+                if (i < attempts) {
+                    try { Thread.sleep(Math.min(8000L, 1000L << (i - 1))); }
+                    catch (InterruptedException ie) { Thread.currentThread().interrupt(); throw e; }
+                    }
+                }
+            }
+        throw last != null ? last : new Exception("WARP reg: no attempts");
     }
 
     private static void save(File filesDir, Account a) throws Exception {
@@ -127,7 +158,7 @@ final class WarpAccount {
         }
     }
 
-    private static Account register() throws Exception {
+    private static Account register(Proxy proxy) throws Exception {
         byte[] secret = new byte[32];
         new SecureRandom().nextBytes(secret);
         String pub = Base64.getEncoder().encodeToString(publicKey(secret));
@@ -141,11 +172,11 @@ final class WarpAccount {
             .put("locale", "en_US")
             .put("warp_enabled", true);
         byte[] payload = body.toString().getBytes(StandardCharsets.UTF_8);
-        HttpURLConnection c = (HttpURLConnection) new URL(REG_URL).openConnection();
+        HttpURLConnection c = (HttpURLConnection) new URL(REG_URL).openConnection(proxy != null ? proxy : Proxy.NO_PROXY);
         c.setRequestMethod("POST");
         c.setDoOutput(true);
-        c.setConnectTimeout(6000);
-        c.setReadTimeout(6000);
+        c.setConnectTimeout(15000);
+        c.setReadTimeout(30000);
         c.setRequestProperty("Content-Type", "application/json");
         c.setRequestProperty("Accept", "application/json");
         c.setRequestProperty("User-Agent", "okhttp/3.12.1");

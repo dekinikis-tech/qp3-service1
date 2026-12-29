@@ -1768,6 +1768,7 @@ public class MainActivity extends Activity {
             ((android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("VPN", link)); Toast.makeText(this, "Скопировано", Toast.LENGTH_SHORT).show(); });
         }
     static volatile boolean vpnRequestPending = false;
+    volatile int emergencyGen = 0;
     String pendingVpnLink = null;
     void updateConnectionButton(DisplayRow r) {
         Button b = r.connectButton;
@@ -2046,20 +2047,14 @@ public class MainActivity extends Activity {
             // Cached account applies synchronously; first run registers in
             // the background and finishes on the UI thread. Failure simply
             // keeps the previous byedpi path (no regression vs 96166).
+            final int gen = ++emergencyGen;
             WarpAccount.Account warp = WarpAccount.cached(getFilesDir());
             if (warp != null) {
                 finishEmergency(cfg, warp, null);
                 } else {
                 Toast.makeText(this, "Подключаю релей Cloudflare для Discord (первый раз)…", Toast.LENGTH_SHORT).show();
-                vpnRequestPending = true;
-                new Thread(() -> {
-                    WarpAccount.Account na = null;
-                    String werr = null;
-                    try { na = WarpAccount.ensure(getFilesDir()); } catch (Exception e) { werr = e.toString(); }
-                    final WarpAccount.Account fa = na;
-                    final String fe = werr;
-                    ui.post(() -> { if (!isFinishing() && !isDestroyed()) finishEmergency(cfg, fa, fe); });
-                    }, "warp-reg").start();
+                finishEmergency(cfg, null, null);
+                new Thread(() -> registerWarpBackground(cfg, gen), "warp-reg").start();
                 }
             } catch (Exception e) {
             vpnRequestPending = false;
@@ -2091,7 +2086,7 @@ public class MainActivity extends Activity {
             if (warp != null) {
                 try { applyWarp(cfg, warp); } catch (Exception e) { warp = null; warpErr = e.toString(); }
                 }
-            journal(warp != null ? "WARP: релей Discord включён (Cloudflare); YouTube прежним путём" : "WARP: релей недоступен (" + warpErr + "), Discord через движок");
+            journal(warp != null ? "WARP: релей Discord включён (Cloudflare); YouTube прежним путём" : warpErr != null ? "WARP: релей недоступен (" + warpErr + "), Discord через движок" : "WARP: регистрация релея в фоне, Discord пока через движок");
             try(FileOutputStream out = new FileOutputStream(f)) {
                 out.write(cfg.toString().getBytes(StandardCharsets.UTF_8));
                 out.getFD().sync();
@@ -2114,6 +2109,115 @@ public class MainActivity extends Activity {
             new File(getCacheDir(), "vpn-config.json").delete();
             journal("Экстренный режим: ошибка подготовки " + safeError(e));
             }
+        }
+    // 96172: first-run WARP registration in the background, in two phases.
+    // Phase 1 (the fallback byedpi path) is already up from
+    // finishEmergency, so the user is never blocked on registration.
+    // Direct attempts first; if the carrier stalls the
+    // api.cloudflareclient.com SNI, retries go through the engine SOCKS
+    // on 19993, whose desync path already carries YouTube on this
+    // carrier. Success rewrites vpn-config.json with the warp outbound
+    // and restarts the service (a START while active is ignored). The
+    // gen counter plus the service lastStopAt stamp make a manual stop
+    // win over the upgrade restart.
+    void registerWarpBackground(JSONObject cfg, int gen) {
+        java.util.function.Consumer<String> log = m -> journal(m);
+        WarpAccount.Account a = null;
+        String lastErr = null;
+        try { a = WarpAccount.ensure(getFilesDir(), null, "прямо", 2, log); }
+        catch (Exception e) { lastErr = e.toString(); }
+        if (a == null && gen == emergencyGen) {
+            journal("WARP: прямая регистрация не удалась (" + lastErr + "), пробую через движок…");
+            if (awaitEnginePort(19993, 45000, gen)) {
+                try { a = WarpAccount.ensure(getFilesDir(), new Proxy(Proxy.Type.SOCKS, new InetSocketAddress("127.0.0.1", 19993)), "через движок", 3, log); }
+                catch (Exception e) { lastErr = e.toString(); }
+                } else if (gen == emergencyGen) {
+                journal("WARP: движок не поднялся за 45 с — регистрация через него пропущена");
+                }
+            }
+        if (a == null) {
+            if (gen == emergencyGen) journal("WARP: регистрация релея не удалась (" + lastErr + "); Discord через движок, повтор при следующем включении");
+            return;
+            }
+        final WarpAccount.Account fa = a;
+        ui.post(() -> upgradeToWarp(cfg, fa, gen));
+        }
+    boolean awaitEnginePort(int port, int waitMs, int gen) {
+        long end = System.currentTimeMillis() + waitMs;
+        while (System.currentTimeMillis() < end) {
+            if (gen != emergencyGen) return false;
+            try (Socket s = new Socket()) {
+                s.connect(new InetSocketAddress("127.0.0.1", port), 400);
+                return true;
+                } catch (Exception e) {
+                try { Thread.sleep(500); } catch (InterruptedException ie) { Thread.currentThread().interrupt(); return false; }
+                }
+            }
+        return false;
+        }
+    void upgradeToWarp(JSONObject cfg, WarpAccount.Account warp, int gen) {
+        if (isFinishing() || isDestroyed()) return;
+        if (gen != emergencyGen || !VpnTunnelService.active) {
+            journal("WARP: аккаунт готов, но VPN уже выключен — релей применится при следующем включении");
+            return;
+            }
+        final String preparedText;
+        try {
+            JSONObject prepared = new JSONObject(cfg.toString());
+            applyWarp(prepared, warp);
+            preparedText = prepared.toString();
+            } catch (Exception e) {
+            journal("WARP: не смог собрать конфиг релея (" + safeError(e) + "), остаюсь на движке");
+            return;
+            }
+        journal("WARP: релей зарегистрирован, перезапуск с релеем для Discord…");
+        VpnTunnelService.state = "Подключение…";
+        VpnTunnelService.detail = "Применяю релей Cloudflare для Discord";
+        final long beforeStamp = VpnTunnelService.lastStopAt;
+        try { startService(new Intent(this, VpnTunnelService.class).setAction(VpnTunnelService.STOP)); }
+        catch (Exception e) { stopService(new Intent(this, VpnTunnelService.class)); }
+        final long stopSentAt = android.os.SystemClock.elapsedRealtime();
+        final long deadline = stopSentAt + 15000;
+        final long[] ourStamp = {0};
+        ui.postDelayed(new Runnable() {
+            public void run() {
+                if (isFinishing() || isDestroyed()) return;
+                if (gen != emergencyGen) { journal("WARP: запуск релея отменён (VPN остановлен)"); return; }
+                long now = android.os.SystemClock.elapsedRealtime();
+                if (now > deadline) { journal("WARP: не дождался остановки сервиса за 15 с — релей применится при следующем включении"); return; }
+                if (VpnTunnelService.active) { ui.postDelayed(this, 250); return; }
+                if (ourStamp[0] == 0) {
+                    if (VpnTunnelService.lastStopAt == beforeStamp && now - stopSentAt < 3000) { ui.postDelayed(this, 250); return; }
+                    ourStamp[0] = VpnTunnelService.lastStopAt;
+                    ui.postDelayed(this, 250);
+                    return;
+                    }
+                if (VpnTunnelService.lastStopAt != ourStamp[0]) { journal("WARP: запуск релея отменён (остановка пользователем)"); return; }
+                try {
+                    File f = new File(getCacheDir(), "vpn-config.json");
+                    try (FileOutputStream out = new FileOutputStream(f)) {
+                        out.write(preparedText.getBytes(StandardCharsets.UTF_8));
+                        out.getFD().sync();
+                        }
+                    VpnTunnelService.selectedKey = "LOCAL_DPI";
+                    VpnTunnelService.state = "Подключение…";
+                    VpnTunnelService.detail = "Запускаю локальный обход DPI с релеем";
+                    vpnRequestPending = true;
+                    startForegroundService(new Intent(MainActivity.this, VpnTunnelService.class).setAction(VpnTunnelService.START).putExtra("dpi_mode", true).putExtra("scout_profile", selectedEmergencyProfile).putExtra("skip_tg_startup", prefs.getBoolean("skip_tg_startup", false)).putExtra("check_instagram", prefs.getBoolean("check_instagram", true)).putExtra("dpi_strategy", prefs.getInt("dpi_strategy", 1)).putExtra("dpi_preview_fix", prefs.getBoolean("dpi_preview_fix", true)).putExtra("dpi_discord_fix", prefs.getBoolean("dpi_discord_fix", true)).putExtra("dns_xray", true));
+                    journal("WARP: релей Discord включён (Cloudflare); YouTube прежним путём");
+                    ui.postDelayed(() -> {
+                        vpnRequestPending = false; if (!VpnTunnelService.active && VpnTunnelService.state.equals("Подключение…") && "LOCAL_DPI".equals(VpnTunnelService.selectedKey)) {
+                            VpnTunnelService.state = "Ошибка VPN"; VpnTunnelService.selectedKey = ""; VpnTunnelService.detail = "Экстренный режим не запустился"; new File(getCacheDir(), "vpn-config.json").delete(); }
+                        }, 3000);
+                    } catch (Exception e) {
+                    vpnRequestPending = false;
+                    VpnTunnelService.selectedKey = "";
+                    VpnTunnelService.state = "Ошибка VPN";
+                    VpnTunnelService.detail = "Экстренный режим не запустился";
+                    journal("WARP: перезапуск с релеем не удался (" + safeError(e) + "); включите VPN снова — аккаунт уже сохранён");
+                    }
+                }
+            }, 250);
         }
     void requestVpn(String link) {
         if (running || speedRunning) {
@@ -2219,6 +2323,7 @@ public class MainActivity extends Activity {
             }, 400);
         }
     void stopOwnVpn() {
+        emergencyGen++;
         if (!VpnTunnelService.active) return;
         VpnTunnelService.state = "Отключение…";
         try {

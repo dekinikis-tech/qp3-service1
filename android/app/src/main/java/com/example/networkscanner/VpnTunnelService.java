@@ -12,6 +12,7 @@ import hev.htproxy.TProxyService;
     public static final String START = "com.example.networkscanner.VPN_START", STOP = "com.example.networkscanner.VPN_STOP";
     public static volatile String state = "Отключён", detail = "", selectedKey = "";
     public static volatile boolean active = false;
+    public static volatile long lastStopAt = 0;
     public static volatile VpnTunnelService current = null;
     private volatile int selectedProfile = - 1;
     private volatile boolean skipTgStartup = false;
@@ -459,6 +460,7 @@ import hev.htproxy.TProxyService;
             synchronized (stopLock) {
                 sessionStartId = startId;
                 }
+            lastStopAt = System.currentTimeMillis();
             requestShutdown(false);
             return START_NOT_STICKY;
             }
