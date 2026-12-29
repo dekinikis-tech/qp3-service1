@@ -186,6 +186,12 @@ public class ServicePlannerTest {
         seg = segment(build(), "gateway.discord.gg");
         assertTrue(seg.contains("--rcvbuf"));
         assertTrue(seg.contains("-At,r,s"));
+        // 96163: variant 11 = hostfake delta 1.
+        ServicePlanner.gatewayVariant = 11;
+        seg = segment(build(), "gateway.discord.gg");
+        assertTrue(seg.contains("--fake 0+he"));
+        assertTrue(seg.contains("1:3-12"));
+        assertTrue(seg.contains("--fake-sni"));
     }
 
     @Test public void telegramRelayHostsGetHostfakeBeforeIpset() {

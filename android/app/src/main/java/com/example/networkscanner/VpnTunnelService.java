@@ -1614,11 +1614,11 @@ import hev.htproxy.TProxyService;
         final int[] mediaVariant = { ServicePlanner.discordMediaVariant };
         final boolean discordPinned = true; // 96161: Flowseal 2.0 pin, no Discord walk/matrix
         if (discordPinned) {
-            gwVariant[0] = 1; restVariant[0] = -1; mediaVariant[0] = -1;
-            ServicePlanner.gatewayVariant = 1;
+            gwVariant[0] = 11; restVariant[0] = -1; mediaVariant[0] = -1;
+            ServicePlanner.gatewayVariant = 11;
             ServicePlanner.discordRestVariant = -1;
             ServicePlanner.discordMediaVariant = -1;
-            audit("Discord: зафиксирован простейший вариант (disoob, одна группа на все хосты Discord); подбор Discord пропущен");
+            audit("Discord: зафиксирован hostfake delta1 по образцу youtubei (одна группа на все хосты Discord); подбор Discord пропущен");
             }
         final int[] tgVariant = { ServicePlanner.tgVariant };
         final int[] yiVariant = { ServicePlanner.youtubeiMethod };
@@ -2532,16 +2532,15 @@ import hev.htproxy.TProxyService;
                         ServicePlanner.discordRestVariant = savedRest >= 0 && savedRest <= 7 ? savedRest : -1;
                         int savedMedia = currentTransport().equals(tgChoice.getString("gw_net", "")) ? tgChoice.getInt("media_variant", -1) : -1;
                         ServicePlanner.discordMediaVariant = savedMedia >= 0 && savedMedia <= 8 ? savedMedia : -1;
-                        // 96162 PIN (simplified): Discord fixed to
-                        // the simplest proven variant (internal 1 =
-                        // disoob, the one that held Gateway sustained
-                        // and showed online in-app in 96158-96160);
-                        // the Flowseal translation (96161, variants
-                        // 9/10) proved worse - everything timed out.
-                        // One group for all Discord hosts again;
-                        // walk/matrix remain gated off. Unpin:
-                        // remove these lines + discordPinned gates.
-                        ServicePlanner.gatewayVariant = 1;
+                        // 96163 PIN: Discord fixed to hostfake
+                        // delta1 (variant 11, youtubei-style) for
+                        // all Discord hosts in one group - the
+                        // large app hellos get a decoy SNI in front
+                        // of the DPI exactly like youtubei. 96162's
+                        // disoob pin (internal 1) left the app
+                        // unchanged. Walk/matrix remain gated off.
+                        // Unpin: remove these lines + discordPinned.
+                        ServicePlanner.gatewayVariant = 11;
                         ServicePlanner.discordRestVariant = -1;
                         ServicePlanner.discordMediaVariant = -1;
                         // 96154 ROLLBACK TEST: the 96134/96145 force

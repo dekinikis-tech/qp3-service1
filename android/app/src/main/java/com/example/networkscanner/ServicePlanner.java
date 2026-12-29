@@ -175,6 +175,10 @@ import java.util.*;
         // 96159: clean cascade + rcvbuf (return-path segmentation
         // candidate for media, whose body stalls at ~1.6KB).
         else if (variant == 8) addGroupRaw(out, hosts, withRcvbuf(CASCADE_CLEAN));
+        // 96163: hostfake delta 1 (youtubei-style): fake hello
+        // with decoy SNI spans the real SNI for the DPI, real
+        // hello follows; youtubei app flows live on exactly this.
+        else if (variant == 11) addHostfakeGroup(out, hosts, "1:3-12");
         else addGroupRaw(out, hosts, CASCADE_CLEAN);
         }
     // Flags + userspace-wssize rcvbuf appended (96112): the fork
