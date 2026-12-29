@@ -419,6 +419,9 @@ jobs:
           curl -s -o /dev/null -w "discord.com HTTP %{http_code} " --max-time 20 --socks5-hostname 127.0.0.1:19991 https://discord.com/ >> $R 2>&1 || echo "DISCORD-FAIL" >> $R
           curl -s -o /dev/null -w "gateway HTTP %{http_code} " --max-time 20 --socks5-hostname 127.0.0.1:19991 https://gateway.discord.gg/ >> $R 2>&1 || echo "GATEWAY-FAIL" >> $R
           curl -s -o /dev/null -w "example(control) HTTP %{http_code} " --max-time 15 --socks5-hostname 127.0.0.1:19991 https://example.com/ >> $R 2>&1 || echo "EXAMPLE-FAIL" >> $R
+          DIP=$(python3 -c "import socket; print(socket.gethostbyname('discord.com'))" 2>/dev/null || echo "")
+          echo "discord resolved IP for sniff test: $DIP" >> $R
+          if [ -n "$DIP" ]; then curl -s -o /dev/null -w "discord-by-ip(sniff) HTTP %{http_code} " --max-time 20 --socks5 127.0.0.1:19991 --resolve discord.com:443:$DIP https://discord.com/ >> $R 2>&1 || echo "SNIFF-FAIL" >> $R; fi
           kill $XPID 2>/dev/null || true
           sleep 1
           ./xraybin/xray run -c lab/xray-allwarp.json > lab/xray2.log 2>&1 &
