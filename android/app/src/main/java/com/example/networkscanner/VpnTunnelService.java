@@ -1926,7 +1926,7 @@ import hev.htproxy.TProxyService;
         // The time budgets below still bound the walk.
         java.util.ArrayList < Integer > gwOrder = new java.util.ArrayList < > ();
         gwOrder.add(ServicePlanner.gatewayVariant);
-        for (int v : new int[] { 4, 3, 2, 1, 0 }) if (v != ServicePlanner.gatewayVariant) gwOrder.add(v);
+        for (int v : new int[] { 4, 5, 6, 7, 3, 2, 1, 0 }) if (v != ServicePlanner.gatewayVariant) gwOrder.add(v);
         for (int gwStep = 0; gwStep < gwOrder.size() && !stopping; gwStep++) {
             if (gwStep > 0) {
                 // Own walk budget (96113): the old OR with the global
@@ -1935,7 +1935,7 @@ import hev.htproxy.TProxyService;
                 // saved variant and variant 4 - the same starvation
                 // class as the googlevideo A/B 150s cap). 90s bounds
                 // ~5 dead variants at full timeouts.
-                if (TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - gwWalkStart) > 75000) break;
+                if (TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - gwWalkStart) > 90000) break;
                 int next = gwOrder.get(gwStep);
                 ServicePlanner.gatewayVariant = next;
                 gwVariant[0] = next;
@@ -1961,8 +1961,11 @@ import hev.htproxy.TProxyService;
             // discriminates. When a shape works it completes in
             // ~200 ms (64 KB page probe), so the 8s cap only burns
             // on dead variants.
-            int gwSusBytes = gwOk ? discordSustainedBytes(5000) : -1;
-            int gwMediaBytes = gwOk ? discordMediaBytes() : -1;
+            // 96157: page/media measured for every variant, not
+            // only after a 101 - a variant dead for Gateway may
+            // still be the right one for REST/media (decoupling).
+            int gwSusBytes = discordSustainedBytes(5000);
+            int gwMediaBytes = discordMediaBytes();
             boolean gwSus = gwSusBytes >= 40960;
             boolean gwMedia = gwMediaBytes >= 65536;
             int gwScore = (gwOk ? 1 : 0) + (gwWs ? 1 : 0) + (gwSus ? 1 : 0) + (gwMedia ? 1 : 0);
@@ -1980,11 +1983,10 @@ import hev.htproxy.TProxyService;
             if (gwSusBytes > gwRestBestBytes) { gwRestBestBytes = gwSusBytes; gwRestBestVariant = ServicePlanner.gatewayVariant; }
             if (gwMediaBytes > gwMediaBestBytes) { gwMediaBestBytes = gwMediaBytes; gwMediaBestVariant = ServicePlanner.gatewayVariant; }
             if (gwScore == 4) break;
-            // Startup cut (96121): saved variant plus at most
-            // three trials (4/3/2 in preference order); variants
-            // 1/0 stayed dead in every recent journal and the
-            // full walk burned ~60s. The 90s budget still bounds.
-            if (gwStep >= 3) break;
+            // 96157: saved variant plus up to six trials - the
+            // old light candidates (5/6/7 internal) now sit at
+            // the front of the order; the 90s budget still bounds.
+            if (gwStep >= 6) break;
             }
         if (!stopping && ServicePlanner.gatewayVariant != gwBestVariant) {
             ServicePlanner.gatewayVariant = gwBestVariant;
@@ -2353,11 +2355,11 @@ import hev.htproxy.TProxyService;
                         int savedTg = currentTransport().equals(tgChoice.getString("tg_net", "")) ? tgChoice.getInt("tg_variant", 0) : 0;
                         ServicePlanner.tgVariant = savedTg >= 0 && savedTg <= 3 ? savedTg : 0;
                         int savedGw = currentTransport().equals(tgChoice.getString("gw_net", "")) ? tgChoice.getInt("gw_variant", 2) : 2;
-                        ServicePlanner.gatewayVariant = savedGw >= 0 && savedGw <= 4 ? savedGw : 0;
+                        ServicePlanner.gatewayVariant = savedGw >= 0 && savedGw <= 7 ? savedGw : 0;
                         int savedRest = currentTransport().equals(tgChoice.getString("gw_net", "")) ? tgChoice.getInt("rest_variant", -1) : -1;
-                        ServicePlanner.discordRestVariant = savedRest >= 0 && savedRest <= 4 ? savedRest : -1;
+                        ServicePlanner.discordRestVariant = savedRest >= 0 && savedRest <= 7 ? savedRest : -1;
                         int savedMedia = currentTransport().equals(tgChoice.getString("gw_net", "")) ? tgChoice.getInt("media_variant", -1) : -1;
-                        ServicePlanner.discordMediaVariant = savedMedia >= 0 && savedMedia <= 4 ? savedMedia : -1;
+                        ServicePlanner.discordMediaVariant = savedMedia >= 0 && savedMedia <= 7 ? savedMedia : -1;
                         // 96154 ROLLBACK TEST: the 96134/96145 force
                         // of googlevideoShape=3 (fakedsplit) is
                         // removed. 96105 recorded fakedsplit

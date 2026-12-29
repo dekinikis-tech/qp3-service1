@@ -183,6 +183,18 @@ public class ServicePlannerTest {
         assertTrue(seg.contains("--autottl"));
         assertTrue(seg.contains("2:3-12"));
         assertFalse(seg.contains("-At,r,s"));
+        // 96157: old light DiscordMediaAuto candidates.
+        ServicePlanner.gatewayVariant = 5;
+        seg = segment(build(), "gateway.discord.gg");
+        assertTrue(seg.contains("--oob 1"));
+        assertTrue(seg.contains("--tlsrec -5+se"));
+        ServicePlanner.gatewayVariant = 6;
+        seg = segment(build(), "gateway.discord.gg");
+        assertTrue(seg.contains("--disorder 1"));
+        ServicePlanner.gatewayVariant = 7;
+        seg = segment(build(), "gateway.discord.gg");
+        assertTrue(seg.contains("--oob 1"));
+        assertTrue(seg.contains("--tlsrec 1+s"));
     }
 
     @Test public void telegramRelayHostsGetHostfakeBeforeIpset() {

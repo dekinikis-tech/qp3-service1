@@ -169,6 +169,13 @@ import java.util.*;
         else if (variant == 2) addFakedsplitGroup(out, hosts, "2:3-12");
         else if (variant == 3) addGroupRaw(out, hosts, "-q1+s", "-s25+s", "-o5+s", "--rcvbuf", "256:131072");
         else if (variant == 4) addHostfakeGroup(out, hosts, "2:3-12");
+        // 96157: old light candidates from DiscordMediaAuto.flags
+        // (0.65-era separate selection): probes pass with small
+        // hellos while the app (large hellos) stays dead under
+        // every heavy variant - these were never in the walk.
+        else if (variant == 5) addGroupRaw(out, hosts, "--oob", "1", "--tlsrec", "-5+se");
+        else if (variant == 6) addGroupRaw(out, hosts, "--disorder", "1");
+        else if (variant == 7) addGroupRaw(out, hosts, "--oob", "1", "--disorder", "1", "--tlsrec", "1+s");
         else addGroupRaw(out, hosts, CASCADE_CLEAN);
         }
     // Flags + userspace-wssize rcvbuf appended (96112): the fork
