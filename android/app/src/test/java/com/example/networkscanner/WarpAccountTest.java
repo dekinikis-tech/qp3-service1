@@ -66,4 +66,18 @@ public class WarpAccountTest {
         File dir = Files.createTempDirectory("warp-test").toFile();
         assertNull(WarpAccount.cached(dir));
     }
+
+    // Live API shape (lab-verified 2026-12-29): host already carries the
+    // port; v4/v6 carry a ":0" placeholder. 96167 bug appended :2408 again.
+    @Test public void endpointFromPartsLiveShape() {
+        assertEquals("engage.cloudflareclient.com:2408",
+            WarpAccount.endpointFromParts("engage.cloudflareclient.com:2408",
+                "162.159.192.3:0", "[2606:4700:d0::a29f:c003]:0", 0, 2408));
+        assertEquals("162.159.192.3:2408",
+            WarpAccount.endpointFromParts("", "162.159.192.3:0", "", 0, 2408));
+        assertEquals("engage.cloudflareclient.com:2408",
+            WarpAccount.endpointFromParts("engage.cloudflareclient.com", "", "", 0, 2408));
+        assertEquals("engage.cloudflareclient.com:2408",
+            WarpAccount.endpointFromParts("", "", "", 0, 2408));
+    }
 }

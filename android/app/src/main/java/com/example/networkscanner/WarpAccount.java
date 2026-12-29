@@ -196,12 +196,10 @@ final class WarpAccount {
             Object ep = peer.opt("endpoint");
             if (ep instanceof JSONObject) {
                 JSONObject e = (JSONObject) ep;
-                String host = e.optString("host", "");
-                if (host.isEmpty()) {
-                    host = e.optString("v4", "");
-                }
-                int port = e.optInt("port", 2408);
-                a.endpoint = host.isEmpty() ? FALLBACK_ENDPOINT : host + ":" + port;
+                JSONArray ports = e.optJSONArray("ports");
+                int firstPort = ports != null && ports.length() > 0 ? ports.optInt(0, 2408) : 2408;
+                a.endpoint = endpointFromParts(e.optString("host", ""), e.optString("v4", ""),
+                    e.optString("v6", ""), e.optInt("port", 0), firstPort);
             } else if (ep instanceof String && !((String) ep).isEmpty()) {
                 a.endpoint = (String) ep;
             }
@@ -217,6 +215,36 @@ final class WarpAccount {
             throw new Exception("WARP reg: no interface address");
         }
         return a;
+    }
+
+    /**
+     * Endpoint from the registration response. Verified live in the lab
+     * (2026-12-29): the API returns
+     * {"host":"engage.cloudflareclient.com:2408","ports":[2408,500,1701,4500],
+     *  "v4":"162.159.192.3:0","v6":"[2606:4700:d0::a29f:c003]:0"}
+     * i.e. host already carries the port; the v4/v6 fields carry a ":0"
+     * placeholder port. Appending ":2408" again (the 96167 bug) makes xray
+     * reject the endpoint outright.
+     */
+    static String endpointFromParts(String host, String v4, String v6, int port, int firstPort) {
+        String h = host != null ? host : "";
+        if (h.isEmpty()) {
+            h = v4 != null ? v4 : "";
+        }
+        if (h.isEmpty()) {
+            h = v6 != null ? v6 : "";
+        }
+        if (h.isEmpty()) {
+            return FALLBACK_ENDPOINT;
+        }
+        int p = port != 0 ? port : firstPort;
+        if (h.endsWith(":0")) {
+            return h.substring(0, h.length() - 2) + ":" + p;
+        }
+        if (h.contains(":")) {
+            return h;
+        }
+        return h + ":" + p;
     }
 
     /** Xray wireguard outbound JSON (manual build: unit-testable off-Android). */
