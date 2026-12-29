@@ -454,6 +454,41 @@ jobs:
           echo "discord resolved IP for sniff test: $DIP" >> $R
           if [ -n "$DIP" ]; then curl -s -o /dev/null -w "discord-by-ip(sniff) HTTP %{http_code} " --max-time 20 --socks5 127.0.0.1:19991 --resolve discord.com:443:$DIP https://discord.com/ >> $R 2>&1 || echo "SNIFF-FAIL" >> $R; fi
           kill $XPID 2>/dev/null || true
+          echo "--- registration transport variants:" >> $R
+          python3 - <<'PYEOF' >> $R 2>&1 || echo "FRONT-FAIL" >> $R
+          import base64, json, ssl, socket, uuid
+          from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
+          from cryptography.hazmat.primitives import serialization
+          def regbody():
+              priv = X25519PrivateKey.generate()
+              pub = priv.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+              return json.dumps({"key": base64.b64encode(pub).decode(), "install_id": str(uuid.uuid4()), "fcm_token": str(uuid.uuid4()), "tos": "2026-12-29T00:00:00Z", "type": "Android", "model": "warp-lab-runner", "locale": "en_US", "warp_enabled": True}).encode()
+          ctx = ssl.create_default_context()
+          for host in ["api.cloudflareclient.com", "www.cloudflare.com"]:
+              try:
+                  body = regbody()
+                  raw = socket.create_connection(("www.cloudflare.com", 443), timeout=15)
+                  s = ctx.wrap_socket(raw, server_hostname="www.cloudflare.com")
+                  req = ("POST /v0a884/reg HTTP/1.1\r\nHost: " + host + "\r\nContent-Type: application/json\r\nAccept: application/json\r\nUser-Agent: okhttp/3.12.1\r\nContent-Length: " + str(len(body)) + "\r\nConnection: close\r\n\r\n").encode() + body
+                  s.sendall(req)
+                  data = b""
+                  s.settimeout(15)
+                  while len(data) < 4000:
+                      chunk = s.recv(4096)
+                      if not chunk:
+                          break
+                      data += chunk
+                  s.close()
+                  text = data.decode("utf-8", "replace")
+                  lines = text.splitlines()
+                  print("FRONT[" + host + "]", lines[0] if lines else "EMPTY")
+                  print("FRONT[" + host + "] body:", text[:400].replace(chr(13), " "))
+                  print("FRONT-API-OK" if '"config"' in text else "FRONT-NO-CONFIG")
+              except Exception as e:
+                  print("FRONT[" + host + "] EXC", repr(e))
+          PYEOF
+          curl -s -o lab/plain.txt -w "plain-http HTTP %{http_code} redirect=%{redirect_url} " --max-time 15 -X POST -H 'Content-Type: application/json' -H 'User-Agent: okhttp/3.12.1' --data '{"key":"AAAA"}' http://api.cloudflareclient.com/v0a884/reg >> $R 2>&1 || echo "PLAIN-FAIL" >> $R
+          head -c 300 lab/plain.txt >> $R 2>&1; echo "" >> $R
           sleep 1
           ./xraybin/xray run -c lab/xray-allwarp.json > lab/xray2.log 2>&1 &
           XPID=$!
