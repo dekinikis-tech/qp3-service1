@@ -563,6 +563,60 @@ jobs:
           echo "discord resolved IP for sniff test: $DIP" >> $R
           if [ -n "$DIP" ]; then curl -s -o /dev/null -w "discord-by-ip(sniff) HTTP %{http_code} " --max-time 20 --socks5 127.0.0.1:19991 --resolve discord.com:443:$DIP https://discord.com/ >> $R 2>&1 || echo "SNIFF-FAIL" >> $R; fi
           kill $XPID 2>/dev/null || true
+          echo "--- variant tests: routeOnly + dns.hosts for WG outbound:" >> $R
+          python3 - <<'PYEOF' >> $R 2>&1 || echo "VARIANTGEN-FAIL" >> $R
+          import json, copy, socket
+          base = json.loads(open("lab/xray.json").read())
+          def warp_out(cfg):
+              for o in cfg["outbounds"]:
+                  if o.get("tag") == "warp":
+                      return o
+              raise Exception("no warp outbound")
+          c = copy.deepcopy(base)
+          for ib in c["inbounds"]:
+              if ib.get("tag") == "tun-socks":
+                  ib["sniffing"]["routeOnly"] = True
+          open("lab/xray-routeonly.json", "w").write(json.dumps(c))
+          c = copy.deepcopy(base)
+          c["dns"]["hosts"] = {"discord.com": "127.0.0.1"}
+          warp_out(c)["settings"]["remoteDNS"] = ["192.0.2.1"]
+          open("lab/xray-hosts-loop.json", "w").write(json.dumps(c))
+          try:
+              rip = socket.gethostbyname("discord.com")
+          except Exception:
+              rip = ""
+          print("LAB discord real IP:", rip)
+          c = copy.deepcopy(base)
+          if rip:
+              c["dns"]["hosts"] = {"discord.com": rip}
+          warp_out(c)["settings"]["remoteDNS"] = ["192.0.2.1"]
+          open("lab/xray-hosts-real.json", "w").write(json.dumps(c))
+          print("VARIANTGEN-OK")
+          PYEOF
+          ./xraybin/xray run -test -c lab/xray-routeonly.json >> $R 2>&1 || echo "ROUTEONLY-CFG-FAIL" >> $R
+          ./xraybin/xray run -test -c lab/xray-hosts-loop.json >> $R 2>&1 || echo "HOSTSLOOP-CFG-FAIL" >> $R
+          ./xraybin/xray run -test -c lab/xray-hosts-real.json >> $R 2>&1 || echo "HOSTSREAL-CFG-FAIL" >> $R
+          ./xraybin/xray run -c lab/xray-routeonly.json > lab/xray-ro.log 2>&1 &
+          XPID=$!
+          sleep 3
+          kill -0 $XPID 2>/dev/null && echo "routeonly xray alive" >> $R || echo "ROUTEONLY-XRAY-DEAD" >> $R
+          curl -s -o /dev/null -w "ROUTEONLY discord-by-ip HTTP %{http_code} t=%{time_total} " --max-time 20 --socks5 127.0.0.1:19991 --resolve discord.com:443:$DIP https://discord.com/ >> $R 2>&1 || echo "ROUTEONLY-FAIL" >> $R
+          kill $XPID 2>/dev/null || true
+          sleep 1
+          ./xraybin/xray run -c lab/xray-hosts-loop.json > lab/xray-hl.log 2>&1 &
+          XPID=$!
+          sleep 3
+          kill -0 $XPID 2>/dev/null && echo "hostsloop xray alive" >> $R || echo "HOSTSLOOP-XRAY-DEAD" >> $R
+          curl -s -o /dev/null -w "HOSTSLOOP discord HTTP %{http_code} t=%{time_total} " --max-time 20 --socks5-hostname 127.0.0.1:19991 https://discord.com/ >> $R 2>&1 || echo "HOSTSLOOP-FAIL" >> $R
+          kill $XPID 2>/dev/null || true
+          sleep 1
+          ./xraybin/xray run -c lab/xray-hosts-real.json > lab/xray-hr.log 2>&1 &
+          XPID=$!
+          sleep 3
+          kill -0 $XPID 2>/dev/null && echo "hostsreal xray alive" >> $R || echo "HOSTSREAL-XRAY-DEAD" >> $R
+          curl -s -o /dev/null -w "HOSTSREAL discord HTTP %{http_code} t=%{time_total} " --max-time 20 --socks5-hostname 127.0.0.1:19991 https://discord.com/ >> $R 2>&1 || echo "HOSTSREAL-FAIL" >> $R
+          kill $XPID 2>/dev/null || true
+          grep -i "lookup discord" lab/xray-hl.log lab/xray-hr.log >> $R 2>&1 || echo "no lookup errors in hosts logs" >> $R
           echo "--- registration transport variants:" >> $R
           python3 - <<'PYEOF' >> $R 2>&1 || echo "FRONT-FAIL" >> $R
           import base64, json, ssl, socket, uuid
