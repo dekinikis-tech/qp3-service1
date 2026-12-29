@@ -646,6 +646,8 @@ jobs:
           import os, shutil, zipfile, hashlib
           os.makedirs("bundle", exist_ok=True)
           shutil.copy("byedpi-src/ciadpi.exe", "bundle/byedpi.exe")
+          shutil.copy("pc/diag.bat", "bundle/diag.bat")
+          shutil.copy("pc/diag.ps1", "bundle/diag.ps1")
           def bat(name, title, args):
               text = "@echo off\r\nchcp 65001 >nul\r\ntitle " + title + "\r\n"
               text += "echo SOCKS5 proxy: 127.0.0.1:1080 - enable it in your browser, then open YouTube.\r\n"
@@ -716,6 +718,9 @@ jobs:
           нужны (byedpi принимает и HTTP CONNECT). После теста прокси
           Windows лучше выключить - иначе через byedpi пойдёт весь трафик
           всех программ.
+          Если ничего из этого не работает: запусти diag.bat - он сам проверит
+          DNS, выход напрямую и все стратегии, результат запишет в diag-result.txt
+          в этой же папке. Пришли содержимое этого файла.
           Телефонная версия приложения этим не заменяется.
           """
           open("bundle/README.txt", "w", encoding="utf-8", newline="\r\n").write(readme)
