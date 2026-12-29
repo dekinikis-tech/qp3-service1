@@ -620,3 +620,93 @@ jobs:
         run: |
           tail -c 50000 lab-result.txt > lab-result-tail.txt || true
           gh issue comment 1 --repo "$GITHUB_REPOSITORY" --body-file lab-result-tail.txt || echo "COMMENT-FAIL"
+
+  pc-bundle:
+    if: github.event_name == 'push' && contains(github.event.head_commit.message, 'pc-bundle-run')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      issues: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Collect PC bundle results
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          R=pc-result.txt; : > $R
+          echo "=== pc-bundle $(date -u +%FT%TZ) sha=$GITHUB_SHA" >> $R
+          sudo apt-get update -qq >> $R 2>&1 && sudo apt-get install -y -qq gcc-mingw-w64-x86-64 make zip >> $R 2>&1 || echo "APT-FAIL" >> $R
+          git clone --depth 1 --branch v17.3 https://github.com/hufrea/byedpi byedpi-src >> $R 2>&1 || echo "CLONE-FAIL" >> $R
+          cd byedpi-src && make windows CC=x86_64-w64-mingw32-gcc >> $R 2>&1 || echo "BUILD-FAIL" >> $R
+          ls -la ciadpi.exe >> $R 2>&1 || echo "EXE-MISSING" >> $R
+          file ciadpi.exe >> $R 2>&1 || true
+          cd ..
+          python3 - <<'PYEOF' >> $R 2>&1 || echo "PACK-FAIL" >> $R
+          import os, shutil, zipfile, hashlib
+          os.makedirs("bundle", exist_ok=True)
+          shutil.copy("byedpi-src/ciadpi.exe", "bundle/byedpi.exe")
+          def bat(name, title, args):
+              text = "@echo off\r\nchcp 65001 >nul\r\ntitle " + title + "\r\n"
+              text += "echo SOCKS5 proxy: 127.0.0.1:1080 - enable it in your browser, then open YouTube.\r\n"
+              text += "echo To stop: just close this window.\r\n"
+              text += '"%~dp0byedpi.exe" ' + args + "\r\npause\r\n"
+              open("bundle/" + name, "wb").write(text.encode("utf-8"))
+          yt = '--ip 127.0.0.1 --port 1080 --hosts :youtubei.googleapis.com -q1+s -s25+s -o5+s --auto n --hosts ":youtube.com youtu.be ytimg.com googlevideo.com ggpht.com suggestqueries.google.com" --oob 1 --tlsrec -5+se --auto n --tlsrec 1+s --auto n'
+          bat("youtube.bat", "QP3PC YouTube bypass", yt)
+          dc = '--ip 127.0.0.1 --port 1080 --hosts :youtubei.googleapis.com -q1+s -s25+s -o5+s --auto n --hosts ":gateway.discord.gg discord.gg discord.com discordapp.com discordapp.net discord.media discordcdn.com discordcdn.net" -q1+s -s25+s -o5+s --auto n --hosts ":youtube.com youtu.be ytimg.com googlevideo.com ggpht.com suggestqueries.google.com" --oob 1 --tlsrec -5+se --auto n --tlsrec 1+s --auto n'
+          bat("discord.bat", "QP3PC YouTube+Discord bypass", dc)
+          readme = """QP3PC - обход блокировок для Windows (byedpi)
+================================================
+
+ЧТО ВНУТРИ
+byedpi.exe - движок обхода (тот же, что работает внутри телефонного
+приложения VPN Scout). Стратегии в батниках - те самые, что на телефоне
+держат YouTube (youtubei.googleapis.com и youtube.com/googlevideo.com).
+
+КАК ПОЛЬЗОВАТЬСЯ
+1. Распакуй zip в любую папку.
+2. Запусти youtube.bat. Окно не закрывать, пока нужен обход.
+3. Включи SOCKS5-прокси 127.0.0.1:1080:
+   - Firefox: Настройки - Основные - Параметры сети - Настроить:
+     тип прокси SOCKS v5, адрес 127.0.0.1, порт 1080, и отметь
+     "использовать прокси-сервер и для DNS".
+   - Chrome: ярлык с ключом --proxy-server="socks5://127.0.0.1:1080"
+     или расширение SwitchyOmega.
+   - Только в браузере надёжнее, чем системный прокси Windows.
+4. Открой YouTube. Закончил - закрой окно батника и выключи прокси.
+
+DISCORD
+discord.bat - тот же YouTube плюс проба для Discord. На телефоне Discord
+этим способом не ожил (там работает только релей через Cloudflare),
+на домашней сети может заработать - попробуй при желании.
+
+ЕСЛИ НЕ РАБОТАЕТ
+- Проверь, что окно батника открыто и порт 1080 не занят другой программой.
+- SmartScreen может предупредить, что издатель неизвестен:
+  "Подробнее" - "Выполнить в любом случае". Это нормально для такой сборки.
+- Антивирусы иногда ругаются на byedpi. Это upstream byedpi v17.3
+  (github.com/hufrea/byedpi), собранный mingw-компилятором в CI.
+
+Собрано автоматически в CI. Телефонная версия приложения этим не заменяется.
+"""
+          open("bundle/README.txt", "w", encoding="utf-8", newline="\r\n").write(readme)
+          with zipfile.ZipFile("qp3-pc-bundle.zip", "w", zipfile.ZIP_DEFLATED) as z:
+              for f in sorted(os.listdir("bundle")):
+                  z.write("bundle/" + f, f)
+          data = open("qp3-pc-bundle.zip", "rb").read()
+          print("ZIP qp3-pc-bundle.zip size=" + str(len(data)) + " sha256=" + hashlib.sha256(data).hexdigest())
+          print("ZIP-CONTENT:", ", ".join(sorted(os.listdir("bundle"))))
+          PYEOF
+          if ! gh release view pc-latest >/dev/null 2>&1; then gh release create pc-latest --prerelease --title "QP3 PC bundle (byedpi, one-off)" --notes "Windows byedpi bundle with the phone app's working YouTube strategies: byedpi.exe (upstream v17.3, mingw build), youtube.bat, discord.bat, README.txt." >> $R 2>&1 || echo "RELCREATE-FAIL" >> $R; fi
+          for aid in $(gh api "repos/$GITHUB_REPOSITORY/releases/tags/pc-latest" --jq '.assets[].id' 2>/dev/null); do gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/assets/$aid" >/dev/null 2>&1 || true; done
+          gh release upload pc-latest qp3-pc-bundle.zip --clobber >> $R 2>&1 || echo "UPLOAD-FAIL" >> $R
+          echo "ASSET-URL https://github.com/$GITHUB_REPOSITORY/releases/download/pc-latest/qp3-pc-bundle.zip" >> $R
+          echo "=== PC COLLECT DONE" >> $R
+          cat $R
+      - name: Post result comment
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          tail -c 50000 pc-result.txt > pc-result-tail.txt || true
+          gh issue comment 1 --repo "$GITHUB_REPOSITORY" --body-file pc-result-tail.txt || echo "COMMENT-FAIL"
