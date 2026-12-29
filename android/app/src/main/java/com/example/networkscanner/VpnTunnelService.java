@@ -340,6 +340,7 @@ import hev.htproxy.TProxyService;
                 java.util.LinkedHashMap<String, Integer> eofByHost = new java.util.LinkedHashMap<>();
                 java.util.LinkedHashMap<String, Integer> eofByGroup = new java.util.LinkedHashMap<>();
                 java.util.LinkedHashMap<String, Integer> desyncByGroup = new java.util.LinkedHashMap<>();
+                java.util.LinkedHashMap<String, Integer> desyncUdpByGroup = new java.util.LinkedHashMap<>();
                 java.util.TreeMap<Integer, Integer> groupCalls = new java.util.TreeMap<>();
                 java.util.TreeMap<Integer, String> groupNames = new java.util.TreeMap<>();
                 java.util.LinkedHashMap<String, Integer> milestoneByHostRecv = new java.util.LinkedHashMap<>();
@@ -349,6 +350,8 @@ import hev.htproxy.TProxyService;
                         incr(eofByGroup, between(line, "group=", ","));
                         } else if (line.contains("desync TCP:")) {
                         incr(desyncByGroup, between(line, "group=", ","));
+                        } else if (line.contains("desync UDP:")) {
+                        incr(desyncUdpByGroup, between(line, "group=", ","));
                         } else if (line.contains("group: ") && line.contains("calls:")) {
                         String gi = between(line, "group: ", " (");
                         String cv = between(line, "calls: ", "\n");
@@ -381,6 +384,7 @@ import hev.htproxy.TProxyService;
                 appendCounts(data, "0-байт EOF по хостам", eofByHost, 6);
                 appendCounts(data, "0-байт EOF по группам", eofByGroup, 10);
                 appendCounts(data, "desync TCP по группам", desyncByGroup, 10);
+                appendCounts(data, "desync UDP по группам", desyncUdpByGroup, 10);
                 appendCounts(data, "flow milestone хост@recv", milestoneByHostRecv, 8);
                 if (!groupCalls.isEmpty()) {
                     StringBuilder gb = new StringBuilder("группы byedpi (calls): ");
@@ -987,7 +991,7 @@ import hev.htproxy.TProxyService;
             if (direct) {
                 if (ip == null) { hf.desc = "нет IPv4 адреса"; return hf; }
                 try {
-                    sock.bind(new InetSocketAddress("0.0.0.0", 0));
+                    sock.bind(new InetSocketAddress(ip instanceof java.net.Inet6Address ? "::" : "0.0.0.0", 0));
                     if (!protect(sock)) { hf.desc = "protect отклонён"; return hf; }
                     sock.connect(new InetSocketAddress(ip, 443), 3000);
                     } catch (Exception e) {
@@ -1137,16 +1141,18 @@ import hev.htproxy.TProxyService;
             }
         InetAddress foreignIp = null;
         try { InetAddress[] fy = ipv4All("youtubei.googleapis.com"); if (fy.length > 0) foreignIp = fy[0]; } catch (Exception e) { }
+        java.net.Inet6Address gv6 = null;
+        try { for (InetAddress a : InetAddress.getAllByName(host)) if (a instanceof java.net.Inet6Address) { gv6 = (java.net.Inet6Address) a; break; } } catch (Exception e) { }
         boolean sniOk = AdaptiveProbe.helloSniMatches(javaHello, host);
         int[] planIp;
         int[] planKind;
         boolean[] planSeg;
         long[] planWait;
         if (direct) {
-            planIp = new int[] { 0, -2, -2, 0, 1 };
-            planKind = new int[] { 3, 3, 4, 0, 1 };
-            planSeg = new boolean[] { false, false, false, true, true };
-            planWait = new long[] { 2500, 2500, 2500, 3000, 2500 };
+            planIp = new int[] { 0, -2, -2, -3, 0, 1 };
+            planKind = new int[] { 3, 3, 4, 5, 0, 1 };
+            planSeg = new boolean[] { false, false, false, false, true, true };
+            planWait = new long[] { 2500, 2500, 2500, 2500, 3000, 2500 };
             } else {
             // Chain adds the UNPADDED captured hello (96130):
             // every raw flight since 96126 sent a padded hello;
@@ -1169,18 +1175,19 @@ import hev.htproxy.TProxyService;
             int ipIdx = planIp[a];
             if (ipIdx >= ips.length) continue;
             if (ipIdx == -2 && foreignIp == null) continue;
-            byte[] attemptHello = planKind[a] == 0 ? javaHello : planKind[a] == 2 ? plainHello : planKind[a] == 3 ? foreignHello : planKind[a] == 4 ? plainHello : boringHello;
-            InetAddress ipArg = ipIdx == -2 ? foreignIp : ipIdx < 0 ? null : ips[ipIdx];
+            if (ipIdx == -3 && gv6 == null) { if (log.length() > 0) log.append("; "); log.append("IPv6: нет адреса"); continue; }
+            byte[] attemptHello = planKind[a] == 0 ? javaHello : planKind[a] == 2 ? plainHello : planKind[a] == 3 ? foreignHello : planKind[a] == 4 || planKind[a] == 5 ? plainHello : boringHello;
+            InetAddress ipArg = ipIdx == -3 ? gv6 : ipIdx == -2 ? foreignIp : ipIdx < 0 ? null : ips[ipIdx];
             HelloFlight r = helloFlightOnce(host, direct, ipArg, planSeg[a], planWait[a], attemptHello, realHello);
             if (log.length() > 0) log.append("; ");
-            log.append(ipIdx == -2 ? "YT-IP" : ipIdx < 0 ? "хост" : "IP" + (ipIdx + 1)).append(planKind[a] == 0 ? " Java" : planKind[a] == 2 ? " Java-plain" : planKind[a] == 3 ? " Foreign" : planKind[a] == 4 ? " RealSNI" : " Boring").append(planSeg[a] ? " сегмент" : " целиком").append(": ");
+            log.append(ipIdx == -3 ? "IP6" : ipIdx == -2 ? "YT-IP" : ipIdx < 0 ? "хост" : "IP" + (ipIdx + 1)).append(planKind[a] == 0 ? " Java" : planKind[a] == 2 ? " Java-plain" : planKind[a] == 3 ? " Foreign" : planKind[a] == 4 || planKind[a] == 5 ? " RealSNI" : " Boring").append(planSeg[a] ? " сегмент" : " целиком").append(": ");
             if (r.desc != null && r.desc.contains("полных записей")) log.append(r.bytes).append(" байт");
             else log.append(r.desc);
-            if (planKind[a] == 3 && ipIdx == 0) foreignBytes = r.bytes; else if (planKind[a] != 4 && (!haveBest || r.bytes > best.bytes || (r.bytes == best.bytes && r.done && !best.done))) {
+            if (planKind[a] == 3 && ipIdx == 0) foreignBytes = r.bytes; else if (planKind[a] != 4 && planKind[a] != 5 && (!haveBest || r.bytes > best.bytes || (r.bytes == best.bytes && r.done && !best.done))) {
                 best = r;
                 haveBest = true;
                 }
-            if (planKind[a] != 3 && planKind[a] != 4 && r.bytes >= 1400) break;
+            if (planKind[a] != 3 && planKind[a] != 4 && planKind[a] != 5 && r.bytes >= 1400) break;
             }
         if (!haveBest) { best.desc = "нет IPv4 адреса"; return best; }
         best.desc = log + (foreignBytes >= 0 ? " | чужой-SNI: " + foreignBytes + " Б" : "") + " | лучший: " + best.bytes + " байт, полных записей " + best.records + ", ServerHelloDone " + (best.done ? "есть" : "нет") + ", hello: Java " + javaHello.length + "/plain " + plainHello.length + "/Boring " + boringHello.length + " байт, SNI " + (sniOk ? "ok" : "НЕ ok") + " за " + baselineMs(started) + " мс";
