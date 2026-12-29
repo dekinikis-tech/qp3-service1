@@ -2135,6 +2135,15 @@ public class MainActivity extends Activity {
                 journal("WARP: движок не поднялся за 45 с — регистрация через него пропущена");
                 }
             }
+        if (a == null && gen == emergencyGen) {
+            try (InputStream in = getAssets().open("warp-fallback.json")) {
+                a = WarpAccount.assetFallback(in);
+                } catch (Exception e) { }
+            if (a != null) {
+                journal("WARP: регистрация недоступна, беру встроенный аккаунт сборки");
+                try { WarpAccount.adopt(getFilesDir(), a); } catch (Exception e) { }
+                }
+            }
         if (a == null) {
             if (gen == emergencyGen) journal("WARP: регистрация релея не удалась (" + lastErr + "); Discord через движок, повтор при следующем включении");
             return;

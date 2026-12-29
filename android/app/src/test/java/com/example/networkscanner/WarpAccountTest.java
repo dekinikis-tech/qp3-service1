@@ -80,4 +80,21 @@ public class WarpAccountTest {
         assertEquals("engage.cloudflareclient.com:2408",
             WarpAccount.endpointFromParts("", "", "", 0, 2408));
     }
+
+    // Embedded per-build fallback account (assets/warp-fallback.json),
+    // generated in CI at build time; same schema as the cache file.
+    @Test public void assetFallbackParses() throws Exception {
+        String json = "{\"secretKey\":\"AAAA\",\"v4\":\"172.16.0.2\","
+            + "\"v6\":\"2606:4700:110::2\",\"peerKey\":\"bmXOCg==\","
+            + "\"endpoint\":\"engage.cloudflareclient.com:2408\",\"r0\":0,\"r1\":0,\"r2\":0}";
+        WarpAccount.Account a = WarpAccount.assetFallback(
+            new java.io.ByteArrayInputStream(json.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        assertTrue(a != null);
+        assertEquals("engage.cloudflareclient.com:2408", a.endpoint);
+        assertEquals("172.16.0.2", a.v4);
+        assertTrue(WarpAccount.buildOutboundJson(a).contains("\"publicKey\":\"bmXOCg==\""));
+        assertNull(WarpAccount.assetFallback(new java.io.ByteArrayInputStream(new byte[0])));
+        assertNull(WarpAccount.fromJson("{}"));
+        assertNull(WarpAccount.fromJson(null));
+    }
 }

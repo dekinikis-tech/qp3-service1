@@ -84,6 +84,18 @@ final class WarpAccount {
                 }
                 text = data.toString("UTF-8");
             }
+            return fromJson(text);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /** Parse the cache/asset account JSON (same schema in both places). */
+    static Account fromJson(String text) {
+        if (text == null) {
+            return null;
+        }
+        try {
             JSONObject o = new JSONObject(text);
             Account a = new Account();
             a.secretKey = o.optString("secretKey", "");
@@ -102,6 +114,38 @@ final class WarpAccount {
             return null;
         }
     }
+
+    /**
+     * Embedded per-build fallback account (assets/warp-fallback.json),
+     * registered fresh in CI at build time. Used only when live
+     * registration is unreachable from the device (carrier holds
+     * api.cloudflareclient.com exactly like Discord hosts: the server
+     * flight stalls after the first ~517B record whatever the
+     * ClientHello shape - phone journal + lab, 2026-12-29).
+     */
+    static Account assetFallback(InputStream in) {
+        if (in == null) {
+            return null;
+        }
+        try {
+            ByteArrayOutputStream data = new ByteArrayOutputStream();
+            byte[] b = new byte[4096];
+            int n;
+            while ((n = in.read(b)) != -1) {
+                data.write(b, 0, n);
+            }
+            return fromJson(data.toString("UTF-8"));
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /** Persist an adopted (e.g. embedded fallback) account to the cache. */
+    static Account adopt(File filesDir, Account a) throws Exception {
+        save(filesDir, a);
+        return a;
+    }
+
 
     static Account ensure(File filesDir) throws Exception {
         return ensure(filesDir, null, "прямо", 3, null);

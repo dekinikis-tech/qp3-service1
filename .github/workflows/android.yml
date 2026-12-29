@@ -75,6 +75,60 @@ jobs:
           { echo "compile-diag $(date -u +%FT%TZ) sha=$GITHUB_SHA run=$GITHUB_RUN_ID"; echo '```'; cat "$RUNNER_TEMP/diag.txt"; echo '```'; } > "$RUNNER_TEMP/body.md"
           gh issue comment 1 --repo "$GITHUB_REPOSITORY" --body-file "$RUNNER_TEMP/body.md" || true
 
+      - name: Register embedded WARP fallback account (per-build)
+        run: |
+          set +e
+          pip install -q cryptography 2>&1 | tail -1
+          python3 - <<'PYEOF' 2>&1 | tee "$RUNNER_TEMP/fallback.log"
+          import base64, json, time, urllib.request, uuid
+          from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
+          from cryptography.hazmat.primitives import serialization
+          def attempt():
+              priv = X25519PrivateKey.generate()
+              pub = priv.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+              sec = priv.private_bytes(serialization.Encoding.Raw, serialization.PrivateFormat.Raw)
+              body = json.dumps({"key": base64.b64encode(pub).decode(), "install_id": str(uuid.uuid4()), "fcm_token": str(uuid.uuid4()), "tos": "2026-12-29T00:00:00Z", "type": "Android", "model": "warp-lab-runner", "locale": "en_US", "warp_enabled": True}).encode()
+              req = urllib.request.Request("https://api.cloudflareclient.com/v0a884/reg", data=body, headers={"Content-Type": "application/json", "Accept": "application/json", "User-Agent": "okhttp/3.12.1"}, method="POST")
+              with urllib.request.urlopen(req, timeout=30) as r:
+                  return sec, json.loads(r.read().decode())
+          last = None
+          sec = None
+          data = None
+          for i in range(3):
+              try:
+                  sec, data = attempt()
+                  break
+              except Exception as e:
+                  last = e
+                  print("fallback attempt", i + 1, "failed:", repr(e))
+                  time.sleep(5)
+          if data is None:
+              raise SystemExit("fallback registration failed: " + repr(last))
+          cfg = data.get("config", {})
+          addrs = cfg.get("interface", {}).get("addresses", {})
+          peers = cfg.get("peers", [])
+          ep = peers[0].get("endpoint", {}) if peers else {}
+          host = ep.get("host", "")
+          ports = ep.get("ports", [2408]) or [2408]
+          if host and ":" not in host:
+              host_e = host + ":" + str(ports[0])
+          elif host.endswith(":0"):
+              host_e = host[:-2] + ":" + str(ports[0])
+          elif host:
+              host_e = host
+          else:
+              host_e = "engage.cloudflareclient.com:2408"
+          fb = {"secretKey": base64.b64encode(sec).decode(), "v4": addrs.get("v4", ""), "v6": addrs.get("v6", ""), "peerKey": peers[0].get("public_key", "") if peers else "", "endpoint": host_e, "r0": 0, "r1": 0, "r2": 0}
+          if not fb["peerKey"]:
+              raise SystemExit("fallback registration: no peer key")
+          open("app/src/main/assets/warp-fallback.json", "w").write(json.dumps(fb))
+          print("::notice::WARP fallback embedded endpoint=" + host_e)
+          PYEOF
+          code=${PIPESTATUS[0]}
+          if [ $code -ne 0 ]; then echo "::warning::WARP fallback registration skipped; build continues, devices register live"; fi
+          ls -la app/src/main/assets/warp-fallback.json 2>/dev/null || echo "no fallback asset this build"
+          exit 0
+
       - name: Assemble debug APK
         run: |
           set +e
@@ -380,6 +434,22 @@ jobs:
           if peers:
               print("RAW peers[0].endpoint:", json.dumps(peers[0].get("endpoint"))[:300])
               print("RAW peers[0].public_key prefix:", str(peers[0].get("public_key"))[:20])
+          sec = priv.private_bytes(serialization.Encoding.Raw, serialization.PrivateFormat.Raw)
+          _addrs = cfg.get("interface", {}).get("addresses", {})
+          _ep = peers[0].get("endpoint", {}) if peers else {}
+          _host = _ep.get("host", "")
+          _ports = _ep.get("ports", [2408]) or [2408]
+          if _host and ":" not in _host:
+              _host_e = _host + ":" + str(_ports[0])
+          elif _host.endswith(":0"):
+              _host_e = _host[:-2] + ":" + str(_ports[0])
+          elif _host:
+              _host_e = _host
+          else:
+              _host_e = "engage.cloudflareclient.com:2408"
+          _fb = {"secretKey": base64.b64encode(sec).decode(), "v4": _addrs.get("v4", ""), "v6": _addrs.get("v6", ""), "peerKey": peers[0].get("public_key", "") if peers else "", "endpoint": _host_e, "r0": 0, "r1": 0, "r2": 0}
+          open("lab/warp-fallback.json", "w").write(json.dumps(_fb))
+          print("FALLBACK-WRITTEN endpoint=" + _host_e)
           print("RAWREG-PASS")
           PYEOF
           mkdir -p lab/stub/android/os lab/src/com/example/networkscanner
@@ -412,6 +482,21 @@ jobs:
           javac -cp lab/json.jar -d lab/classes lab/stub/android/os/Build.java "$SRC" lab/src/com/example/networkscanner/WarpLabMain.java >> $R 2>&1 || echo "JAVAC-FAIL" >> $R
           java -cp lab/classes:lab/json.jar com.example.networkscanner.WarpLabMain "$(pwd)/lab/acct" >> $R 2>&1 || echo "HARNESS-FAIL" >> $R
           grep -q "CACHE_OK=true" $R && echo "HARNESS PASS" >> $R || echo "HARNESS CACHE FAIL" >> $R
+          cat > lab/src/com/example/networkscanner/WarpAssetMain.java <<'EOF'
+          package com.example.networkscanner;
+          public class WarpAssetMain {
+              public static void main(String[] args) throws Exception {
+                  java.io.FileInputStream in = new java.io.FileInputStream(args[0]);
+                  WarpAccount.Account a = WarpAccount.assetFallback(in);
+                  in.close();
+                  System.out.println("ASSET endpoint=" + (a == null ? "NULL" : a.endpoint));
+                  System.out.println("ASSET-OK=" + (a != null && !a.peerKey.isEmpty() && !a.secretKey.isEmpty()));
+              }
+          }
+          EOF
+          javac -cp lab/classes:lab/json.jar -d lab/classes lab/src/com/example/networkscanner/WarpAssetMain.java >> $R 2>&1 || echo "JAVAC-ASSET-FAIL" >> $R
+          java -cp lab/classes:lab/json.jar com.example.networkscanner.WarpAssetMain "lab/warp-fallback.json" >> $R 2>&1 || echo "ASSET-FAIL" >> $R
+          grep -q "ASSET-OK=true" $R && echo "ASSET PASS" >> $R || echo "ASSET CHECK FAIL" >> $R
           curl -sL -o xray.zip https://github.com/XTLS/Xray-core/releases/latest/download/Xray-linux-64.zip >> $R 2>&1 || echo "XRAYDL-FAIL" >> $R
           unzip -qo xray.zip -d xraybin >> $R 2>&1 || echo "XRAYUNZIP-FAIL" >> $R
           ./xraybin/xray version >> $R 2>&1 || true
