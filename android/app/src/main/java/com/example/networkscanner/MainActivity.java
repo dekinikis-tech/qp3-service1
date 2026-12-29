@@ -2129,7 +2129,7 @@ public class MainActivity extends Activity {
         if (a == null && gen == emergencyGen) {
             journal("WARP: прямая регистрация не удалась (" + lastErr + "), пробую через движок…");
             if (awaitEnginePort(19993, 45000, gen)) {
-                try { a = WarpAccount.ensure(getFilesDir(), new Proxy(Proxy.Type.SOCKS, new InetSocketAddress("127.0.0.1", 19993)), "через движок", 3, log); }
+                try { a = WarpAccount.ensure(getFilesDir(), new java.net.Proxy(java.net.Proxy.Type.SOCKS, new InetSocketAddress("127.0.0.1", 19993)), "через движок", 3, log); }
                 catch (Exception e) { lastErr = e.toString(); }
                 } else if (gen == emergencyGen) {
                 journal("WARP: движок не поднялся за 45 с — регистрация через него пропущена");
