@@ -245,7 +245,7 @@ import java.nio.charset.StandardCharsets;
         System.arraycopy(crypto.toByteArray(), 0, plain, 0, crypto.size());
         int lengthValue = 2 + plainLen + 16;
         java.io.ByteArrayOutputStream header = new java.io.ByteArrayOutputStream();
-        header.write(0xC0);
+        header.write(0xC1); // long Initial, low bits encode pn_len-1 (aioquic/picoquic style)
         header.write(new byte[] { 0, 0, 0, 1 });
         header.write(8);
         header.write(dcid);
@@ -260,7 +260,7 @@ import java.nio.charset.StandardCharsets;
         gcm.init(javax.crypto.Cipher.ENCRYPT_MODE, new javax.crypto.spec.SecretKeySpec(key, "AES"), new javax.crypto.spec.GCMParameterSpec(128, iv));
         gcm.updateAAD(headerBytes);
         byte[] cipherText = gcm.doFinal(plain);
-        byte[] sample = java.util.Arrays.copyOf(cipherText, 16); // ciphertext start, PN excluded (96152)
+        byte[] sample = java.util.Arrays.copyOfRange(cipherText, 2, 18); // pn_offset+4 invariant: ct[4-pn_len..], pn_len=2 (96153)
         javax.crypto.Cipher ecb = javax.crypto.Cipher.getInstance("AES/ECB/NoPadding");
         ecb.init(javax.crypto.Cipher.ENCRYPT_MODE, new javax.crypto.spec.SecretKeySpec(hpKey, "AES"));
         byte[] mask = ecb.doFinal(sample);
