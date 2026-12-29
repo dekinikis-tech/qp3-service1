@@ -636,7 +636,7 @@ jobs:
           R=pc-result.txt; : > $R
           echo "=== pc-bundle $(date -u +%FT%TZ) sha=$GITHUB_SHA" >> $R
           sudo apt-get update -qq >> $R 2>&1 && sudo apt-get install -y -qq gcc-mingw-w64-x86-64 make zip >> $R 2>&1 || echo "APT-FAIL" >> $R
-          git clone --depth 1 --branch v17.3 https://github.com/hufrea/byedpi byedpi-src >> $R 2>&1 || echo "CLONE-FAIL" >> $R
+          git clone --depth 1 --branch v0.17.3 https://github.com/hufrea/byedpi byedpi-src >> $R 2>&1 || echo "CLONE-FAIL" >> $R
           cd byedpi-src && make windows CC=x86_64-w64-mingw32-gcc >> $R 2>&1 || echo "BUILD-FAIL" >> $R
           ls -la ciadpi.exe >> $R 2>&1 || echo "EXE-MISSING" >> $R
           file ciadpi.exe >> $R 2>&1 || true
@@ -684,7 +684,7 @@ jobs:
           - Проверь, что окно батника открыто и порт 1080 не занят другой программой.
           - SmartScreen может предупредить, что издатель неизвестен:
             "Подробнее" - "Выполнить в любом случае". Это нормально для такой сборки.
-          - Антивирусы иногда ругаются на byedpi. Это upstream byedpi v17.3
+          - Антивирусы иногда ругаются на byedpi. Это upstream byedpi v0.17.3
             (github.com/hufrea/byedpi), собранный mingw-компилятором в CI.
 
           Собрано автоматически в CI. Телефонная версия приложения этим не заменяется.
