@@ -2127,21 +2127,21 @@ public class MainActivity extends Activity {
         try { a = WarpAccount.ensure(getFilesDir(), null, "прямо", 2, log); }
         catch (Exception e) { lastErr = e.toString(); }
         if (a == null && gen == emergencyGen) {
-            journal("WARP: прямая регистрация не удалась (" + lastErr + "), пробую через движок…");
+            try (InputStream in = getAssets().open("warp-fallback.json")) {
+                a = WarpAccount.assetFallback(in);
+                } catch (Exception e) { }
+            if (a != null) {
+                journal("WARP: прямая регистрация недоступна, беру встроенный аккаунт сборки");
+                try { WarpAccount.adopt(getFilesDir(), a); } catch (Exception e) { }
+                }
+            }
+        if (a == null && gen == emergencyGen) {
+            journal("WARP: живая регистрация не удалась (" + lastErr + "), пробую через движок…");
             if (awaitEnginePort(19993, 45000, gen)) {
                 try { a = WarpAccount.ensure(getFilesDir(), new java.net.Proxy(java.net.Proxy.Type.SOCKS, new InetSocketAddress("127.0.0.1", 19993)), "через движок", 3, log); }
                 catch (Exception e) { lastErr = e.toString(); }
                 } else if (gen == emergencyGen) {
                 journal("WARP: движок не поднялся за 45 с — регистрация через него пропущена");
-                }
-            }
-        if (a == null && gen == emergencyGen) {
-            try (InputStream in = getAssets().open("warp-fallback.json")) {
-                a = WarpAccount.assetFallback(in);
-                } catch (Exception e) { }
-            if (a != null) {
-                journal("WARP: регистрация недоступна, беру встроенный аккаунт сборки");
-                try { WarpAccount.adopt(getFilesDir(), a); } catch (Exception e) { }
                 }
             }
         if (a == null) {

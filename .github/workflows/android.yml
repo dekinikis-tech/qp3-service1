@@ -448,6 +448,8 @@ jobs:
           else:
               _host_e = "engage.cloudflareclient.com:2408"
           _fb = {"secretKey": base64.b64encode(sec).decode(), "v4": _addrs.get("v4", ""), "v6": _addrs.get("v6", ""), "peerKey": peers[0].get("public_key", "") if peers else "", "endpoint": _host_e, "r0": 0, "r1": 0, "r2": 0}
+          import os as _os
+          _os.makedirs("lab", exist_ok=True)
           open("lab/warp-fallback.json", "w").write(json.dumps(_fb))
           print("FALLBACK-WRITTEN endpoint=" + _host_e)
           print("RAWREG-PASS")
