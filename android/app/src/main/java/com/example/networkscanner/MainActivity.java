@@ -2075,7 +2075,15 @@ public class MainActivity extends Activity {
         for (int i = 0; i < inbounds.length(); i++) {
             JSONObject ib = inbounds.getJSONObject(i);
             if ("tun-socks".equals(ib.optString("tag"))) {
-                ib.put("sniffing", new JSONObject().put("enabled", true).put("destOverride", new JSONArray().put("tls").put("http")));
+                // routeOnly (96180): sniffed SNI domain steers routing to the
+                // warp outbound, but the dial target stays the IP the app
+                // already resolved via tun DNS. Without it the wireguard
+                // outbound resolves domains itself via remoteDNS inside the
+                // tunnel, which times out on-device (journal XRAY-CORE:
+                // "lookup discord.com. on 1.0.0.1: read udp: i/o timeout");
+                // warp-lab showed core dns.hosts is NOT consulted for
+                // wireguard dials, while routeOnly egress passes.
+                ib.put("sniffing", new JSONObject().put("enabled", true).put("destOverride", new JSONArray().put("tls").put("http")).put("routeOnly", true));
                 }
             }
         }
