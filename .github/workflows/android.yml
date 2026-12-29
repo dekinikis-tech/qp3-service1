@@ -23,6 +23,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      issues: write
     defaults:
       run:
         working-directory: android
@@ -60,6 +61,19 @@ jobs:
           awk '/\* What went wrong:/{f=1} f{print} f&&++c>=30{exit}' "$RUNNER_TEMP/gradle.log" | while IFS= read -r l; do echo "::error::$l"; done
           grep -E "\.java:[0-9]+:|error:|FAILED|AssertionError|What went wrong|Execution failed|Caused by|Unresolved" "$RUNNER_TEMP/gradle.log" | cut -c1-220 | head -40 | while IFS= read -r line; do echo "::error::$line"; done
           exit $code
+
+      - name: Report compile errors to lab issue
+        if: failure()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set +e
+          gradle --no-daemon :app:compileDebugJavaWithJavac 2>&1 | tee "$RUNNER_TEMP/diag.log"
+          sed -i 's/\x1b\[[0-9;]*[A-Za-z]//g' "$RUNNER_TEMP/diag.log"
+          grep -E "error:|symbol:|location:" "$RUNNER_TEMP/diag.log" | head -80 > "$RUNNER_TEMP/diag.txt"
+          if [ ! -s "$RUNNER_TEMP/diag.txt" ]; then tail -80 "$RUNNER_TEMP/diag.log" > "$RUNNER_TEMP/diag.txt"; fi
+          { echo "compile-diag $(date -u +%FT%TZ) sha=$GITHUB_SHA run=$GITHUB_RUN_ID"; echo '```'; cat "$RUNNER_TEMP/diag.txt"; echo '```'; } > "$RUNNER_TEMP/body.md"
+          gh issue comment 1 --repo "$GITHUB_REPOSITORY" --body-file "$RUNNER_TEMP/body.md" || true
 
       - name: Assemble debug APK
         run: |
