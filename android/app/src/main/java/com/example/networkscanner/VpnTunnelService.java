@@ -410,6 +410,19 @@ import hev.htproxy.TProxyService;
                 int from = Math.max(0, kept.size() - 12);
                 for (int i = from; i < kept.size(); i++) data.append(kept.get(i)).append('\n');
                 }
+            else if ("XRAY-CORE".equals(label)) {
+                // Tunnel health from the core log: wireguard handshake /
+                // endpoint errors (96178: clients routed to warp but the
+                // tunnel carried nothing; the access log cannot say why).
+                java.util.ArrayList<String> kept = new java.util.ArrayList<>();
+                for (String line : lines) {
+                    String low = line.toLowerCase(java.util.Locale.ROOT);
+                    if (line.contains("[Error]") || low.contains("wireguard") || low.contains("handshake") || low.contains("endpoint")) kept.add(line);
+                    }
+                int from = Math.max(0, kept.size() - 15);
+                for (int i = from; i < kept.size(); i++) data.append(kept.get(i)).append('\n');
+                if (kept.isEmpty()) data.append("(нет строк wireguard/handshake/error)\n");
+                }
             else {
                 java.util.LinkedHashMap<String, Integer> targets = new java.util.LinkedHashMap<>();
                 java.util.ArrayList<String> kept = new java.util.ArrayList<>();
@@ -3143,6 +3156,7 @@ import hev.htproxy.TProxyService;
                     if (monitorTick % 48 == 0) {
                         dumpLogTail(xaccess(), "XRAY-ACCESS", 12000);
                         dumpLogTail(dpiLog(), "BYEDPI-DEBUG", 12000);
+                        dumpLogTail(xlog(), "XRAY-CORE", 12000);
                         }
                     // Two independent control targets (96085): one
                     // blocked range (gstatic on the broken Wi-Fi)
@@ -3247,7 +3261,7 @@ import hev.htproxy.TProxyService;
                             interrupted = true; }
                         }
                     if (interrupted) Thread.currentThread().interrupt(); }
-                connectThread = null; readVoiceTrace(); dumpLogTail(xaccess(), "XRAY-ACCESS", 40960); dumpLogTail(dpiLog(), "BYEDPI-DEBUG", 40960); config().delete(); tunconfig().delete(); xlog().delete(); dpiLog().delete(); xaccess().delete(); synchronized (voiceTraceLock) {
+                connectThread = null; readVoiceTrace(); dumpLogTail(xaccess(), "XRAY-ACCESS", 40960); dumpLogTail(dpiLog(), "BYEDPI-DEBUG", 40960); dumpLogTail(xlog(), "XRAY-CORE", 40960); config().delete(); tunconfig().delete(); xlog().delete(); dpiLog().delete(); xaccess().delete(); synchronized (voiceTraceLock) {
                     voiceTraceCounts = null; }
                 audit("сервис VPN остановлен"); synchronized (stopLock) {
                     current = null; selectedKey = ""; if (!keepStatus) {

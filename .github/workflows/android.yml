@@ -109,8 +109,15 @@ jobs:
           peers = cfg.get("peers", [])
           ep = peers[0].get("endpoint", {}) if peers else {}
           host = ep.get("host", "")
+          v4ep = ep.get("v4", "")
           ports = ep.get("ports", [2408]) or [2408]
-          if host and ":" not in host:
+          if v4ep.endswith(":0"):
+              host_e = v4ep[:-2] + ":" + str(ports[0])
+          elif v4ep and ":" in v4ep:
+              host_e = v4ep
+          elif v4ep:
+              host_e = v4ep + ":" + str(ports[0])
+          elif host and ":" not in host:
               host_e = host + ":" + str(ports[0])
           elif host.endswith(":0"):
               host_e = host[:-2] + ":" + str(ports[0])
@@ -438,8 +445,15 @@ jobs:
           _addrs = cfg.get("interface", {}).get("addresses", {})
           _ep = peers[0].get("endpoint", {}) if peers else {}
           _host = _ep.get("host", "")
+          _v4ep = _ep.get("v4", "")
           _ports = _ep.get("ports", [2408]) or [2408]
-          if _host and ":" not in _host:
+          if _v4ep.endswith(":0"):
+              _host_e = _v4ep[:-2] + ":" + str(_ports[0])
+          elif _v4ep and ":" in _v4ep:
+              _host_e = _v4ep
+          elif _v4ep:
+              _host_e = _v4ep + ":" + str(_ports[0])
+          elif _host and ":" not in _host:
               _host_e = _host + ":" + str(_ports[0])
           elif _host.endswith(":0"):
               _host_e = _host[:-2] + ":" + str(_ports[0])

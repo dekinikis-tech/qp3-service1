@@ -70,9 +70,14 @@ public class WarpAccountTest {
     // Live API shape (lab-verified 2026-12-29): host already carries the
     // port; v4/v6 carry a ":0" placeholder. 96167 bug appended :2408 again.
     @Test public void endpointFromPartsLiveShape() {
-        assertEquals("engage.cloudflareclient.com:2408",
+        // IPv4 literal preferred over hostname (Android xray resolver).
+        assertEquals("162.159.192.3:2408",
             WarpAccount.endpointFromParts("engage.cloudflareclient.com:2408",
                 "162.159.192.3:0", "[2606:4700:d0::a29f:c003]:0", 0, 2408));
+        assertEquals("162.159.192.3:500",
+            WarpAccount.endpointFromParts("", "162.159.192.3:500", "", 0, 2408));
+        assertEquals("162.159.192.3:2408",
+            WarpAccount.endpointFromParts("", "162.159.192.3", "", 0, 2408));
         assertEquals("162.159.192.3:2408",
             WarpAccount.endpointFromParts("", "162.159.192.3:0", "", 0, 2408));
         assertEquals("engage.cloudflareclient.com:2408",
@@ -86,15 +91,27 @@ public class WarpAccountTest {
     @Test public void assetFallbackParses() throws Exception {
         String json = "{\"secretKey\":\"AAAA\",\"v4\":\"172.16.0.2\","
             + "\"v6\":\"2606:4700:110::2\",\"peerKey\":\"bmXOCg==\","
-            + "\"endpoint\":\"engage.cloudflareclient.com:2408\",\"r0\":0,\"r1\":0,\"r2\":0}";
+            + "\"endpoint\":\"162.159.192.3:2408\",\"r0\":0,\"r1\":0,\"r2\":0}";
         WarpAccount.Account a = WarpAccount.assetFallback(
             new java.io.ByteArrayInputStream(json.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
         assertTrue(a != null);
-        assertEquals("engage.cloudflareclient.com:2408", a.endpoint);
+        assertEquals("162.159.192.3:2408", a.endpoint);
         assertEquals("172.16.0.2", a.v4);
         assertTrue(WarpAccount.buildOutboundJson(a).contains("\"publicKey\":\"bmXOCg==\""));
         assertNull(WarpAccount.assetFallback(new java.io.ByteArrayInputStream(new byte[0])));
         assertNull(WarpAccount.fromJson("{}"));
         assertNull(WarpAccount.fromJson(null));
+    }
+
+    // Hostname endpoints leave the tunnel dead on-device (96178 journal);
+    // such accounts are treated as absent so a fresh one takes over.
+    @Test public void hostnameEndpointRejected() throws Exception {
+        String js = "{\"secretKey\":\"AAAA\",\"v4\":\"172.16.0.2\",\"v6\":\"\","
+            + "\"peerKey\":\"bmXOCg==\",\"endpoint\":\"engage.cloudflareclient.com:2408\",\"r0\":0,\"r1\":0,\"r2\":0}";
+        assertNull(WarpAccount.fromJson(js));
+        assertNull(WarpAccount.assetFallback(new java.io.ByteArrayInputStream(
+            js.getBytes(java.nio.charset.StandardCharsets.UTF_8))));
+        String ip = js.replace("engage.cloudflareclient.com:2408", "162.159.192.3:2408");
+        assertTrue(WarpAccount.fromJson(ip) != null);
     }
 }

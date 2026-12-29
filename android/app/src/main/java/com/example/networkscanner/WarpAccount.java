@@ -90,6 +90,38 @@ final class WarpAccount {
         }
     }
 
+    /**
+     * True for hostname endpoints (engage.cloudflareclient.com:2408 form).
+     * Such accounts are treated as absent: on-device the hostname form
+     * leaves the tunnel dead (resolver failure / IPv6 pick), so a fresher
+     * account (embedded fallback or live registration, both IPv4-literal
+     * now) must take over instead of a stuck cached hostname account.
+     */
+    private static boolean isHostnameEndpoint(String e) {
+        if (e == null || e.startsWith("[")) {
+            return false;
+        }
+        boolean ipv4 = true;
+        int colons = 0;
+        int dots = 0;
+        for (int i = 0; i < e.length(); i++) {
+            char c = e.charAt(i);
+            if (c == ':') colons++;
+            else if (c == '.') dots++;
+            else if (c < '0' || c > '9') { ipv4 = false; break; }
+        }
+        if (ipv4 && dots == 3 && colons == 1) {
+            return false;
+        }
+        for (int i = 0; i < e.length(); i++) {
+            char c = e.charAt(i);
+            if ((c >= 'g' && c <= 'z') || (c >= 'G' && c <= 'Z')) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /** Parse the cache/asset account JSON (same schema in both places). */
     static Account fromJson(String text) {
         if (text == null) {
@@ -107,6 +139,9 @@ final class WarpAccount {
             a.r1 = o.optInt("r1", 0);
             a.r2 = o.optInt("r2", 0);
             if (a.secretKey.isEmpty() || a.peerKey.isEmpty() || a.endpoint.isEmpty()) {
+                return null;
+            }
+            if (isHostnameEndpoint(a.endpoint)) {
                 return null;
             }
             return a;
@@ -302,6 +337,26 @@ final class WarpAccount {
      * reject the endpoint outright.
      */
     static String endpointFromParts(String host, String v4, String v6, int port, int firstPort) {
+        int p = port != 0 ? port : firstPort;
+        // Prefer the IPv4 literal endpoint. The hostname form kills the
+        // tunnel on-device: the bundled Go xray cannot reliably resolve
+        // names on Android (no resolv.conf) and may pick an IPv6 endpoint
+        // on IPv4-only carriers (phone journal 96178: clients routed to
+        // warp, tunnel carried nothing; the lab runner hit the same
+        // failure class on an IPv6 endpoint with no route).
+        String v = v4 != null ? v4 : "";
+        if (!v.isEmpty() && v.contains(".")) {
+            if (v.endsWith(":0")) {
+                return v.substring(0, v.length() - 2) + ":" + p;
+            }
+            int colon = v.indexOf(':');
+            if (colon < 0) {
+                return v + ":" + p;
+            }
+            if (colon > v.lastIndexOf('.')) {
+                return v;
+            }
+            }
         String h = host != null ? host : "";
         if (h.isEmpty()) {
             h = v4 != null ? v4 : "";
@@ -312,7 +367,6 @@ final class WarpAccount {
         if (h.isEmpty()) {
             return FALLBACK_ENDPOINT;
         }
-        int p = port != 0 ? port : firstPort;
         if (h.endsWith(":0")) {
             return h.substring(0, h.length() - 2) + ":" + p;
         }
