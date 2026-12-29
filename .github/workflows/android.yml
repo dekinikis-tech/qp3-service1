@@ -649,17 +649,18 @@ jobs:
           def bat(name, title, args):
               text = "@echo off\r\nchcp 65001 >nul\r\ntitle " + title + "\r\n"
               text += "echo SOCKS5 proxy: 127.0.0.1:1080 - enable it in your browser, then open YouTube.\r\n"
+              text += "echo Or set Windows proxy 127.0.0.1:1080 (Settings > Network & Internet > Proxy) - works in Chrome/Edge without browser settings.\r\n"
               text += "echo To stop: just close this window.\r\n"
               text += '"%~dp0byedpi.exe" ' + args + "\r\n"
               text += "echo byedpi stopped with code %errorlevel% - if it closed instantly, see README (antivirus/SmartScreen)\r\npause\r\n"
               open("bundle/" + name, "wb").write(text.encode("utf-8"))
-          yt = '--ip 127.0.0.1 --port 1080 --hosts :youtubei.googleapis.com -q1+s -s25+s -o5+s --auto n --hosts ":youtube.com youtu.be ytimg.com googlevideo.com ggpht.com suggestqueries.google.com" --oob 1 --tlsrec -5+se --auto n --tlsrec 1+s --auto n'
+          yt = '--ip 127.0.0.1 --port 1080 --http-connect --hosts :youtubei.googleapis.com -q1+s -s25+s -o5+s --auto n --hosts ":youtube.com youtu.be ytimg.com googlevideo.com ggpht.com suggestqueries.google.com" --oob 1 --tlsrec -5+se --auto n --tlsrec 1+s --auto n'
           bat("youtube.bat", "QP3PC YouTube bypass", yt)
-          dc = '--ip 127.0.0.1 --port 1080 --hosts :youtubei.googleapis.com -q1+s -s25+s -o5+s --auto n --hosts ":gateway.discord.gg discord.gg discord.com discordapp.com discordapp.net discord.media discordcdn.com discordcdn.net" -q1+s -s25+s -o5+s --auto n --hosts ":youtube.com youtu.be ytimg.com googlevideo.com ggpht.com suggestqueries.google.com" --oob 1 --tlsrec -5+se --auto n --tlsrec 1+s --auto n'
+          dc = '--ip 127.0.0.1 --port 1080 --http-connect --hosts :youtubei.googleapis.com -q1+s -s25+s -o5+s --auto n --hosts ":gateway.discord.gg discord.gg discord.com discordapp.com discordapp.net discord.media discordcdn.com discordcdn.net" -q1+s -s25+s -o5+s --auto n --hosts ":youtube.com youtu.be ytimg.com googlevideo.com ggpht.com suggestqueries.google.com" --oob 1 --tlsrec -5+se --auto n --tlsrec 1+s --auto n'
           bat("discord.bat", "QP3PC YouTube+Discord bypass", dc)
-          alt = '--ip 127.0.0.1 --port 1080 --hosts :youtubei.googleapis.com --split 1+s --disorder 3+s --auto n --hosts ":youtube.com youtu.be ytimg.com googlevideo.com ggpht.com suggestqueries.google.com" --split 1+s --disorder 3+s --auto n --tlsrec 1+s --auto n'
+          alt = '--ip 127.0.0.1 --port 1080 --http-connect --hosts :youtubei.googleapis.com --split 1+s --disorder 3+s --auto n --hosts ":youtube.com youtu.be ytimg.com googlevideo.com ggpht.com suggestqueries.google.com" --split 1+s --disorder 3+s --auto n --tlsrec 1+s --auto n'
           bat("youtube-alt.bat", "QP3PC YouTube ALT disorder", alt)
-          auto = '--ip 127.0.0.1 --port 1080 --hosts :youtubei.googleapis.com -q1+s -s25+s -o5+s --auto t --hosts ":youtube.com youtu.be ytimg.com googlevideo.com ggpht.com suggestqueries.google.com" --oob 1 --tlsrec -5+se --auto t --hosts ":youtube.com youtu.be ytimg.com googlevideo.com ggpht.com suggestqueries.google.com" --split 1+s --disorder 3+s --auto t --hosts ":youtube.com youtu.be ytimg.com googlevideo.com ggpht.com suggestqueries.google.com" --disorder 1 --fake -1 --auto t --tlsrec 1+s --auto n'
+          auto = '--ip 127.0.0.1 --port 1080 --http-connect --hosts :youtubei.googleapis.com -q1+s -s25+s -o5+s --auto t --hosts ":youtube.com youtu.be ytimg.com googlevideo.com ggpht.com suggestqueries.google.com" --oob 1 --tlsrec -5+se --auto t --hosts ":youtube.com youtu.be ytimg.com googlevideo.com ggpht.com suggestqueries.google.com" --split 1+s --disorder 3+s --auto t --hosts ":youtube.com youtu.be ytimg.com googlevideo.com ggpht.com suggestqueries.google.com" --disorder 1 --fake -1 --auto t --tlsrec 1+s --auto n'
           bat("youtube-auto.bat", "QP3PC YouTube AUTO self-tuning", auto)
           readme = """QP3PC - обход блокировок для Windows (byedpi)
           ================================================
@@ -708,6 +709,13 @@ jobs:
              открывается, а YouTube нет, напиши, что показывает браузер
              (бесконечная загрузка / ошибка TLS / "доступ ограничен").
 
+          В Chrome и Edge настроек SOCKS5 нет, и это нормально. Для них:
+          Параметры Windows -> Сеть и Интернет -> Прокси -> настройка
+          вручную: адрес 127.0.0.1, порт 1080, и включить переключатель.
+          Chrome/Edge подхватят этот прокси сами, настройки браузера не
+          нужны (byedpi принимает и HTTP CONNECT). После теста прокси
+          Windows лучше выключить - иначе через byedpi пойдёт весь трафик
+          всех программ.
           Телефонная версия приложения этим не заменяется.
           """
           open("bundle/README.txt", "w", encoding="utf-8", newline="\r\n").write(readme)
