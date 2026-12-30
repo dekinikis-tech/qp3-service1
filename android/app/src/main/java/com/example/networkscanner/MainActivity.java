@@ -2105,11 +2105,13 @@ public class MainActivity extends Activity {
         // clean single-group engine test was skipped in its
         // favour. Until it runs, NO relay outbound or Discord
         // routing rule is added: Discord goes through the engine
-        // (single clean r6 group) like everything else.
+        // (single clean r6 group) like everything else. The relay
+        // block below is kept intact for re-enabling.
         journal("WARP: релей выключен (тест движка r6), Discord через движок");
-        return false;
-        boolean masque = applyMasqueOutbound(cfg);
-        if (!masque) {
+        boolean masque = false;
+        if (masque) {
+            boolean relayMasque = applyMasqueOutbound(cfg);
+            if (!relayMasque) {
             cfg.getJSONArray("outbounds").put(new JSONObject(WarpAccount.buildOutboundJson(a)));
             }
         JSONArray rules = cfg.getJSONObject("routing").getJSONArray("rules");
@@ -2130,6 +2132,7 @@ public class MainActivity extends Activity {
                 // wireguard dials, while routeOnly egress passes.
                 ib.put("sniffing", new JSONObject().put("enabled", true).put("destOverride", new JSONArray().put("tls").put("http")).put("routeOnly", true));
                 }
+            }
             }
         return masque;
         }
