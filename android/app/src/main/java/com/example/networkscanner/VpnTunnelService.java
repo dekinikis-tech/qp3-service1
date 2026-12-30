@@ -709,51 +709,6 @@ import hev.htproxy.TProxyService;
                 audit("MASQUE (usque): запуск не удался (" + e + ")");
                 }
         }
-    private void restartCombined(String engine, java.util.List < TelegramAuto.Choice > telegram, int preview, GatewayAuto.Choice gateway, DiscordRestAuto.Choice rest, DiscordMediaAuto.Choice media, DiscordMediaAuto.Choice cdn) throws Exception {
-        synchronized (lock) {
-            checkStopped();
-            if (bypass != null) {
-                // Confirm the old engine is gone before rebinding port 19993;
-                // starting the replacement over a lingering child fails spuriously.
-                ProcessTermination.stop(bypass, 2000);
-                }
-            bypass = startDpi(DpiRules.build(engine, 19993, telegram, preview, gateway, rest, media, cdn, dpiDiscordFix));
-            }
-        long deadline = SystemClock.elapsedRealtime() + 4000;
-        while (SystemClock.elapsedRealtime() < deadline) {
-            checkStopped();
-            if (bypass == null || !bypass.isAlive()) break;
-            try(Socket s = new Socket()) {
-                s.connect(new InetSocketAddress("127.0.0.1", 19993), 200);
-                return;
-                } catch (IOException e) {
-                Thread.sleep(80);
-                }
-            }
-        throw new IOException("Движок обхода не запустился");
-        }
-    private GatewayAuto.Choice stabilizeGateway(final String engine, final java.util.List < TelegramAuto.Choice > telegram, final int preview, final GatewayAuto.Choice chosen, final DiscordRestAuto.Choice rest, final DiscordMediaAuto.Choice media, final DiscordMediaAuto.Choice cdn) throws Exception {
-        if (chosen == null) return null;
-        final InetAddress ip = InetAddress.getByName(chosen.ip);
-        final int[] attempts = {
-            0 };
-        GatewayRecovery.Result result = GatewayRecovery.run(chosen.method, GatewayAuto.METHODS, TimeUnit.SECONDS.toNanos(45), new GatewayRecovery.Ops() {
-            public void ensureRunning() throws Exception {
-                checkStopped(); }
-            public void install(int method) throws Exception {
-                attempts[ 0] ++; if (attempts[ 0] == 1) audit("Discord Gateway: проверяю альтернативы в итоговой цепочке"); restartCombined(engine, telegram, preview, new GatewayAuto.Choice(method, chosen.ip), rest, media, cdn); }
-            public boolean verify() throws Exception {
-                try {
-                    GatewayAuto.checkTwice(19991, ip); return true; } catch (Exception e) {
-                    checkStopped(); return false; }
-                }
-            public long now() {
-                return System.nanoTime(); }
-            });
-        if (result.verified) audit("Discord Gateway: итоговая цепочка дважды получила Hello и heartbeat ACK; способ " + (result.method + 1));
-        else audit("Discord Gateway: устойчивый способ в итоговой цепочке не найден; исходный способ возвращён");
-        return result.verified ? new GatewayAuto.Choice(result.method, chosen.ip) : null;
-        }
     private void verifyProxy() throws Exception {
         boolean passed = false;
         for (String target : new String[] {
@@ -1616,8 +1571,7 @@ import hev.htproxy.TProxyService;
                 }
             }
         dSus = restVariant[0] >= 0 ? gwRestBestBytes >= 40960 : gwBestSus;
-        audit("Discord Gateway: страница 40 КБ по выбранному варианту: " + dSus + " (" + (restVariant[0] >= 0 ? gwRestBestBytes : gwBestSusBytes) + "Б)");
-        audit("Discord Gateway: медиа 64 КБ по выбранному варианту: " + (mediaVariant[0] >= 0 ? gwMediaBestBytes >= 65536 : gwBestMedia) + " (" + (mediaVariant[0] >= 0 ? gwMediaBestBytes : gwBestMediaBytes) + "Б)");
+        audit("Discord Gateway: Java-подбор пропущен (закреплённая trickle-форма движка; показатели выше не измеряются)");
         if (gwOk) getSharedPreferences("adaptive_choice", MODE_PRIVATE).edit().putInt("gw_variant", ServicePlanner.gatewayVariant).putInt("rest_variant", restVariant[0]).putInt("media_variant", mediaVariant[0]).putString("gw_net", currentTransport()).apply();
         audit("Telegram relay при старте не проверяется (на этом операторе варианты мертвы на handshake; мост запускается вручную)");
         // Googlevideo shape A/B on the device (96098): the two
@@ -1693,8 +1647,6 @@ import hev.htproxy.TProxyService;
     private void runTunnel() {
         long startupAt = SystemClock.elapsedRealtime();
         try {
-            DpiRules.instagramMethod = - 1;
-            DpiRules.instagramCdnMethod = - 1;
             checkStopped();
             if (VpnService.prepare(this) != null) throw new IOException("Разрешение Android на VPN не выдано");
             if (!config().isFile()) throw new IOException("Не найдена конфигурация сервера");

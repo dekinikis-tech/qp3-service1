@@ -1215,6 +1215,29 @@ single-attempt (desktop only, ~21с вместо ~63с за проверку);
 - Вердикты: Discord живёт в приложении (статус/чат/медиа устойчиво) → виноваты race/сиблинги, лестницу пересобираем поверх r6. Умирает с тем же downstream-срезом → DPI downstream/«честной» пересборки, формы ClientHello бесполезны; следующий кандидат — r6+rcvbuf одной группой.
 - Пробу в тесте не смотреть: Java-пробы Discord ранее расходились с поведением приложения (96089/96096); вердикт — только приложение + BYEDPI-DEBUG (calls группы discord-r6-clean, recv в close-while-waiting).
 
+## 96220 - audit round 2: dead Auto/DpiRules cluster deleted; honest journal
+
+- Reference-counted every class in the package. Deleted zero-ref
+  classes: InstagramAuto, InstagramCdnAuto, PreviewMatrix,
+  TelegramDirect, TelegramRecovery; and the whole preview-era
+  cluster whose only entry points (restartCombined/
+  stabilizeGateway in VpnTunnelService) had no live callers after
+  the 96217 preview-block removal: DpiRules, GatewayAuto,
+  DiscordRestAuto, DiscordMediaAuto, GatewayRecovery (+ the two
+  methods and the DpiRules statics init in runTunnel). PreviewAuto
+  KEPT (ChainDiagnostics.dns is live); TelegramAuto KEPT (manual
+  TG bridge path). Dead DISCORD host const deleted too.
+- Journal honesty: the pinned-walk placeholder lines
+  ("Discord Gateway: страница 40 КБ ... false (-1Б)") replaced
+  with one truthful line - nothing is measured for Discord at
+  startup anymore.
+- Re-verified build() order end to end: voice UDP -> youtubei
+  hostfake -> gw trickle -> media trickle -> REST trickle ->
+  YouTube METHODS[1] -> TG relay variant -> TG DC ipset ->
+  tlsrec catch-all -> --host-cache (in-memory). No host is
+  claimed by two groups; YOUTUBE/TG host lists disjoint from all
+  Discord suffixes; catch-all truly last.
+
 ## 96219 - pre-test audit catch: cdn.discordapp.com routed to REST by suffix; media group now first
 
 - Pre-test audit of 96218 found a routing leak: attachment CDN
