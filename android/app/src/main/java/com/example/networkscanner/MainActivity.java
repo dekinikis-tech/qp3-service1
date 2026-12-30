@@ -1900,6 +1900,8 @@ public class MainActivity extends Activity {
         shell.addView(note, space(12));
         label(note, "Без стороннего прокси", 13, 0xffdceaf7, true);
         label(note, "127.0.0.1:1443 · в Telegram добавьте прокси вручную", 12, 0xffb2c1cf, false);
+        Switch autoBridge = toggle(shell, "Включать мост при подключении", prefs.getBoolean("tg_bridge_auto", false));
+        autoBridge.setOnCheckedChangeListener((btn, on) -> prefs.edit().putBoolean("tg_bridge_auto", on).apply());
         Dialog d = makeScoutDialog(shell);
         Button open = action("Подключить Telegram", 0xff9cb4ff, 0xff162238);
         shell.addView(open, space(14));

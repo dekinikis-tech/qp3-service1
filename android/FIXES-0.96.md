@@ -1215,6 +1215,24 @@ single-attempt (desktop only, ~21с вместо ~63с за проверку);
 - Вердикты: Discord живёт в приложении (статус/чат/медиа устойчиво) → виноваты race/сиблинги, лестницу пересобираем поверх r6. Умирает с тем же downstream-срезом → DPI downstream/«честной» пересборки, формы ClientHello бесполезны; следующий кандидат — r6+rcvbuf одной группой.
 - Пробу в тесте не смотреть: Java-пробы Discord ранее расходились с поведением приложения (96089/96096); вердикт — только приложение + BYEDPI-DEBUG (calls группы discord-r6-clean, recv в close-while-waiting).
 
+## 96227 - TG bridge auto-start option; planner group-order test pinned
+
+- Telegram dialog gains a switch "Включать мост при подключении"
+  (pref tg_bridge_auto, default OFF - zero behavior change until
+  opted in). When on, runTunnel starts the bridge right after
+  the tunnel-ready audit line via a new enableTelegramBridge(auto)
+  overload; failures are caught and journaled, never fatal.
+  The bridge audit line now says "автоматически" vs "вручную"
+  truthfully per path.
+- ServicePlannerTest.discordGroupsNoAutoChain now pins the
+  emission order gw < media < rest by token index: first-match
+  wins and cdn.discordapp.com suffix-shadows REST, so a future
+  reorder fails CI instead of silently misrouting media.
+- Considered and deferred: TG DC ipset group showed g8=0 in the
+  96224 journal (Xray hands byedpi domains; IP-literal ipset
+  never matches) - left in place until the actual Xray->byedpi
+  route for DC flows is traced; removing blind is not free.
+
 ## 96225 - media rcvbuf 256:256 -> 256:1024 (96224 journal: starvation, not a cut)
 
 - 96224 device journal read: startup 5052ms; gateway held

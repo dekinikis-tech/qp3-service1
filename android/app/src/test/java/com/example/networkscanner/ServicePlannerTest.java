@@ -267,6 +267,11 @@ public class ServicePlannerTest {
         assertEquals("n", autos.get(0));
         assertEquals("n", autos.get(1));
         assertEquals("n", autos.get(2));
+        // 96227: emission order is load-bearing (first match wins;
+        // cdn.discordapp.com suffix-matches REST discordapp.com) -
+        // pin gw < media < rest token order mechanically.
+        assertTrue(indexOfToken(tokens, "gw-disoob-trickle") < indexOfToken(tokens, "discord-media-trickle"));
+        assertTrue(indexOfToken(tokens, "discord-media-trickle") < indexOfToken(tokens, "discord-rest-trickle"));
         // Ladder precedes Telegram groups, ipset and catch-all.
         int ladder = indexOfToken(tokens, "gateway.discord.gg");
         assertTrue(ladder < tokens.indexOf("--ipset"));

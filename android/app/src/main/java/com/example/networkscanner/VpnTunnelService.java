@@ -90,6 +90,9 @@ import hev.htproxy.TProxyService;
             }
         }
     public String enableTelegramBridge() throws Exception {
+        return enableTelegramBridge(false);
+        }
+    public String enableTelegramBridge(boolean auto) throws Exception {
         synchronized (lock) {
             if (!active || stopping || !dpiMode || bypass == null || !bypass.isAlive() || !state.equals("Экстренный режим включён")) throw new IOException("Сначала запустите экстренный режим и дождитесь подключения");
             if (telegramBridge == null) {
@@ -114,7 +117,7 @@ import hev.htproxy.TProxyService;
                         }
                     throw new IOException("Не удалось запустить локальный мост");
                     }
-                audit("Telegram WS: локальный мост включён вручную, TLS с проверкой сертификата; доступ Telegram не проверен");
+                audit("Telegram WS: локальный мост включён " + (auto ? "автоматически" : "вручную") + ", TLS с проверкой сертификата; доступ Telegram не проверен");
                 }
             return telegramBridge.link();
             }
@@ -1512,6 +1515,14 @@ import hev.htproxy.TProxyService;
                     }
                 }
             audit("Запуск: сборка " + BuildConfig.VERSION_NAME + " (" + BuildConfig.VERSION_CODE + "), " + (SystemClock.elapsedRealtime() - startupAt) + " мс до готовности VPN; приложения не проверены");
+            if (dpiMode && getSharedPreferences("scanner", MODE_PRIVATE).getBoolean("tg_bridge_auto", false)) {
+                try {
+                    enableTelegramBridge(true);
+                    audit("Telegram WS: мост запущен автоматически; в Telegram укажите прокси 127.0.0.1:1443");
+                    } catch (Exception e) {
+                    audit("Telegram WS: автоматический запуск моста не удалось: " + e.getMessage());
+                    }
+                }
             int monitorTick = 0;
             int deadChainStreak = 0;
             while (!stopping) {
