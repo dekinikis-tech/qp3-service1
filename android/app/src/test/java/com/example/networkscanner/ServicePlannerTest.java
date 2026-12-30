@@ -31,7 +31,7 @@ public class ServicePlannerTest {
         ServicePlanner.hostCacheFile = null;
     }
 
-    /** Segments of every Discord ladder rung (groups whose --hosts value carries gateway.discord.gg). */
+    /** Segments of the Discord group(s) (groups whose --hosts value carries gateway.discord.gg). */
     private static List<String> discordLadderSegments(List<String> tokens) {
         List<String> segs = new ArrayList<>();
         for (int i = 0; i + 1 < tokens.size(); i++) {
@@ -92,38 +92,34 @@ public class ServicePlannerTest {
     @Test public void hostfakeGroupsUseAutottl() {
         // 96096: fixed TTL reached nearby anycast edges and broke
         // sustained flows; the engine now measures hops per IP.
-        // 96166: hostfake autottl delta2 leads the ladder
-        // (rung 1, the rung that won races in the 96165 journal),
-        // fakedsplit+md5sig is rung 3.
+        // 96204 discriminator B: Discord is ONE clean r6 group -
+        // no hostfake/fakedsplit siblings, no autottl, no rcvbuf.
         List<String> ladder = discordLadderSegments(build());
-        assertEquals(6, ladder.size());
-        assertTrue(ladder.get(0).contains("--fake 0+he"));
-        assertTrue(ladder.get(0).contains("--fake-sni"));
-        assertTrue(ladder.get(0).contains("--autottl 2:3-12"));
-        assertTrue(ladder.get(0).contains("--rcvbuf 256:131072"));
-        assertTrue(ladder.get(2).contains("--fake 0+ne"));
-        assertTrue(ladder.get(2).contains("hostfake"));
-        assertTrue(ladder.get(2).contains("--autottl 2:3-12"));
+        assertEquals(1, ladder.size());
+        assertFalse(ladder.get(0).contains("--fake"));
+        assertFalse(ladder.get(0).contains("--autottl"));
+        assertFalse(ladder.get(0).contains("--rcvbuf"));
+        assertTrue(ladder.get(0).contains("--oob 1"));
+        assertTrue(ladder.get(0).contains("--tlsrec -5+se"));
         ServicePlanner.youtubeiMethod = 9;
         String yi = segment(build(), "youtubei.googleapis.com");
         assertTrue(yi.contains("--autottl 1:3-12"));
     }
 
-    @Test public void cascadeFirstGroupCarriesTheLadder() {
+    @Test public void discordGroupIsCleanR6Shape() {
         // 96096 regression: the cascade used to start with -An,
         // leaving the --hosts group empty (plain passthrough) and
         // putting the ladder into an unlimited group that shadowed
         // every later group. It also carried -t10/-b1500/-f-1/-S.
-        // 96166: the clean cascade is ladder rung 5.
-        String seg = discordLadderSegments(build()).get(4);
-        assertTrue(seg.contains("-d1"));
-        assertTrue(seg.contains("-d35+s"));
-        assertTrue(seg.contains("-At,r,s"));
+        // 96204 discriminator B: no cascade rung any more - the
+        // single Discord group is the clean r6 shape only.
+        String seg = discordLadderSegments(build()).get(0);
+        assertTrue(seg.contains("--oob 1"));
+        assertTrue(seg.contains("--tlsrec -5+se"));
+        assertFalse(seg.contains("-d1"));
+        assertFalse(seg.contains("-d35+s"));
+        assertFalse(seg.contains("-At,r,s"));
         assertFalse(seg.contains("-An"));
-        assertFalse(seg.contains("-t10"));
-        assertFalse(seg.contains("-b1500"));
-        assertFalse(seg.contains("-f-1"));
-        assertFalse(seg.contains(" -S "));
         ServicePlanner.tgVariant = 2;
         String tg = segment(build(), "web.telegram.org");
         assertTrue(tg.contains("-d35+s"));
@@ -146,31 +142,22 @@ public class ServicePlannerTest {
         assertEquals(a, discordLadderSegments(build()));
         ServicePlanner.gatewayVariant = 11;
         assertEquals(a, discordLadderSegments(build()));
-        // Rung order = 96165 journal evidence (hostfake won the
-        // gateway race and was learned): HF+rcvbuf first, disoob
-        // second, light oob+tlsrec last.
-        assertTrue(a.get(0).contains("--fake 0+he"));
-        assertTrue(a.get(1).contains("-q1+s"));
-        assertTrue(a.get(5).contains("--tlsrec -5+se"));
-        // 96166: rcvbuf return segmentation on the race pair and
-        // fallthrough rungs 3/5; plain hostfake rung 4 excluded.
-        assertTrue(a.get(0).contains("--rcvbuf"));
-        assertTrue(a.get(1).contains("--rcvbuf"));
-        assertTrue(a.get(2).contains("--rcvbuf"));
-        assertFalse(a.get(3).contains("--rcvbuf"));
-        assertTrue(a.get(4).contains("--rcvbuf"));
-        assertFalse(a.get(5).contains("--rcvbuf"));
-        // Group names land in the engine dump for journal mapping.
-        assertTrue(a.get(0).contains("--comment ladder1-hf-rcvbuf"));
-        assertTrue(a.get(5).contains("--comment ladder6-oob-tlsrec"));
+        // 96204 discriminator B: exactly ONE clean r6 group, no
+        // race pair, no rcvbuf, no hostfake sibling.
+        assertEquals(1, a.size());
+        assertTrue(a.get(0).contains("--oob 1"));
+        assertTrue(a.get(0).contains("--tlsrec -5+se"));
+        assertFalse(a.get(0).contains("--fake"));
+        assertFalse(a.get(0).contains("--rcvbuf"));
+        assertFalse(a.get(0).contains("--auto-mode"));
+        assertFalse(a.get(0).contains("--auto t"));
+        // Group name lands in the engine dump for journal mapping.
+        assertTrue(a.get(0).contains("--comment discord-r6-clean"));
     }
 
-    @Test public void discordLadderChainsAutoDetect() {
-        // Fork semantics (disassembly): "--auto t,r,s,c" marks the
-        // NEXT group as trigger fallback and enables
-        // auto_reconnect/racing; "--auto-mode o,s" must ride on
-        // every rung (onreconn+sort, never noreconn which the
-        // race loop skips).
+    @Test public void discordSingleCleanGroupNoAutoChain() {
+        // 96204 discriminator B: race/trigger machinery fully off -
+        // no "--auto t,r,s,c" chain, no "--auto-mode o,s" racing.
         ArrayList<String> tokens = build();
         List<String> autos = new ArrayList<>();
         for (int i = 0; i + 1 < tokens.size(); i++) {
@@ -178,16 +165,15 @@ public class ServicePlannerTest {
                 int end = i + 1;
                 while (!"--auto".equals(tokens.get(end))) end++;
                 autos.add(tokens.get(end + 1));
-                assertTrue(String.join(" ", tokens.subList(i, end)).contains("--auto-mode o,s"));
-                // Same full host list on every rung.
+                assertFalse(String.join(" ", tokens.subList(i, end)).contains("--auto-mode"));
+                // Full Discord host list on the single group.
                 assertTrue(tokens.get(i + 1).contains("discord.com"));
                 assertTrue(tokens.get(i + 1).contains("discordapp.net"));
                 assertTrue(tokens.get(i + 1).contains("discordcdn.com"));
             }
         }
-        assertEquals(6, autos.size());
-        for (int i = 0; i < 5; i++) assertEquals("t,r,s,c", autos.get(i));
-        assertEquals("n", autos.get(5));
+        assertEquals(1, autos.size());
+        assertEquals("n", autos.get(0));
         // Ladder precedes Telegram groups, ipset and catch-all.
         int ladder = indexOfToken(tokens, "gateway.discord.gg");
         assertTrue(ladder < tokens.indexOf("--ipset"));

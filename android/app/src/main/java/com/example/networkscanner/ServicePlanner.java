@@ -354,10 +354,22 @@ import java.util.*;
             }
         else if (youtubeiMethod == 10) addFakedsplitGroup(out, new String[] { "youtubei.googleapis.com" }, "1:3-12");
         else addGroup(out, new String[] { "youtubei.googleapis.com" }, youtubeiMethod);
-        // 96164: Discord ladder (race + trigger learning in the
-        // engine) replaces the pinned gateway/DISCORD variant
-        // groups; gatewayVariant no longer reaches the plan.
-        addDiscordLadder(out);
+        // LAB-REPORT-96166 discriminator test B (96204): ONE clean
+        // r6 group for all Discord hosts (--oob 1 --tlsrec -5+se,
+        // the former ladder rung 6) - no race, no trigger ladder,
+        // no hostfake/fakedsplit siblings, no rcvbuf. The 96164/
+        // 96166 ladder was never isolated this way on device: every
+        // rung shipped with race siblings attached, flows died
+        // after the first ServerHello flight (~0.5-2.5KB) with the
+        // fallthrough unreachable. If Discord lives on this single
+        // clean group, race/sibling poisoning was the killer and
+        // the ladder can be rebuilt on the r6 base; if it still
+        // dies with the same downstream cut, the carrier DPI is
+        // downstream/honest-reassembly class and ClientHello form
+        // tuning is futile. Relay egress is disabled for this test
+        // (MainActivity.applyWarp), so Discord traffic actually
+        // reaches the engine.
+        addGroupRaw(out, DISCORD_ALL, "--comment", "discord-r6-clean", "--oob", "1", "--tlsrec", "-5+se");
         // 96154 ROLLBACK TEST: no dedicated googlevideo group.
         // The original simple planner (d9507b4) carried
         // googlevideo.com inside YOUTUBE under the page-selected

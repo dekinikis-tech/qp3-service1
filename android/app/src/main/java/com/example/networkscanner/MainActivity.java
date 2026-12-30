@@ -2100,6 +2100,14 @@ public class MainActivity extends Activity {
                 }
         }
     boolean applyWarp(JSONObject cfg, WarpAccount.Account a) throws Exception {
+        // Discriminator test B (LAB-REPORT-96166): the Cloudflare
+        // relay is unreachable on this carrier (96202) and the
+        // clean single-group engine test was skipped in its
+        // favour. Until it runs, NO relay outbound or Discord
+        // routing rule is added: Discord goes through the engine
+        // (single clean r6 group) like everything else.
+        journal("WARP: релей выключен (тест движка r6), Discord через движок");
+        return false;
         boolean masque = applyMasqueOutbound(cfg);
         if (!masque) {
             cfg.getJSONArray("outbounds").put(new JSONObject(WarpAccount.buildOutboundJson(a)));
@@ -2131,7 +2139,7 @@ public class MainActivity extends Activity {
             File f = new File(getCacheDir(), "vpn-config.json");
             boolean masque = false;
             if (warp != null) {
-                try { masque = applyWarp(cfg, warp); } catch (Exception e) { warp = null; warpErr = e.toString(); }
+                try { masque = applyWarp(cfg, warp); if (!masque) { warp = null; warpErr = "тест движка r6 (релей выключен)"; } } catch (Exception e) { warp = null; warpErr = e.toString(); }
                 }
             journal(warp != null ? "WARP: релей Discord включён (Cloudflare); YouTube прежним путём" : warpErr != null ? "WARP: релей недоступен (" + warpErr + "), Discord через движок" : "WARP: регистрация релея в фоне, Discord пока через движок");
             try(FileOutputStream out = new FileOutputStream(f)) {
@@ -2222,6 +2230,7 @@ public class MainActivity extends Activity {
         try {
             JSONObject prepared = new JSONObject(cfg.toString());
             masque = applyWarp(prepared, warp);
+            if (!masque) { journal("WARP: релей выключен (тест движка r6), остаюсь на движке"); return; }
             preparedText = prepared.toString();
             } catch (Exception e) {
             journal("WARP: не смог собрать конфиг релея (" + safeError(e) + "), остаюсь на движке");
