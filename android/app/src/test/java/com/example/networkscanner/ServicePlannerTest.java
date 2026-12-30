@@ -93,15 +93,30 @@ public class ServicePlannerTest {
     @Test public void hostfakeGroupsUseAutottl() {
         // 96096: fixed TTL reached nearby anycast edges and broke
         // sustained flows; the engine now measures hops per IP.
-        // 96207 discriminator B2: Discord is ONE disoob+rcvbuf
-        // group - no hostfake/fakedsplit siblings, no autottl.
+        // 96207 discriminator B2: Discord is disoob(+rcvbuf) -
+        // no hostfake/fakedsplit siblings, no autottl.
+        // 96209 split: TWO segments (gateway-clean-disoob +
+        // full-list disoob+rcvbuf); BOTH carry -q1+s, neither
+        // carries fake/autottl/tlsrec; rcvbuf only on the second.
         List<String> ladder = discordLadderSegments(build());
-        assertEquals(1, ladder.size());
-        assertFalse(ladder.get(0).contains("--fake"));
-        assertFalse(ladder.get(0).contains("--autottl"));
-        assertTrue(ladder.get(0).contains("-q1+s"));
-        assertTrue(ladder.get(0).contains("--rcvbuf 256:131072"));
-        assertFalse(ladder.get(0).contains("--tlsrec"));
+        assertEquals(2, ladder.size());
+        String gw = null, rest = null;
+        for (String s : ladder) {
+            if (s.contains("discord-gateway-clean-disoob")) gw = s;
+            if (s.contains("discord-disoob-rcvbuf")) rest = s;
+        }
+        assertNotNull("gateway-clean-disoob segment", gw);
+        assertNotNull("disoob-rcvbuf segment", rest);
+        assertFalse(gw.contains("--fake"));
+        assertFalse(rest.contains("--fake"));
+        assertFalse(gw.contains("--autottl"));
+        assertFalse(rest.contains("--autottl"));
+        assertTrue(gw.contains("-q1+s"));
+        assertTrue(rest.contains("-q1+s"));
+        assertFalse(gw.contains("--rcvbuf"));
+        assertTrue(rest.contains("--rcvbuf 256:131072"));
+        assertFalse(gw.contains("--tlsrec"));
+        assertFalse(rest.contains("--tlsrec"));
         ServicePlanner.youtubeiMethod = 9;
         String yi = segment(build(), "youtubei.googleapis.com");
         assertTrue(yi.contains("--autottl 1:3-12"));
