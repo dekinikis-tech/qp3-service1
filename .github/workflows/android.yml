@@ -661,6 +661,28 @@ jobs:
           kill -0 $UPID 2>/dev/null && echo "usque h3 alive" >> $R || echo "USQUE-H3-DEAD" >> $R
           curl -s -o /dev/null -w "USQUE-H3 discord HTTP %{http_code} t=%{time_total} " --max-time 25 --socks5-hostname 127.0.0.1:19995 https://discord.com/ >> $R 2>&1 || echo "USQUE-H3-DISCORD-FAIL" >> $R
           kill $UPID 2>/dev/null || true
+          for SNI in cloudflareaccess.com www.cloudflare.com www.google.com; do
+            TAG=$(echo $SNI | tr '.' '-')
+            ./usquebin/usque socks -b 127.0.0.1 -p 19995 --http2 -s $SNI > lab/usque-h2sni-$TAG.log 2>&1 &
+            UPID=$!
+            sleep 4
+            kill -0 $UPID 2>/dev/null && echo "usque h2 sni=$SNI alive" >> $R || echo "USQUE-H2-SNI-DEAD $SNI" >> $R
+            curl -s -o /dev/null -w "USQUE-H2-SNI[$SNI] discord HTTP %{http_code} t=%{time_total} " --max-time 25 --socks5-hostname 127.0.0.1:19995 https://discord.com/ >> $R 2>&1 || echo "USQUE-H2-SNI-DISCORD-FAIL $SNI" >> $R
+            curl -s --max-time 25 --socks5-hostname 127.0.0.1:19995 https://www.cloudflare.com/cdn-cgi/trace > lab/trace-usque-sni.txt 2>>$R || echo "USQUE-H2-SNI-TRACE-FAIL $SNI" >> $R
+            grep -q "warp=on" lab/trace-usque-sni.txt && echo "USQUE-H2-SNI[$SNI] EGRESS PASS" >> $R || echo "USQUE-H2-SNI[$SNI] EGRESS FAIL" >> $R
+            tail -n 3 lab/usque-h2sni-$TAG.log >> $R 2>&1 || true
+            kill $UPID 2>/dev/null || true
+            sleep 1
+          done
+          ./usquebin/usque socks -b 127.0.0.1 -p 19995 -s cloudflareaccess.com > lab/usque-h3sni.log 2>&1 &
+          UPID=$!
+          sleep 4
+          kill -0 $UPID 2>/dev/null && echo "usque h3 sni alive" >> $R || echo "USQUE-H3-SNI-DEAD" >> $R
+          curl -s -o /dev/null -w "USQUE-H3-SNI discord HTTP %{http_code} t=%{time_total} " --max-time 25 --socks5-hostname 127.0.0.1:19995 https://discord.com/ >> $R 2>&1 || echo "USQUE-H3-SNI-DISCORD-FAIL" >> $R
+          curl -s --max-time 25 --socks5-hostname 127.0.0.1:19995 https://www.cloudflare.com/cdn-cgi/trace > lab/trace-usque-h3sni.txt 2>>$R || echo "USQUE-H3-SNI-TRACE-FAIL" >> $R
+          grep -q "warp=on" lab/trace-usque-h3sni.txt && echo "USQUE-H3-SNI EGRESS PASS" >> $R || echo "USQUE-H3-SNI EGRESS FAIL" >> $R
+          tail -n 3 lab/usque-h3sni.log >> $R 2>&1 || true
+          kill $UPID 2>/dev/null || true
           tail -n 15 lab/usque-h2.log >> $R 2>&1 || true
           tail -n 15 lab/usque-h3.log >> $R 2>&1 || true
           echo "--- registration transport variants:" >> $R
