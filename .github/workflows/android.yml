@@ -632,8 +632,7 @@ jobs:
               s.sendall(b'\x05\x01\x00')
               r = s.recv(2)
               if r != b'\x05\x00': raise Exception('greeting ' + repr(r))
-              h = b'discord.com'
-              s.sendall(b'\x05\x01\x00\x03' + bytes([len(h)]) + h + CAP.to_bytes(2, 'big'))
+              s.sendall(b'\x05\x01\x00\x01\x7f\x00\x00\x01' + CAP.to_bytes(2, 'big'))
               r = s.recv(64)
               if len(r) < 2 or r[1] != 0: raise Exception('connect ' + repr(r))
               return s

@@ -2149,7 +2149,7 @@ public class MainActivity extends Activity {
             if (warp != null) {
                 try { masque = applyWarp(cfg, warp); if (!masque) { warp = null; warpErr = "тест движка B2 (релей выключен)"; } } catch (Exception e) { warp = null; warpErr = e.toString(); }
                 }
-            journal(warp != null ? "WARP: релей Discord включён (Cloudflare); YouTube прежним путём" : warpErr != null ? "WARP: релей недоступен (" + warpErr + "), Discord через движок" : "WARP: регистрация релея в фоне, Discord пока через движок");
+            journal(warp != null ? "WARP: релей Discord включён (Cloudflare); YouTube прежним путём" : warpErr != null ? "WARP: релей недоступен (" + warpErr + "), Discord через движок" : RELAY_ENABLED ? "WARP: регистрация релея в фоне, Discord пока через движок" : "WARP: релей выключен, Discord через движок");
             try(FileOutputStream out = new FileOutputStream(f)) {
                 out.write(cfg.toString().getBytes(StandardCharsets.UTF_8));
                 out.getFD().sync();
