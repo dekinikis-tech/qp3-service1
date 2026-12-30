@@ -72,7 +72,7 @@ public class MainActivity extends Activity {
     int indicatorGeneration = 0;
     TextView status, counts, baseInfo, whitelistInfo, resultInfo, vpnInfo;
     EditText limit, timeout, repeats;
-    Button start, stop, resume, speedAll, vpnStop, sortButton, emergency;
+    Button start, stop, resume, speedAll, vpnStop, sortButton, emergency, recheck;
     android.content.SharedPreferences prefs;
     boolean fullScan = true;
     static volatile boolean cancelled = false, running = false;
@@ -191,11 +191,13 @@ public class MainActivity extends Activity {
         LinearLayout quickRow = new LinearLayout(this);
         quickRow.setOrientation(0);
         root.addView(quickRow, space(16));
-        Button recheck = action("↻  Обновить проверки", 0xff252f43, 0xffdbe7f6);
+        recheck = action("↻  Обновить проверки", 0xff252f43, 0xffdbe7f6);
         LinearLayout.LayoutParams qr1 = new LinearLayout.LayoutParams(0, dp(50), 1);
         qr1.rightMargin = dp(5);
         quickRow.addView(recheck, qr1);
         recheck.setOnClickListener(v -> startIndicators(true));
+        recheck.setEnabled(false);
+        recheck.setAlpha(0.45f);
         Button telegramButton = action("Telegram", 0xff2d4059, 0xffe2edff);
         LinearLayout.LayoutParams qr2 = new LinearLayout.LayoutParams(0, dp(50), 1);
         qr2.leftMargin = dp(5);
@@ -364,6 +366,8 @@ public class MainActivity extends Activity {
         indicator.setMaxLines(2);
         indicator.setTag(name);
         serviceIndicators.put(key, indicator);
+        card.setOnClickListener(v -> startIndicators(true));
+        card.setForeground(new android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x26ffffff), null, null));
         toggle.setOnCheckedChangeListener((button, on) -> {
             prefs.edit().putBoolean("indicator_enabled_" + key, on).apply(); setIndicator(key, on ? "Не проверено" : "Проверка выкл.", ServiceReachability.NEUTRAL); if (on && VpnTunnelService.active && "Экстренный режим включён".equals(VpnTunnelService.state)) {
                 indicatorLastStart = 0; startIndicators(false); }
@@ -1769,7 +1773,7 @@ public class MainActivity extends Activity {
         ui.post(new Runnable() {
             String previous = ""; public void run() {
                 if (isFinishing() || isDestroyed()) return; String st = VpnTunnelService.state, desc = VpnTunnelService.detail; boolean active = VpnTunnelService.active; String key = st + "|" + desc + "|" + active + "|" + VpnTunnelService.selectedKey + "|" + vpnRequestPending; if (!key.equals(previous)) {
-                    previous = key; boolean connected = active && (st.equals("Экстренный режим включён") || st.equals("VPN включён")); vpnInfo.setText(connected ? (desc.contains("не подтвержд") ? "Подключено · способ не подтверждён" : "Подключено") : st.equals("Ошибка VPN") ? "Ошибка подключения" : st.startsWith("Отключение") ? "Отключение…" : active ? "Подключение…" : "Отключено"); vpnInfo.setTextColor(st.equals("Ошибка VPN") ? 0xffffaeb1 : 0xffedf3ff); updateTunnelDot(st, active); vpnStop.setEnabled(active && !st.equals("Отключение…")); vpnStop.setAlpha(vpnStop.isEnabled() ? 1f : 0.45f); boolean dpi = active && "LOCAL_DPI".equals(VpnTunnelService.selectedKey); vpnStop.setVisibility(active && !dpi ? View.VISIBLE : View.GONE); emergency.setText(dpi ? "Отключить" : "Подключить"); emergency.setEnabled(!vpnRequestPending && !st.equals("Отключение…")); emergency.setAlpha(emergency.isEnabled() ? 1f : 0.5f); for (DisplayRow row : rows.values()) if (row.connectButton != null) updateConnectionButton(row); }
+                    previous = key; boolean connected = active && (st.equals("Экстренный режим включён") || st.equals("VPN включён")); vpnInfo.setText(connected ? (desc.contains("не подтвержд") ? "Подключено · способ не подтверждён" : "Подключено") : st.equals("Ошибка VPN") ? "Ошибка подключения" : st.startsWith("Отключение") ? "Отключение…" : active ? "Подключение…" : "Отключено"); vpnInfo.setTextColor(st.equals("Ошибка VPN") ? 0xffffaeb1 : 0xffedf3ff); updateTunnelDot(st, active); vpnStop.setEnabled(active && !st.equals("Отключение…")); vpnStop.setAlpha(vpnStop.isEnabled() ? 1f : 0.45f); boolean dpi = active && "LOCAL_DPI".equals(VpnTunnelService.selectedKey); vpnStop.setVisibility(active && !dpi ? View.VISIBLE : View.GONE); emergency.setText(dpi ? "Отключить" : "Подключить"); emergency.setEnabled(!vpnRequestPending && !st.equals("Отключение…")); emergency.setAlpha(emergency.isEnabled() ? 1f : 0.5f); if (recheck != null) { boolean canCheck = active && "Экстренный режим включён".equals(st) && "LOCAL_DPI".equals(VpnTunnelService.selectedKey); recheck.setEnabled(canCheck); recheck.setAlpha(canCheck ? 1f : 0.45f); } for (DisplayRow row : rows.values()) if (row.connectButton != null) updateConnectionButton(row); }
                 if ("Экстренный режим включён".equals(st) && active && "LOCAL_DPI".equals(VpnTunnelService.selectedKey) && visibleActivity.get() == MainActivity.this) {
                     long elapsed = android.os.SystemClock.elapsedRealtime() - indicatorLastStart; if (indicatorLastStart == 0 || elapsed >= 60000) startIndicators(false); } else if ((!active || !"Экстренный режим включён".equals(st) || !"LOCAL_DPI".equals(VpnTunnelService.selectedKey)) && indicatorLastStart != 0) {
                     resetIndicators(); }

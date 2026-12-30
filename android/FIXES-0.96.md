@@ -1215,6 +1215,25 @@ single-attempt (desktop only, ~21с вместо ~63с за проверку);
 - Вердикты: Discord живёт в приложении (статус/чат/медиа устойчиво) → виноваты race/сиблинги, лестницу пересобираем поверх r6. Умирает с тем же downstream-срезом → DPI downstream/«честной» пересборки, формы ClientHello бесполезны; следующий кандидат — r6+rcvbuf одной группой.
 - Пробу в тесте не смотреть: Java-пробы Discord ранее расходились с поведением приложения (96089/96096); вердикт — только приложение + BYEDPI-DEBUG (calls группы discord-r6-clean, recv в close-while-waiting).
 
+## 96223 - button audit: tiles tappable, recheck state follows the tunnel
+
+- Full button audit (every setOnClickListener traced to its
+  handler): all handlers do real work - gist PATCH, base
+  clear/copy/remove-failed, TG bridge + official recovery,
+  diagnostics counters, updater, resource CRUD. All settings
+  prefs (limit/timeout/repeat/parallel/confirm_pass/
+  vpn_dns_xray/filters/gistid) have real consumers.
+- The one genuine dead-feel spot: app tiles looked tappable
+  but only their switches responded. Tile tap now re-runs the
+  network checks (startIndicators), with ripple feedback; the
+  per-app switch still gates that app's check.
+- "Обновить проверки" was always live but forged no feedback
+  when disconnected: probes go through the engine proxy
+  (127.0.0.1:19992), so they honestly need the tunnel up.
+  The button now shows that state: dimmed/disabled until
+  LOCAL_DPI is connected, lit when checks can actually run
+  (driven from monitorVpn alongside vpnStop/emergency).
+
 ## 96222 - UI polish: hierarchy cleaned, explanation walls gone
 
 - Main screen: brand subtitle, the 3-line tile hint and the
