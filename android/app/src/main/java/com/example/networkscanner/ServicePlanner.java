@@ -181,34 +181,7 @@ import java.util.*;
         else if (variant == 11) addHostfakeGroup(out, hosts, "1:3-12");
         else addGroupRaw(out, hosts, CASCADE_CLEAN);
         }
-    // 96164 DISCORD LADDER (v2 in 96166 below): the engine's own race + trigger
-    // learning ladder, replacing every pinned single variant
-    // (96161 Flowseal translation, 96162 disoob pin, 96163 hostfake
-    // delta1 pin - all dead or unchanged in the app). Fork
-    // semantics verified by disassembly of libscoutfast.so:
-    //  - "--auto t,r,s,c" ends a group and marks the NEXT group as
-    //    a fallback candidate for torst/redirect/TLS/connect
-    //    triggers; any detect!=0 sets params.auto_reconnect.
-    //  - "--auto-mode o,s" (onreconn+sort) per rung: buffered
-    //    ClientHellos are replayed transparently with the next
-    //    rung on failure, and failing rungs sink in priority.
-    //  - on_tunnel may race rung2 in parallel against rung1
-    //    (first ServerHello wins; the loser is dropped).
-    //  - winners are cached per destination IP (engine cache)
-    //    and per registrable domain (host-cache below), so the
-    //    app's own retries converge on a working rung per host.
-    // Every rung carries the SAME full Discord host list
-    // (gateway included), mirroring the 0.65 per-component idea
-    // without Java probes: gateway.discord.gg, discord.com REST
-    // and media/CDN learn independently via the SLD host-cache.
-    // Rung order = evidence order: disoob held Gateway sustained
-    // and showed online (96157-96160); hostfake delta2 has the
-    // only recorded full probe score (96096); fakedsplit+md5sig
-    // kills its fake at the server at any TTL (96103); clean
-    // cascade is the heavy fallback; light oob+tlsrec last (the
-    // googlevideo-winning METHODS[1] shape, never pinned whole
-    // for Discord). Hostfake delta1 (96163 pin) is excluded: it
-    // regressed the app to fully dead.
+    // 96217: the 96164 in-engine race ladder (addDiscordLadder) was deleted
     // 96209: host coverage is NOT the gap - upstream host_cmp
     // (mpool.c, CMP_HOST) matches by suffix on a label boundary,
     // so "discord.com" in this list covers api.discord.com and
@@ -246,58 +219,6 @@ import java.util.*;
     // 96215: restore value 256 too - the window NEVER opens, the
     // whole ServerHello flight trickles below reassembly size.
     static final String[] DISCORD_GATEWAY = { "gateway.discord.gg" };
-    static void addLadderGroup(ArrayList < String > out, String[] hosts, String name, String nextDetect, String... flags) {
-        out.add("--hosts");
-        out.add(":" + String.join(" ", hosts));
-        // Group name for the engine dump ("group: N (name), ..."):
-        // the journal summarizer prints it, ending the group-id
-        // guessing of the 96165 journal (g13 with 37 calls was
-        // unidentifiable). Fork case '#' sets dp->str (verified).
-        out.add("--comment");
-        out.add(name);
-        Collections.addAll(out, flags);
-        out.add("--auto-mode");
-        out.add("o,s");
-        out.add("--auto");
-        out.add(nextDetect);
-        }
-    // 96166 ladder v2. 96165 journal verdict (user: Discord dead):
-    // the race fired (rung2 hostfake beat rung1 disoob on
-    // gateway.discord.gg, host-cache learned it, g4 calls=14 vs
-    // g3=7) yet app flows still died: gateway/discord.com/media
-    // close-while-waiting with downstream recv cut at ~0.5-2.5KB
-    // (517B probe signature since 96067, gateway 2540-2666B,
-    // media 960B), and rungs 3-5 got ZERO calls - once the first
-    // ServerHello bytes arrive the trigger path is unreachable
-    // (can_reconn needs pre-response state), so fallthrough
-    // rungs never engage for downstream cuts. Only the race
-    // pair (rung1 vs rung2) plus the cache placement matter.
-    // Therefore: race pair = hostfake delta2 (the rung proven to
-    // win races and be learned) vs disoob, BOTH with --rcvbuf
-    // return-path segmentation (the one fork mechanism aimed at
-    // the downstream flight, absent from the 96164 ladder) so
-    // whichever rung wins the race, the flight is window-split.
-    // Plain hostfake is demoted to a pre-response fallthrough
-    // rung (no rcvbuf) where it cannot win the race and pin a
-    // return-cut loser into the cache.
-    static void addDiscordLadder(ArrayList < String > out) {
-        addLadderGroup(out, DISCORD_ALL, "ladder1-hf-rcvbuf", "t,r,s,c",
-            "--split", "0+h", "--fake", "0+he", "--fake-offset", "0+h", "--ttl", "3",
-            "--fake-sni", "www.google.com", "--fake-tls-mod", "orig", "--autottl", "2:3-12",
-            "--rcvbuf", "256:131072");
-        addLadderGroup(out, DISCORD_ALL, "ladder2-disoob-rcvbuf", "t,r,s,c",
-            "-q1+s", "-s25+s", "-o5+s", "--rcvbuf", "256:131072");
-        addLadderGroup(out, DISCORD_ALL, "ladder3-fakedsplit-rcvbuf", "t,r,s,c",
-            "--fake", "0+ne", "--fake-offset", "0", "--fake-sni", "www.google.com",
-            "--fake-tls-mod", "hostfake", "-S", "--ttl", "4", "--autottl", "2:3-12",
-            "--rcvbuf", "256:131072");
-        addLadderGroup(out, DISCORD_ALL, "ladder4-hf-plain", "t,r,s,c",
-            "--split", "0+h", "--fake", "0+he", "--fake-offset", "0+h", "--ttl", "3",
-            "--fake-sni", "www.google.com", "--fake-tls-mod", "orig", "--autottl", "2:3-12");
-        addLadderGroup(out, DISCORD_ALL, "ladder5-cascade-rcvbuf", "t,r,s,c",
-            withRcvbuf(CASCADE_CLEAN));
-        addLadderGroup(out, DISCORD_ALL, "ladder6-oob-tlsrec", "n", "--oob", "1", "--tlsrec", "-5+se");
-        }
     // Flags + userspace-wssize rcvbuf appended (96112): the fork
     // validates the initial window b in [256, 1048576] and the
     // restore value <= 4194304 (handler disassembly, 96110).
@@ -408,7 +329,10 @@ import java.util.*;
         // recv=2536B, discord.com after ~31KB), while the gateway
         // trickle held with zero cut lines.
         addGroupRaw(out, DISCORD_GATEWAY, "--comment", "gw-disoob-trickle", "-q1+s", "-s25+s", "-o5+s", "--rcvbuf", "256:256");
-        addGroupRaw(out, DISCORD_ALL, "--comment", "discord-rest-trickle", "-q1+s", "-s25+s", "-o5+s", "--rcvbuf", "256:256");
+        // 96217: REST rest=2048 (effective window ~4KB) - 256:256
+        // starved bootstrap (96216 "dead" verdict), 256:131072
+        // bursts after 2049B and the DPI cuts (~2.5KB media).
+        addGroupRaw(out, DISCORD_ALL, "--comment", "discord-rest-trickle", "-q1+s", "-s25+s", "-o5+s", "--rcvbuf", "256:2048");
         // 96154 ROLLBACK TEST: no dedicated googlevideo group.
         // The original simple planner (d9507b4) carried
         // googlevideo.com inside YOUTUBE under the page-selected

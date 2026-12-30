@@ -1215,6 +1215,43 @@ single-attempt (desktop only, ~21с вместо ~63с за проверку);
 - Вердикты: Discord живёт в приложении (статус/чат/медиа устойчиво) → виноваты race/сиблинги, лестницу пересобираем поверх r6. Умирает с тем же downstream-срезом → DPI downstream/«честной» пересборки, формы ClientHello бесполезны; следующий кандидат — r6+rcvbuf одной группой.
 - Пробу в тесте не смотреть: Java-пробы Discord ранее расходились с поведением приложения (96089/96096); вердикт — только приложение + BYEDPI-DEBUG (calls группы discord-r6-clean, recv в close-while-waiting).
 
+## 96217 - full startup audit: ~80s of dead probes deleted; REST rest=2048
+
+- User demand: full audit, delete everything that hinders. The
+  96216 "dead" verdict had no journal; code audit found the
+  startup path itself was a primary hindrance: the tunnel only
+  established AFTER ~80s of probes whose verdicts the pinned
+  config does not consume. Discord app sat tunnel-less through
+  its own retry storms the whole time.
+- Deleted from VpnTunnelService startup (3430 -> 2177 lines):
+  1. `directBaselineAudit()` battery (~52s every startup:
+     direct googlevideo fragment, hello-flight x2, QUIC x2,
+     chain stages) + all exclusive helpers (directHttpsGet,
+     directFragmentReport, helloFlight*2, flightHost,
+     chainFragmentStagesReport, quicProbeReport,
+     quicValidProbeReport, quicViaChain, baselineMs, DirectResult,
+     HelloFlight). Results were journal strings only.
+  2. Telegram relay walk (probe + up to 2 engine reinstalls +
+     forced variant-0 reinstall, ~10-20s): tgOk fed only audit +
+     prefs; bridge is manual per journal. Replaced with one
+     honest audit line; tgRelayFinalOk deleted.
+  3. `ops.check(DISCORD)` in the pair recheck (~10.5s of timeouts
+     x3): dPage fed only the always-false `d` (pinned walk sets
+     gwOk=false). Gated off under discordPinned.
+  4. Dead `if (false)` googlevideo shape battery (81 lines) and
+     dead preview/GatewayAuto block in runTunnel (406 lines).
+- Kept deliberately: youtubei final check (consumed: fallback +
+  prefs), fragment probes (YouTube regression surface + engine
+  liveness rescue), pair YOUTUBE check, post-tunnel diagnostics.
+- ServicePlanner: dead in-engine ladder deleted
+  (addDiscordLadder/addLadderGroup, uncalled since B2;
+  withRcvbuf kept - still used by variant 8).
+- REST/media trickle retuned 256:256 -> 256:2048: 96216 full
+  trickle starved bootstrap ("dead"), 256:131072 bursts after
+  the 2049B restore point and DPI cuts media at ~2.5KB. Gateway
+  stays 256:256 (proven holder in 96215). Expected startup now
+  ~10-15s. Judge in-app + journal (startup ms line, media recv).
+
 ## 96216 - trickle applied to REST/media group too (96215 in-app verdict)
 
 - 96215 journal + user in-app test: gateway trickle HELD - zero

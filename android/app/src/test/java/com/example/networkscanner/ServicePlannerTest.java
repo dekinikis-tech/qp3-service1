@@ -112,7 +112,7 @@ public class ServicePlannerTest {
         assertTrue(gw.contains("-q1+s"));
         assertTrue(rest.contains("-q1+s"));
         assertTrue(gw.contains("--rcvbuf 256:256"));
-        assertTrue(rest.contains("--rcvbuf 256:256"));
+        assertTrue(rest.contains("--rcvbuf 256:2048"));
         assertFalse(gw.contains("--tlsrec"));
         assertFalse(rest.contains("--tlsrec"));
         ServicePlanner.youtubeiMethod = 9;
@@ -146,7 +146,7 @@ public class ServicePlannerTest {
         assertTrue(rest.contains("-q1+s"));
         assertTrue(rest.contains("-s25+s"));
         assertTrue(rest.contains("-o5+s"));
-        assertTrue(rest.contains("--rcvbuf 256:256"));
+        assertTrue(rest.contains("--rcvbuf 256:2048"));
         assertFalse(rest.contains("--tlsrec"));
         assertFalse(rest.contains("-d1"));
         assertFalse(rest.contains("-d35+s"));
@@ -194,7 +194,7 @@ public class ServicePlannerTest {
         assertTrue(gw.contains("-o5+s"));
         assertTrue(gw.contains("--rcvbuf 256:256"));
         assertTrue(rest.contains("-q1+s"));
-        assertTrue(rest.contains("--rcvbuf 256:256"));
+        assertTrue(rest.contains("--rcvbuf 256:2048"));
         assertFalse(gw.contains("--fake"));
         assertFalse(rest.contains("--fake"));
         assertFalse(gw.contains("--tlsrec"));
@@ -230,7 +230,7 @@ public class ServicePlannerTest {
                     assertTrue(tokens.get(i + 1).contains("discord.com"));
                     assertTrue(tokens.get(i + 1).contains("discordapp.net"));
                     assertTrue(tokens.get(i + 1).contains("discordcdn.com"));
-                    assertTrue(seg.contains("--rcvbuf 256:256"));
+                    assertTrue(seg.contains("--rcvbuf 256:2048"));
                 }
             }
         }
