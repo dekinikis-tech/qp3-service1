@@ -646,6 +646,22 @@ jobs:
           printf 'y\n' | timeout 90 ./usquebin/usque register >> $R 2>&1 || echo "USQUE-REG-FAIL" >> $R
           cp config.json lab/usque-config.json 2>/dev/null || true
           ls -la config.json lab/usque-config.json >> $R 2>&1 || echo "USQUE-NOCONFIG" >> $R
+          echo "--- usque config endpoints (sanitized):" >> $R
+          python3 -c "import json; c=json.load(open('config.json')); print({k:c.get(k) for k in ['endpoint_v4','endpoint_v6','endpoint_h2_v4','endpoint_h2_v6']})" >> $R 2>&1 || true
+          echo "--- usque alternate endpoint IP tests (H2):" >> $R
+          for IP in 162.159.192.1 162.159.198.1 188.114.96.1 188.114.97.1; do
+            python3 -c "import json; c=json.load(open('config.json')); c['endpoint_v4']='$IP'; c['endpoint_h2_v4']='$IP'; json.dump(c, open('lab/usque-alt-$IP.json','w'))" >> $R 2>&1 || { echo "USQUE-ALT-CFG-FAIL $IP" >> $R; continue; }
+            ./usquebin/usque -c lab/usque-alt-$IP.json socks -b 127.0.0.1 -p 19997 --http2 -s www.cloudflare.com > lab/usque-alt-$IP.log 2>&1 &
+            UPID=$!
+            sleep 3
+            kill -0 $UPID 2>/dev/null && echo "usque alt $IP alive" >> $R || echo "USQUE-ALT-DEAD $IP" >> $R
+            curl -s -o /dev/null -w "USQUE-ALT[$IP] discord HTTP %{http_code} t=%{time_total} " --max-time 12 --socks5-hostname 127.0.0.1:19997 https://discord.com/ >> $R 2>&1 || echo "USQUE-ALT-DISCORD-FAIL $IP" >> $R
+            curl -s --max-time 12 --socks5-hostname 127.0.0.1:19997 https://www.cloudflare.com/cdn-cgi/trace > lab/trace-alt.txt 2>>$R || true
+            grep -q "warp=on" lab/trace-alt.txt && echo "USQUE-ALT[$IP] EGRESS PASS" >> $R || echo "USQUE-ALT[$IP] EGRESS FAIL" >> $R
+            tail -n 2 lab/usque-alt-$IP.log >> $R 2>&1 || true
+            kill $UPID 2>/dev/null || true
+            sleep 1
+          done
           ./usquebin/usque socks -b 127.0.0.1 -p 19995 --http2 > lab/usque-h2.log 2>&1 &
           UPID=$!
           sleep 4
