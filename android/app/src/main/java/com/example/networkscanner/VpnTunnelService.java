@@ -46,6 +46,15 @@ import hev.htproxy.TProxyService;
     // cannot test it (no v6 route in the datacenter), the phone
     // has global IPv6; without a v6 route usque errors fast and the
     // probe rotates on as usual.
+    // 96202 + warp-lab edge tests: the carrier blackholes
+    // 162.159.198.2 outright (all SNI/transport variants), edge IPs
+    // answer 400 to Connect-IP, alt IPs fail the key pin - the
+    // Cloudflare relay is unreachable on this mobile network, full
+    // stop. After one full rotation cycle the monitor therefore
+    // locks variant 2 (H2 IPv4, SNI www.cloudflare.com - lab-proven)
+    // and stops rotating: usque keeps retrying on its own, so on an
+    // unblocked network (e.g. home Wi-Fi) the tunnel still comes up
+    // on first Discord activity without another probe cycle.
     private static final String[][] MASQUE_VARIANT_ARGS = {
         {"--ipv6"},
         {"--http2", "--ipv6", "-s", "www.cloudflare.com"},
@@ -3258,6 +3267,12 @@ import hev.htproxy.TProxyService;
                             if (probeMasque()) {
                                 masqueLocked = true;
                                 audit("MASQUE (usque): вариант подтверждён пробой через SOCKS: " + MASQUE_VARIANT_NAMES[masqueVariant % MASQUE_VARIANT_NAMES.length]);
+                                } else if (masqueVariant % MASQUE_VARIANT_ARGS.length >= MASQUE_VARIANT_ARGS.length - 1) {
+                                masqueLocked = true;
+                                masqueVariant = 2;
+                                audit("MASQUE (usque): ни один вариант не подтвердился на этой сети; фиксирую H2 IPv4 (SNI www.cloudflare.com), перебор прекращён — usque продолжит попытки сам");
+                                stopMasqueProc();
+                                startMasque();
                                 } else {
                                 audit("MASQUE (usque): вариант не подключился за 20с (" + MASQUE_VARIANT_NAMES[masqueVariant % MASQUE_VARIANT_NAMES.length] + "), пробую следующий");
                                 masqueVariant++;
