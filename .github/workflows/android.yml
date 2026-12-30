@@ -593,6 +593,76 @@ jobs:
           echo "discord resolved IP for sniff test: $DIP" >> $R
           if [ -n "$DIP" ]; then curl -s -o /dev/null -w "discord-by-ip(sniff) HTTP %{http_code} " --max-time 20 --socks5 127.0.0.1:19991 --resolve discord.com:443:$DIP https://discord.com/ >> $R 2>&1 || echo "SNIFF-FAIL" >> $R; fi
           kill $XPID 2>/dev/null || true
+          echo "--- byedpi wire forms vs honest reassembly (upstream, loopback capture):" >> $R
+          git clone -q --depth 1 --branch v0.17.3 https://github.com/hufrea/byedpi byedpi-up >> $R 2>&1 || echo "BYEDPI-CLONE-FAIL" >> $R
+          (cd byedpi-up && make -j4) >> lab/byedpi-build.log 2>&1 || echo "BYEDPI-BUILD-FAIL" >> $R
+          timeout 5 ./byedpi-up/ciadpi --help >> lab/byedpi-help.txt 2>&1 || true
+          grep -iE "delay|oob|disorder|rcvbuf|tlsrec|split|fake" lab/byedpi-help.txt | head -n 14 >> $R || true
+          python3 - <<'PYEOF' >> $R 2>&1 || echo "WIRECAP-FAIL" >> $R
+          import socket, ssl, subprocess, threading, time
+          BIN = './byedpi-up/ciadpi'
+          CAP = 18443
+          def capture():
+              srv = socket.socket()
+              srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+              srv.bind(('127.0.0.1', CAP)); srv.listen(1); srv.settimeout(15)
+              chunks = []; total = 0; reclen = None; honest_ms = None; buf = bytearray()
+              try:
+                  c, _ = srv.accept(); c.settimeout(3)
+                  start = time.time()
+                  while True:
+                      try: data = c.recv(65536)
+                      except socket.timeout: break
+                      if not data: break
+                      now = round((time.time() - start) * 1000)
+                      chunks.append((now, len(data)))
+                      buf += data; total += len(data)
+                      if reclen is None and len(buf) >= 5:
+                          reclen = int.from_bytes(buf[3:5], 'big')
+                      if reclen and honest_ms is None and total >= 5 + reclen:
+                          honest_ms = now
+                          c.close(); break
+                  c.close()
+              except Exception as e:
+                  print('CAP-EXC', repr(e))
+              srv.close()
+              return chunks, honest_ms, bytes(buf)
+          def socks_client():
+              s = socket.create_connection(('127.0.0.1', 18080), timeout=5)
+              s.sendall(b'\x05\x01\x00')
+              r = s.recv(2)
+              if r != b'\x05\x00': raise Exception('greeting ' + repr(r))
+              h = b'discord.com'
+              s.sendall(b'\x05\x01\x00\x03' + bytes([len(h)]) + h + CAP.to_bytes(2, 'big'))
+              r = s.recv(64)
+              if len(r) < 2 or r[1] != 0: raise Exception('connect ' + repr(r))
+              return s
+          STRATS = [('plain', []), ('r6', ['--oob', '1', '--tlsrec', '-5+se']), ('disoob', ['-q1+s', '-s25+s', '-o5+s']), ('disorder2', ['--disorder', '2'])]
+          for name, flags in STRATS:
+              proc = subprocess.Popen([BIN, '--port', '18080'] + flags, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+              time.sleep(0.7)
+              res = {}
+              def run_capture():
+                  res['r'] = capture()
+              th = threading.Thread(target=run_capture); th.start()
+              time.sleep(0.3)
+              try:
+                  s = socks_client()
+                  ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT); ctx.check_hostname = False; ctx.verify_mode = ssl.CERT_NONE
+                  try:
+                      ss = ctx.wrap_socket(s, server_hostname='discord.com')
+                      ss.close()
+                  except Exception:
+                      pass
+              except Exception as e:
+                  print(f'WIRE[{name}] CLIENT-EXC {e!r}')
+              th.join(timeout=20)
+              proc.terminate()
+              try: proc.wait(timeout=3)
+              except Exception: proc.kill()
+              chunks, honest_ms, buf = res.get('r', ([], None, b''))
+              print(f'WIRE[{name}] honest_ms={honest_ms} chunks={chunks[:8]} stream0={buf[:24]!r}')
+          PYEOF
           echo "--- variant tests: routeOnly + dns.hosts for WG outbound:" >> $R
           python3 - <<'PYEOF' >> $R 2>&1 || echo "VARIANTGEN-FAIL" >> $R
           import json, copy, socket

@@ -1739,14 +1739,14 @@ import hev.htproxy.TProxyService;
         final int[] gwVariant = { ServicePlanner.gatewayVariant };
         final int[] restVariant = { ServicePlanner.discordRestVariant };
         final int[] mediaVariant = { ServicePlanner.discordMediaVariant };
-        final boolean discordPinned = true; // 96164: no Java-side Discord walk; the engine races/learns (ServicePlanner ladder)
+        final boolean discordPinned = true; // no Java-side Discord walk; single engine group (ServicePlanner)
         if (discordPinned) {
             gwVariant[0] = 11; restVariant[0] = -1; mediaVariant[0] = -1;
             ServicePlanner.gatewayVariant = 11;
             ServicePlanner.discordRestVariant = -1;
             ServicePlanner.discordMediaVariant = -1;
             ServicePlanner.hostCacheFile = new File(getFilesDir(), "hostcache.txt").getAbsolutePath();
-            audit("Discord: лестница методов в движке (гонка вариантов на живых соединениях приложения + обучение по хосту, кэш hostcache.txt); Java-подбор Discord пропущен");
+            audit("Discord: единая группа движка discord-disoob-rcvbuf (без гонки/лестницы); Java-подбор Discord пропущен");
             }
         final int[] tgVariant = { ServicePlanner.tgVariant };
         final int[] yiVariant = { ServicePlanner.youtubeiMethod };

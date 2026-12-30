@@ -92,30 +92,33 @@ public class ServicePlannerTest {
     @Test public void hostfakeGroupsUseAutottl() {
         // 96096: fixed TTL reached nearby anycast edges and broke
         // sustained flows; the engine now measures hops per IP.
-        // 96204 discriminator B: Discord is ONE clean r6 group -
-        // no hostfake/fakedsplit siblings, no autottl, no rcvbuf.
+        // 96207 discriminator B2: Discord is ONE disoob+rcvbuf
+        // group - no hostfake/fakedsplit siblings, no autottl.
         List<String> ladder = discordLadderSegments(build());
         assertEquals(1, ladder.size());
         assertFalse(ladder.get(0).contains("--fake"));
         assertFalse(ladder.get(0).contains("--autottl"));
-        assertFalse(ladder.get(0).contains("--rcvbuf"));
-        assertTrue(ladder.get(0).contains("--oob 1"));
-        assertTrue(ladder.get(0).contains("--tlsrec -5+se"));
+        assertTrue(ladder.get(0).contains("-q1+s"));
+        assertTrue(ladder.get(0).contains("--rcvbuf 256:131072"));
+        assertFalse(ladder.get(0).contains("--tlsrec"));
         ServicePlanner.youtubeiMethod = 9;
         String yi = segment(build(), "youtubei.googleapis.com");
         assertTrue(yi.contains("--autottl 1:3-12"));
     }
 
-    @Test public void discordGroupIsCleanR6Shape() {
+    @Test public void discordGroupIsDisoobRcvbufShape() {
         // 96096 regression: the cascade used to start with -An,
         // leaving the --hosts group empty (plain passthrough) and
         // putting the ladder into an unlimited group that shadowed
         // every later group. It also carried -t10/-b1500/-f-1/-S.
-        // 96204 discriminator B: no cascade rung any more - the
-        // single Discord group is the clean r6 shape only.
+        // 96207 discriminator B2: single disoob+rcvbuf group -
+        // no cascade rung, no oob+tlsrec rung.
         String seg = discordLadderSegments(build()).get(0);
-        assertTrue(seg.contains("--oob 1"));
-        assertTrue(seg.contains("--tlsrec -5+se"));
+        assertTrue(seg.contains("-q1+s"));
+        assertTrue(seg.contains("-s25+s"));
+        assertTrue(seg.contains("-o5+s"));
+        assertTrue(seg.contains("--rcvbuf 256:131072"));
+        assertFalse(seg.contains("--tlsrec"));
         assertFalse(seg.contains("-d1"));
         assertFalse(seg.contains("-d35+s"));
         assertFalse(seg.contains("-At,r,s"));
@@ -142,17 +145,17 @@ public class ServicePlannerTest {
         assertEquals(a, discordLadderSegments(build()));
         ServicePlanner.gatewayVariant = 11;
         assertEquals(a, discordLadderSegments(build()));
-        // 96204 discriminator B: exactly ONE clean r6 group, no
-        // race pair, no rcvbuf, no hostfake sibling.
+        // 96207 discriminator B2: exactly ONE disoob+rcvbuf group,
+        // no race pair, no hostfake sibling, no tlsrec rung.
         assertEquals(1, a.size());
-        assertTrue(a.get(0).contains("--oob 1"));
-        assertTrue(a.get(0).contains("--tlsrec -5+se"));
+        assertTrue(a.get(0).contains("-q1+s"));
+        assertTrue(a.get(0).contains("--rcvbuf 256:131072"));
         assertFalse(a.get(0).contains("--fake"));
-        assertFalse(a.get(0).contains("--rcvbuf"));
+        assertFalse(a.get(0).contains("--tlsrec"));
         assertFalse(a.get(0).contains("--auto-mode"));
         assertFalse(a.get(0).contains("--auto t"));
         // Group name lands in the engine dump for journal mapping.
-        assertTrue(a.get(0).contains("--comment discord-r6-clean"));
+        assertTrue(a.get(0).contains("--comment discord-disoob-rcvbuf"));
     }
 
     @Test public void discordSingleCleanGroupNoAutoChain() {
