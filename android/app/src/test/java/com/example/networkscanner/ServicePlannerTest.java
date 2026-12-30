@@ -102,11 +102,11 @@ public class ServicePlannerTest {
         for (String s : ladder) {
             if (s.contains("gw-disoob-trickle")) gw = s;
             if (s.contains("discord-rest-trickle")) rest = s;
-            if (s.contains("discord-media-trickle")) media = s;
+            if (s.contains("discord-media-hostfake")) media = s;
         }
         assertNotNull("gateway-clean-disoob segment", gw);
         assertNotNull("disoob-rcvbuf segment", rest);
-        assertNotNull("discord-media-trickle segment", media);
+        assertNotNull("discord-media-hostfake segment", media);
         assertFalse(gw.contains("--fake"));
         assertFalse(rest.contains("--fake"));
         assertFalse(media.contains("--fake"));
@@ -143,11 +143,11 @@ public class ServicePlannerTest {
         for (String s : segs) {
             if (s.contains("gw-disoob-trickle")) gw = s;
             if (s.contains("discord-rest-trickle")) rest = s;
-            if (s.contains("discord-media-trickle")) media = s;
+            if (s.contains("discord-media-hostfake")) media = s;
         }
         assertNotNull("gateway-clean-disoob segment", gw);
         assertNotNull("disoob-rcvbuf segment", rest);
-        assertNotNull("discord-media-trickle segment", media);
+        assertNotNull("discord-media-hostfake segment", media);
         assertTrue(gw.contains("-q1+s"));
         assertTrue(gw.contains("-s25+s"));
         assertTrue(gw.contains("-o5+s"));
@@ -201,11 +201,11 @@ public class ServicePlannerTest {
         for (String seg : a) {
             if (seg.contains("gw-disoob-trickle")) gw = seg;
             if (seg.contains("discord-rest-trickle")) rest = seg;
-            if (seg.contains("discord-media-trickle")) media = seg;
+            if (seg.contains("discord-media-hostfake")) media = seg;
         }
         assertNotNull("gateway-clean-disoob segment present", gw);
         assertNotNull("disoob-rcvbuf segment present", rest);
-        assertNotNull("discord-media-trickle segment present", media);
+        assertNotNull("discord-media-hostfake segment present", media);
         assertTrue(gw.contains("-q1+s"));
         assertTrue(gw.contains("-s25+s"));
         assertTrue(gw.contains("-o5+s"));
@@ -246,7 +246,7 @@ public class ServicePlannerTest {
                     // Gateway split group: host list is the gateway
                     // only, pure trickle (96215-proven holder).
                     assertTrue(seg.contains("--rcvbuf 256:256"));
-                } else if (seg.contains("discord-media-trickle")) {
+                } else if (seg.contains("discord-media-hostfake")) {
                     // Media/CDN hosts: pure trickle (96218 split -
                     // stalled at recv=2336B under the REST window).
                     assertFalse(tokens.get(i + 1).contains("gateway.discord.gg"));
@@ -270,8 +270,8 @@ public class ServicePlannerTest {
         // 96227: emission order is load-bearing (first match wins;
         // cdn.discordapp.com suffix-matches REST discordapp.com) -
         // pin gw < media < rest token order mechanically.
-        assertTrue(indexOfToken(tokens, "gw-disoob-trickle") < indexOfToken(tokens, "discord-media-trickle"));
-        assertTrue(indexOfToken(tokens, "discord-media-trickle") < indexOfToken(tokens, "discord-rest-trickle"));
+        assertTrue(indexOfToken(tokens, "gw-disoob-trickle") < indexOfToken(tokens, "discord-media-hostfake"));
+        assertTrue(indexOfToken(tokens, "discord-media-hostfake") < indexOfToken(tokens, "discord-rest-trickle"));
         // Ladder precedes Telegram groups, ipset and catch-all.
         int ladder = indexOfToken(tokens, "gateway.discord.gg");
         assertTrue(ladder < tokens.indexOf("--ipset"));

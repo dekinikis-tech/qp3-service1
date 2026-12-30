@@ -320,7 +320,17 @@ import java.util.*;
         // DPI-safe, the window is throughput-fatal for media
         // payloads. Init stays 256; only the post-2049B restore
         // widens (still 2x below REST's proven 2048).
-        addGroupRaw(out, DISCORD_MEDIA, "--comment", "discord-media-trickle", "-q1+s", "-s25+s", "-o5+s", "--rcvbuf", "256:1024");
+        // 96228: the 96227 journal freezes media at exactly the
+        // first-flight end (media.discordapp.net recv=1178,
+        // discord.media recv=1410 twice) at EVERY window tried
+        // (256 starved, 1024 frozen, 2048 froze at 2336 in 96217)
+        // while REST delivered 81KB on one flow. TLS 1.3 encrypts
+        // the certificate, so the DPI can only key on the
+        // ClientHello SNI - the return window is irrelevant for
+        // media. Media switches to clean hostfake (decoy SNI
+        // www.google.com, delta-2 autottl, the shape with recorded
+        // Discord success at 96096); rcvbuf 256:1024 stays.
+        addGroupRaw(out, DISCORD_MEDIA, "--comment", "discord-media-hostfake", "--split", "0+h", "--fake", "0+he", "--fake-offset", "0+h", "--ttl", "3", "--fake-sni", "www.google.com", "--fake-tls-mod", "orig", "--autottl", "2:3-12", "--rcvbuf", "256:1024");
         // 96217: REST rest=2048 (effective window ~4KB) - 256:256
         // starved bootstrap (96216 "dead" verdict), 256:131072
         // bursts after 2049B and the DPI cuts (~2.5KB media).

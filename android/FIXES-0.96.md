@@ -1215,6 +1215,28 @@ single-attempt (desktop only, ~21с вместо ~63с за проверку);
 - Вердикты: Discord живёт в приложении (статус/чат/медиа устойчиво) → виноваты race/сиблинги, лестницу пересобираем поверх r6. Умирает с тем же downstream-срезом → DPI downstream/«честной» пересборки, формы ClientHello бесполезны; следующий кандидат — r6+rcvbuf одной группой.
 - Пробу в тесте не смотреть: Java-пробы Discord ранее расходились с поведением приложения (96089/96096); вердикт — только приложение + BYEDPI-DEBUG (calls группы discord-r6-clean, recv в close-while-waiting).
 
+## 96228 - media: disoob -> clean hostfake (96227 journal: frozen at flight end)
+
+- 96227 journal read: startup 4864ms. REST is actually healthy
+  (one flow recv=81015B; earlier "cuts" were idle-close
+  misreads). Gateway held, no cut lines. Media at 256:1024:
+  image probe timeout AGAIN, and flows freeze at exactly the
+  first-flight end - media.discordapp.net recv=1178,
+  discord.media recv=1410 (twice, deterministic per host).
+  Combined with 96217 (freeze at 2336B on window 2048) and
+  96224 (pure 256 starvation): EVERY window blackholes media
+  right after the handshake flight. TLS 1.3 encrypts the
+  certificate, so the DPI keys on the ClientHello SNI - the
+  rcvbuf lever cannot save media hosts.
+- Media group switches request desync disoob -> clean hostfake
+  (decoy SNI www.google.com, fake-offset 0+h, ttl 3, delta-2
+  autottl 2:3-12 - the shape with recorded Discord success at
+  96096). rcvbuf 256:1024 kept; gateway/REST untouched.
+  Group renamed discord-media-hostfake (tests updated).
+- Falsifier: if media still freezes at 1178/1410B under
+  hostfake, the DPI keys on destination IP/hosting ranges,
+  not SNI - media shape tuning stops there.
+
 ## 96227 - TG bridge auto-start option; planner group-order test pinned
 
 - Telegram dialog gains a switch "Включать мост при подключении"
