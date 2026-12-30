@@ -198,8 +198,14 @@ import java.util.*;
     // The gateway host now lives ONLY in DISCORD_GATEWAY, and the
     // persisted cache is gone entirely (below), so no stale index
     // or group-order path can steal it.
-    static final String[] DISCORD_ALL = {
-        "discord.gg", "discord.com", "discordapp.com",
+    // 96218 split: REST hosts (2048 window proven by the full
+    // 65536B page in 96217) vs media/CDN hosts (pure 256:256
+    // trickle - media.discordapp.net stalled at recv=2336B and
+    // discord.media at 1381B under 2048 while discord.com
+    // delivered 76KB on the same group).
+    static final String[] DISCORD_REST = {
+        "discord.gg", "discord.com", "discordapp.com" };
+    static final String[] DISCORD_MEDIA = {
         "discordapp.net", "discord.media", "discordcdn.com", "discordcdn.net" };
     // 96209 gateway split: 96162 in-app presence worked with the
     // gateway on CLEAN disoob (disorder 1+s split 25 OOB) and no
@@ -245,8 +251,11 @@ import java.util.*;
         // below the catch-all never engaged (simulated). These
         // groups are UDP-only (IS_UDP bit), so TCP routing below
         // is unaffected.
-        out.add("-Ku"); out.add("-V"); out.add("19294-19344"); out.add("-a"); out.add("6"); out.add("--auto"); out.add("n");
-        out.add("-Ku"); out.add("-V"); out.add("50000-60000"); out.add("-a"); out.add("6"); out.add("--auto"); out.add("n");
+        // 96218: voice UDP fake count 6 -> 1 (96217 RTC verdict
+        // "invalid route": discovery may be confused by a burst
+        // of fakes ahead of the real packet; community form is 1).
+        out.add("-Ku"); out.add("-V"); out.add("19294-19344"); out.add("-a"); out.add("1"); out.add("--auto"); out.add("n");
+        out.add("-Ku"); out.add("-V"); out.add("50000-60000"); out.add("-a"); out.add("1"); out.add("--auto"); out.add("n");
         // 96154 ROLLBACK TEST: the 96116 QUIC fake-Initial group
         // (-Kq -a 10 --quic-rand) is retired - QUIC/443 now
         // relays plain, as before 96116. The group engaged on
@@ -332,7 +341,8 @@ import java.util.*;
         // 96217: REST rest=2048 (effective window ~4KB) - 256:256
         // starved bootstrap (96216 "dead" verdict), 256:131072
         // bursts after 2049B and the DPI cuts (~2.5KB media).
-        addGroupRaw(out, DISCORD_ALL, "--comment", "discord-rest-trickle", "-q1+s", "-s25+s", "-o5+s", "--rcvbuf", "256:2048");
+        addGroupRaw(out, DISCORD_REST, "--comment", "discord-rest-trickle", "-q1+s", "-s25+s", "-o5+s", "--rcvbuf", "256:2048");
+        addGroupRaw(out, DISCORD_MEDIA, "--comment", "discord-media-trickle", "-q1+s", "-s25+s", "-o5+s", "--rcvbuf", "256:256");
         // 96154 ROLLBACK TEST: no dedicated googlevideo group.
         // The original simple planner (d9507b4) carried
         // googlevideo.com inside YOUTUBE under the page-selected

@@ -34,7 +34,7 @@ public class ServicePlannerTest {
     private static List<String> discordLadderSegments(List<String> tokens) {
         List<String> segs = new ArrayList<>();
         for (int i = 0; i + 1 < tokens.size(); i++) {
-            if ("--hosts".equals(tokens.get(i)) && (tokens.get(i + 1).contains("gateway.discord.gg") || tokens.get(i + 1).contains("discordcdn.com"))) {
+            if ("--hosts".equals(tokens.get(i)) && (tokens.get(i + 1).contains("gateway.discord.gg") || tokens.get(i + 1).contains("discord.com") || tokens.get(i + 1).contains("discordcdn.com"))) {
                 int end = i + 1;
                 while (end < tokens.size() && !"--auto".equals(tokens.get(end))) end++;
                 segs.add(String.join(" ", tokens.subList(i, end)));
@@ -97,24 +97,31 @@ public class ServicePlannerTest {
         // full-list disoob+rcvbuf); BOTH carry -q1+s, neither
         // carries fake/autottl/tlsrec; rcvbuf only on the second.
         List<String> ladder = discordLadderSegments(build());
-        assertEquals(2, ladder.size());
-        String gw = null, rest = null;
+        assertEquals(3, ladder.size());
+        String gw = null, rest = null, media = null;
         for (String s : ladder) {
             if (s.contains("gw-disoob-trickle")) gw = s;
             if (s.contains("discord-rest-trickle")) rest = s;
+            if (s.contains("discord-media-trickle")) media = s;
         }
         assertNotNull("gateway-clean-disoob segment", gw);
         assertNotNull("disoob-rcvbuf segment", rest);
+        assertNotNull("discord-media-trickle segment", media);
         assertFalse(gw.contains("--fake"));
         assertFalse(rest.contains("--fake"));
+        assertFalse(media.contains("--fake"));
         assertFalse(gw.contains("--autottl"));
         assertFalse(rest.contains("--autottl"));
+        assertFalse(media.contains("--autottl"));
         assertTrue(gw.contains("-q1+s"));
         assertTrue(rest.contains("-q1+s"));
+        assertTrue(media.contains("-q1+s"));
         assertTrue(gw.contains("--rcvbuf 256:256"));
         assertTrue(rest.contains("--rcvbuf 256:2048"));
+        assertTrue(media.contains("--rcvbuf 256:256"));
         assertFalse(gw.contains("--tlsrec"));
         assertFalse(rest.contains("--tlsrec"));
+        assertFalse(media.contains("--tlsrec"));
         ServicePlanner.youtubeiMethod = 9;
         String yi = segment(build(), "youtubei.googleapis.com");
         assertTrue(yi.contains("--autottl 1:3-12"));
@@ -131,14 +138,16 @@ public class ServicePlannerTest {
         // group (disoob + rcvbuf 256:256 trickle, 96215) and the full-list
         // disoob+rcvbuf group. Pick by comment, order-free.
         List<String> segs = discordLadderSegments(build());
-        assertEquals(2, segs.size());
-        String gw = null, rest = null;
+        assertEquals(3, segs.size());
+        String gw = null, rest = null, media = null;
         for (String s : segs) {
             if (s.contains("gw-disoob-trickle")) gw = s;
             if (s.contains("discord-rest-trickle")) rest = s;
+            if (s.contains("discord-media-trickle")) media = s;
         }
         assertNotNull("gateway-clean-disoob segment", gw);
         assertNotNull("disoob-rcvbuf segment", rest);
+        assertNotNull("discord-media-trickle segment", media);
         assertTrue(gw.contains("-q1+s"));
         assertTrue(gw.contains("-s25+s"));
         assertTrue(gw.contains("-o5+s"));
@@ -152,6 +161,12 @@ public class ServicePlannerTest {
         assertFalse(rest.contains("-d35+s"));
         assertFalse(rest.contains("-At,r,s"));
         assertFalse(rest.contains("-An"));
+        assertTrue(media.contains("-q1+s"));
+        assertTrue(media.contains("-s25+s"));
+        assertTrue(media.contains("-o5+s"));
+        assertTrue(media.contains("--rcvbuf 256:256"));
+        assertFalse(media.contains("--tlsrec"));
+        assertFalse(media.contains("--fake"));
         ServicePlanner.tgVariant = 2;
         String tg = segment(build(), "web.telegram.org");
         assertTrue(tg.contains("-d35+s"));
@@ -180,21 +195,25 @@ public class ServicePlannerTest {
         // gateway WS killed the app although probes went green),
         // then the full-list disoob+rcvbuf group for REST/media.
         // No race pair, no hostfake sibling, no tlsrec rung.
-        assertEquals(2, a.size());
+        assertEquals(3, a.size());
         // Order-insensitive: pick segments by group comment.
-        String gw = null, rest = null;
+        String gw = null, rest = null, media = null;
         for (String seg : a) {
             if (seg.contains("gw-disoob-trickle")) gw = seg;
             if (seg.contains("discord-rest-trickle")) rest = seg;
+            if (seg.contains("discord-media-trickle")) media = seg;
         }
         assertNotNull("gateway-clean-disoob segment present", gw);
         assertNotNull("disoob-rcvbuf segment present", rest);
+        assertNotNull("discord-media-trickle segment present", media);
         assertTrue(gw.contains("-q1+s"));
         assertTrue(gw.contains("-s25+s"));
         assertTrue(gw.contains("-o5+s"));
         assertTrue(gw.contains("--rcvbuf 256:256"));
         assertTrue(rest.contains("-q1+s"));
         assertTrue(rest.contains("--rcvbuf 256:2048"));
+        assertTrue(media.contains("-q1+s"));
+        assertTrue(media.contains("--rcvbuf 256:256"));
         assertFalse(gw.contains("--fake"));
         assertFalse(rest.contains("--fake"));
         assertFalse(gw.contains("--tlsrec"));
@@ -203,6 +222,10 @@ public class ServicePlannerTest {
         assertFalse(rest.contains("--auto-mode"));
         assertFalse(gw.contains("--auto t"));
         assertFalse(rest.contains("--auto t"));
+        assertFalse(media.contains("--fake"));
+        assertFalse(media.contains("--tlsrec"));
+        assertFalse(media.contains("--auto-mode"));
+        assertFalse(media.contains("--auto t"));
     }
 
     @Test public void discordGroupsNoAutoChain() {
@@ -213,7 +236,7 @@ public class ServicePlannerTest {
         ArrayList<String> tokens = build();
         List<String> autos = new ArrayList<>();
         for (int i = 0; i + 1 < tokens.size(); i++) {
-            if ("--hosts".equals(tokens.get(i)) && (tokens.get(i + 1).contains("gateway.discord.gg") || tokens.get(i + 1).contains("discordcdn.com"))) {
+            if ("--hosts".equals(tokens.get(i)) && (tokens.get(i + 1).contains("gateway.discord.gg") || tokens.get(i + 1).contains("discord.com") || tokens.get(i + 1).contains("discordcdn.com"))) {
                 int end = i + 1;
                 while (!"--auto".equals(tokens.get(end))) end++;
                 autos.add(tokens.get(end + 1));
@@ -221,22 +244,28 @@ public class ServicePlannerTest {
                 assertFalse(seg.contains("--auto-mode"));
                 if (seg.contains("gw-disoob-trickle")) {
                     // Gateway split group: host list is the gateway
-                    // only, and rcvbuf must NOT reach the live WS.
+                    // only, pure trickle (96215-proven holder).
+                    assertTrue(seg.contains("--rcvbuf 256:256"));
+                } else if (seg.contains("discord-media-trickle")) {
+                    // Media/CDN hosts: pure trickle (96218 split -
+                    // stalled at recv=2336B under the REST window).
+                    assertFalse(tokens.get(i + 1).contains("gateway.discord.gg"));
+                    assertTrue(tokens.get(i + 1).contains("discordapp.net"));
+                    assertTrue(tokens.get(i + 1).contains("discordcdn.com"));
                     assertTrue(seg.contains("--rcvbuf 256:256"));
                 } else {
-                    // Full Discord host list on the REST/media group.
+                    // REST host list (96218 split).
                     // 96214: gateway host must NOT be in this list.
                     assertFalse(tokens.get(i + 1).contains("gateway.discord.gg"));
                     assertTrue(tokens.get(i + 1).contains("discord.com"));
-                    assertTrue(tokens.get(i + 1).contains("discordapp.net"));
-                    assertTrue(tokens.get(i + 1).contains("discordcdn.com"));
                     assertTrue(seg.contains("--rcvbuf 256:2048"));
                 }
             }
         }
-        assertEquals(2, autos.size());
+        assertEquals(3, autos.size());
         assertEquals("n", autos.get(0));
         assertEquals("n", autos.get(1));
+        assertEquals("n", autos.get(2));
         // Ladder precedes Telegram groups, ipset and catch-all.
         int ladder = indexOfToken(tokens, "gateway.discord.gg");
         assertTrue(ladder < tokens.indexOf("--ipset"));

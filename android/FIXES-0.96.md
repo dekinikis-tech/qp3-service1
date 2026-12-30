@@ -1215,6 +1215,26 @@ single-attempt (desktop only, ~21с вместо ~63с за проверку);
 - Вердикты: Discord живёт в приложении (статус/чат/медиа устойчиво) → виноваты race/сиблинги, лестницу пересобираем поверх r6. Умирает с тем же downstream-срезом → DPI downstream/«честной» пересборки, формы ClientHello бесполезны; следующий кандидат — r6+rcvbuf одной группой.
 - Пробу в тесте не смотреть: Java-пробы Discord ранее расходились с поведением приложения (96089/96096); вердикт — только приложение + BYEDPI-DEBUG (calls группы discord-r6-clean, recv в close-while-waiting).
 
+## 96218 - media hosts split to pure trickle; voice UDP fake 6->1 (96217 journal)
+
+- 96217 journal (startup now 5210ms, was ~80s): REST works -
+  discord.com page HTTP 200/65536B in 1290ms, app flow delivered
+  76KB; gateway held (1 call, no cut lines, one slow round).
+  Media still stalls: media.discordapp.net recv=2336B then
+  silence 77s, c-ams08 discord.media recv=1381B/59s, image probe
+  timeout. Same group, same window as the working REST - the
+  media SNI class is cut harder (larger flight / stricter DPI).
+- User in-app: app tries to connect; voice join fails with
+  "invalid route" (RTC media discovery over UDP not answering).
+- 96218: DISCORD_ALL split - DISCORD_REST (discord.gg/discord.com/
+  discordapp.com, 256:2048, unchanged) and DISCORD_MEDIA
+  (discordapp.net/discord.media/discordcdn.com/discordcdn.net,
+  pure 256:256 trickle, group discord-media-trickle). Voice head
+  groups udp-fake 6 -> 1 (single fake before the real discovery
+  packet; community form, burst of fakes may confuse association).
+- Judge: images load (slowly ok), media lines recv >> 2336B or
+  absent; voice channel connects past "RTC connecting".
+
 ## 96217 - full startup audit: ~80s of dead probes deleted; REST rest=2048
 
 - User demand: full audit, delete everything that hinders. The
