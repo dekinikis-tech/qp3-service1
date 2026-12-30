@@ -617,6 +617,31 @@ jobs:
           curl -s -o /dev/null -w "HOSTSREAL discord HTTP %{http_code} t=%{time_total} " --max-time 20 --socks5-hostname 127.0.0.1:19991 https://discord.com/ >> $R 2>&1 || echo "HOSTSREAL-FAIL" >> $R
           kill $XPID 2>/dev/null || true
           grep -i "lookup discord" lab/xray-hl.log lab/xray-hr.log >> $R 2>&1 || echo "no lookup errors in hosts logs" >> $R
+          echo "--- usque MASQUE tests (socks, H2 then H3):" >> $R
+          curl -sL -o usque.zip https://github.com/Diniboy1123/usque/releases/download/v5.0.0/usque_5.0.0_linux_amd64.zip >> $R 2>&1 || echo "USQUE-DL-FAIL" >> $R
+          unzip -qo usque.zip -d usquebin >> $R 2>&1 || echo "USQUE-UNZIP-FAIL" >> $R
+          ls -la usquebin >> $R 2>&1 || true
+          ./usquebin/usque version >> $R 2>&1 || true
+          timeout 90 ./usquebin/usque -c lab/usque-config.json register >> $R 2>&1 || echo "USQUE-REG-FAIL" >> $R
+          cp config.json lab/usque-config.json 2>/dev/null || true
+          ls -la lab/usque-config.json >> $R 2>&1 || echo "USQUE-NOCONFIG" >> $R
+          ./usquebin/usque -c lab/usque-config.json socks -b 127.0.0.1 -p 19995 --http2 > lab/usque-h2.log 2>&1 &
+          UPID=$!
+          sleep 4
+          kill -0 $UPID 2>/dev/null && echo "usque h2 alive" >> $R || echo "USQUE-H2-DEAD" >> $R
+          curl -s -o /dev/null -w "USQUE-H2 discord HTTP %{http_code} t=%{time_total} " --max-time 25 --socks5-hostname 127.0.0.1:19995 https://discord.com/ >> $R 2>&1 || echo "USQUE-H2-DISCORD-FAIL" >> $R
+          curl -s --max-time 25 --socks5-hostname 127.0.0.1:19995 https://www.cloudflare.com/cdn-cgi/trace > lab/trace-usque.txt 2>>$R || echo "USQUE-H2-TRACE-FAIL" >> $R
+          grep -q "warp=on" lab/trace-usque.txt && echo "USQUE-H2 EGRESS PASS" >> $R || echo "USQUE-H2 EGRESS FAIL" >> $R
+          kill $UPID 2>/dev/null || true
+          sleep 1
+          ./usquebin/usque -c lab/usque-config.json socks -b 127.0.0.1 -p 19995 > lab/usque-h3.log 2>&1 &
+          UPID=$!
+          sleep 4
+          kill -0 $UPID 2>/dev/null && echo "usque h3 alive" >> $R || echo "USQUE-H3-DEAD" >> $R
+          curl -s -o /dev/null -w "USQUE-H3 discord HTTP %{http_code} t=%{time_total} " --max-time 25 --socks5-hostname 127.0.0.1:19995 https://discord.com/ >> $R 2>&1 || echo "USQUE-H3-DISCORD-FAIL" >> $R
+          kill $UPID 2>/dev/null || true
+          tail -n 15 lab/usque-h2.log >> $R 2>&1 || true
+          tail -n 15 lab/usque-h3.log >> $R 2>&1 || true
           echo "--- registration transport variants:" >> $R
           python3 - <<'PYEOF' >> $R 2>&1 || echo "FRONT-FAIL" >> $R
           import base64, json, ssl, socket, uuid
