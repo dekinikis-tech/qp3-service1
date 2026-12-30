@@ -251,6 +251,7 @@ public class ServicePlannerTest {
                     // stalled at recv=2336B under the REST window).
                     assertFalse(tokens.get(i + 1).contains("gateway.discord.gg"));
                     assertTrue(tokens.get(i + 1).contains("discordapp.net"));
+                    assertTrue(tokens.get(i + 1).contains("cdn.discordapp.com"));
                     assertTrue(tokens.get(i + 1).contains("discordcdn.com"));
                     assertTrue(seg.contains("--rcvbuf 256:256"));
                 } else {

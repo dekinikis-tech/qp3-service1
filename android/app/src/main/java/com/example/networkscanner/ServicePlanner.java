@@ -206,7 +206,8 @@ import java.util.*;
     static final String[] DISCORD_REST = {
         "discord.gg", "discord.com", "discordapp.com" };
     static final String[] DISCORD_MEDIA = {
-        "discordapp.net", "discord.media", "discordcdn.com", "discordcdn.net" };
+        "discordapp.net", "discord.media", "cdn.discordapp.com",
+        "discordcdn.com", "discordcdn.net" };
     // 96209 gateway split: 96162 in-app presence worked with the
     // gateway on CLEAN disoob (disorder 1+s split 25 OOB) and no
     // rcvbuf; 96208 put the gateway on disoob+rcvbuf and the app
@@ -338,11 +339,14 @@ import java.util.*;
         // recv=2536B, discord.com after ~31KB), while the gateway
         // trickle held with zero cut lines.
         addGroupRaw(out, DISCORD_GATEWAY, "--comment", "gw-disoob-trickle", "-q1+s", "-s25+s", "-o5+s", "--rcvbuf", "256:256");
+        // 96219: MEDIA group emitted BEFORE REST - cdn.discordapp.com
+        // (attachment CDN) also suffix-matches REST's discordapp.com;
+        // first match wins, so the explicit media entry must come first.
+        addGroupRaw(out, DISCORD_MEDIA, "--comment", "discord-media-trickle", "-q1+s", "-s25+s", "-o5+s", "--rcvbuf", "256:256");
         // 96217: REST rest=2048 (effective window ~4KB) - 256:256
         // starved bootstrap (96216 "dead" verdict), 256:131072
         // bursts after 2049B and the DPI cuts (~2.5KB media).
         addGroupRaw(out, DISCORD_REST, "--comment", "discord-rest-trickle", "-q1+s", "-s25+s", "-o5+s", "--rcvbuf", "256:2048");
-        addGroupRaw(out, DISCORD_MEDIA, "--comment", "discord-media-trickle", "-q1+s", "-s25+s", "-o5+s", "--rcvbuf", "256:256");
         // 96154 ROLLBACK TEST: no dedicated googlevideo group.
         // The original simple planner (d9507b4) carried
         // googlevideo.com inside YOUTUBE under the page-selected

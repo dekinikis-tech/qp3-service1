@@ -1215,6 +1215,25 @@ single-attempt (desktop only, ~21с вместо ~63с за проверку);
 - Вердикты: Discord живёт в приложении (статус/чат/медиа устойчиво) → виноваты race/сиблинги, лестницу пересобираем поверх r6. Умирает с тем же downstream-срезом → DPI downstream/«честной» пересборки, формы ClientHello бесполезны; следующий кандидат — r6+rcvbuf одной группой.
 - Пробу в тесте не смотреть: Java-пробы Discord ранее расходились с поведением приложения (96089/96096); вердикт — только приложение + BYEDPI-DEBUG (calls группы discord-r6-clean, recv в close-while-waiting).
 
+## 96219 - pre-test audit catch: cdn.discordapp.com routed to REST by suffix; media group now first
+
+- Pre-test audit of 96218 found a routing leak: attachment CDN
+  SNI cdn.discordapp.com suffix-matches REST's "discordapp.com"
+  entry, and REST was emitted before MEDIA - attachment images
+  would have ridden the 2048 window (the stalling class) while
+  avatars (media.discordapp.net) got pure trickle. Fixed:
+  "cdn.discordapp.com" added explicitly to DISCORD_MEDIA and the
+  media group is emitted BEFORE the REST group (first match
+  wins; no other overlaps - REST hosts do not suffix-match any
+  media entry and vice versa).
+- Also deleted checkFinalDiscordPath/checkFinalDiscordHome
+  (diagnostic methods whose only callers died with the 96217
+  preview-block removal).
+- Verified in audit: upstream `-a` is --udp-fake (96218's 6->1
+  parse-safe); DISCORD_ALL fully gone; plan shape machine-checked
+  by CI tests (3 trickle groups); brace balance of both edited
+  files; startup path post-96217-deletions has no dangling refs.
+
 ## 96218 - media hosts split to pure trickle; voice UDP fake 6->1 (96217 journal)
 
 - 96217 journal (startup now 5210ms, was ~80s): REST works -

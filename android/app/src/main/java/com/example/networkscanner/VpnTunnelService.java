@@ -625,34 +625,8 @@ import hev.htproxy.TProxyService;
                 if (c != null) c.disconnect(); }
             if (!stopping && current == this && generation == sessionStartId) audit("тест изображений YouTube · вариант " + (strategy + 1) + ": " + outcome + "; тест через локальный HTTP-прокси, не проверка приложения YouTube, QUIC или всего VPN"); }, "dpi-image-check").start();
         }
-    private void checkFinalDiscordPath(String mediaIp, String cdnIp, final int generation) {
-        new Thread(() -> {
-            String[] hosts = {
-                "media.discordapp.net", "cdn.discordapp.com" }; String[] ips = {
-                mediaIp, cdnIp }; for (int i = 0; i < hosts.length; i ++) {
-                if (stopping || generation != sessionStartId) return; if (ips[ i] == null) continue; String name = hosts[ i], ip = ips[ i]; String dns; try {
-                    java.util.List < InetAddress > a = PreviewAuto.dns(name); dns = a.contains(InetAddress.getByName(ip)) ? "выбранный адрес есть" : "выбранного адреса нет"; } catch (Exception e) {
-                    dns = "не проверен"; }
-                String transfer; try {
-                    DiscordMediaAuto.checkTwice(19991, InetAddress.getByName(ip), name); transfer = "2×128 КиБ получены"; } catch (java.net.SocketTimeoutException e) {
-                    transfer = "тайм-аут"; } catch (javax.net.ssl.SSLException e) {
-                    transfer = "ошибка TLS"; } catch (java.io.EOFException e) {
-                    transfer = "обрыв данных"; } catch (Exception e) {
-                    transfer = "ошибка " + e.getClass().getSimpleName(); }
-                if (!stopping && generation == sessionStartId) audit("итоговый Xray→ByeDPI " + name + " (адрес сервера " + ip + "): " + transfer + "; DNS Xray: " + dns + "; до двух последовательных тестов локального прокси, не проверка приложения"); }
-            }, "discord-final-chain-check").start();
-        }
     private void checkStopped() throws IOException {
         if (stopping) throw new IOException("Подключение остановлено");
-        }
-    private void checkFinalDiscordHome(final String ip, final int generation) {
-        new Thread(() -> {
-            if (stopping || generation != sessionStartId) return; String outcome; try {
-                DiscordRestAuto.checkPage(19991, InetAddress.getByName(ip)); outcome = "получены 32 КиБ HTML"; } catch (java.net.SocketTimeoutException e) {
-                outcome = "тайм-аут"; } catch (javax.net.ssl.SSLException e) {
-                outcome = "ошибка TLS"; } catch (Exception e) {
-                outcome = "ошибка " + e.getClass().getSimpleName(); }
-            if (!stopping && generation == sessionStartId) audit("итоговый Xray→ByeDPI discord.com/ (" + ip + "): " + outcome + "; не проверяет браузер или вход в Discord"); }, "discord-home-check").start();
         }
     private java.lang.Process startDpi(java.util.ArrayList < String > cmd) throws IOException {
         lastDpiCmd = new java.util.ArrayList < String > (cmd);
