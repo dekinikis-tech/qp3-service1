@@ -42,8 +42,12 @@ class Balancer {
     @Synchronized
     fun domainsForDc(dc: Int): List<String> {
         val now = System.nanoTime() / 1_000_000
-        val fresh = domains.filter { now - (failedAt[dc to it] ?: 0L) > 90_000L }
-        val stale = domains.filter { now - (failedAt[dc to it] ?: 0L) <= 90_000L }
+        // Never-failed domains are fresh by definition: defaulting them
+        // to timestamp 0 made every domain "stale" while the machine
+        // uptime was under the 90s cooldown (fresh CI runners), which
+        // shuffled the demoted domain back to the front at random.
+        val fresh = domains.filter { val t = failedAt[dc to it]; t == null || now - t > 90_000L }
+        val stale = domains.filter { val t = failedAt[dc to it]; t != null && now - t <= 90_000L }
         val current = dcToDomain[dc]
         val out = ArrayList<String>()
         if (current != null && current in fresh) out.add(current)
