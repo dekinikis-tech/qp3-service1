@@ -313,7 +313,14 @@ import java.util.*;
         // 96219: MEDIA group emitted BEFORE REST - cdn.discordapp.com
         // (attachment CDN) also suffix-matches REST's discordapp.com;
         // first match wins, so the explicit media entry must come first.
-        addGroupRaw(out, DISCORD_MEDIA, "--comment", "discord-media-trickle", "-q1+s", "-s25+s", "-o5+s", "--rcvbuf", "256:256");
+        // 96225: media restore 256 -> 1024. 96224 journal: pure
+        // 256:256 starves bulk bodies (image probe timeout, media
+        // hosts stuck) with NO cut lines, while the gateway on the
+        // identical form passed a 16728B milestone - the form is
+        // DPI-safe, the window is throughput-fatal for media
+        // payloads. Init stays 256; only the post-2049B restore
+        // widens (still 2x below REST's proven 2048).
+        addGroupRaw(out, DISCORD_MEDIA, "--comment", "discord-media-trickle", "-q1+s", "-s25+s", "-o5+s", "--rcvbuf", "256:1024");
         // 96217: REST rest=2048 (effective window ~4KB) - 256:256
         // starved bootstrap (96216 "dead" verdict), 256:131072
         // bursts after 2049B and the DPI cuts (~2.5KB media).

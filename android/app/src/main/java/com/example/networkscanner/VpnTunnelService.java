@@ -768,7 +768,7 @@ import hev.htproxy.TProxyService;
             // indices poisoned gateway routing in 96213); delete
             // the leftover file once, planner no longer writes it.
             new File(getFilesDir(), "hostcache.txt").delete();
-            audit("Discord: шлюз/media — disoob + rcvbuf 256:256, REST — disoob + rcvbuf 256:2048 (trickle); Java-подбор Discord пропущен");
+            audit("Discord: шлюз — disoob + rcvbuf 256:256, media — disoob + rcvbuf 256:1024, REST — disoob + rcvbuf 256:2048 (trickle); Java-подбор Discord пропущен");
             }
         final int[] tgVariant = { ServicePlanner.tgVariant };
         final int[] yiVariant = { ServicePlanner.youtubeiMethod };

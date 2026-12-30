@@ -118,7 +118,7 @@ public class ServicePlannerTest {
         assertTrue(media.contains("-q1+s"));
         assertTrue(gw.contains("--rcvbuf 256:256"));
         assertTrue(rest.contains("--rcvbuf 256:2048"));
-        assertTrue(media.contains("--rcvbuf 256:256"));
+        assertTrue(media.contains("--rcvbuf 256:1024"));
         assertFalse(gw.contains("--tlsrec"));
         assertFalse(rest.contains("--tlsrec"));
         assertFalse(media.contains("--tlsrec"));
@@ -164,7 +164,7 @@ public class ServicePlannerTest {
         assertTrue(media.contains("-q1+s"));
         assertTrue(media.contains("-s25+s"));
         assertTrue(media.contains("-o5+s"));
-        assertTrue(media.contains("--rcvbuf 256:256"));
+        assertTrue(media.contains("--rcvbuf 256:1024"));
         assertFalse(media.contains("--tlsrec"));
         assertFalse(media.contains("--fake"));
         ServicePlanner.tgVariant = 2;
@@ -213,7 +213,7 @@ public class ServicePlannerTest {
         assertTrue(rest.contains("-q1+s"));
         assertTrue(rest.contains("--rcvbuf 256:2048"));
         assertTrue(media.contains("-q1+s"));
-        assertTrue(media.contains("--rcvbuf 256:256"));
+        assertTrue(media.contains("--rcvbuf 256:1024"));
         assertFalse(gw.contains("--fake"));
         assertFalse(rest.contains("--fake"));
         assertFalse(gw.contains("--tlsrec"));

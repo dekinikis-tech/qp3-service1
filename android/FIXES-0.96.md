@@ -1215,6 +1215,28 @@ single-attempt (desktop only, ~21с вместо ~63с за проверку);
 - Вердикты: Discord живёт в приложении (статус/чат/медиа устойчиво) → виноваты race/сиблинги, лестницу пересобираем поверх r6. Умирает с тем же downstream-срезом → DPI downstream/«честной» пересборки, формы ClientHello бесполезны; следующий кандидат — r6+rcvbuf одной группой.
 - Пробу в тесте не смотреть: Java-пробы Discord ранее расходились с поведением приложения (96089/96096); вердикт — только приложение + BYEDPI-DEBUG (calls группы discord-r6-clean, recv в close-while-waiting).
 
+## 96225 - media rcvbuf 256:256 -> 256:1024 (96224 journal: starvation, not a cut)
+
+- 96224 device journal read: startup 5052ms; gateway held
+  (flow milestone gateway.discord.gg@16728B, zero cut lines);
+  REST page probe HTTP200/65536B/1342ms; but the Discord image
+  probe timed out and media.discordapp.net / discord.media
+  stuck with NO cut lines at all. Pure 256:256 is DPI-safe
+  (gateway proves the form) but throughput-fatal for bulk
+  media bodies - flows die by timeout, not by flag. User
+  verdict: Discord fully dead in-app (history/images).
+- Media restore widened to 1024 (init still 256 until the
+  fork's 2049B switch point; still half of REST's proven
+  2048). Gateway stays pure 256:256, REST stays 256:2048.
+  If media now stalls at a fixed ~2-4KB recv, the DPI flags
+  the wider window and the next step down is 512.
+- Same journal: TG DC ipset group g8=0 calls - Xray hands
+  byedpi SOCKS domains, so the IP-literal ipset never
+  matches and DC flows ride the tlsrec catchall. Noted;
+  bridge dials separately, no change this round.
+- Tests updated (3 media rcvbuf asserts); startup audit line
+  updated to the three real windows.
+
 ## 96224 - audit round 3: inert Discord walk and orphan methods deleted
 
 - verifyAdaptiveFinal still carried the whole pre-pin Discord
