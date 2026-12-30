@@ -56,6 +56,17 @@ def main():
     req(any("ic_stat_vpn" in n for n in names), "contains ic_stat_vpn drawable")
     req(any("ic_launcher" in n for n in names), "contains ic_launcher drawable")
 
+    if expect_native:
+        # MASQUE relay (usque) is staged by CI with continue-on-error: its
+        # absence degrades Discord to the WireGuard relay, so warn only.
+        if "lib/arm64-v8a/libusque.so" in names:
+            print("PASS contains lib/arm64-v8a/libusque.so (MASQUE relay)")
+        else:
+            print("WARN no libusque.so (MASQUE unavailable, WireGuard fallback)")
+        if "assets/masque-config.json" in names:
+            print("PASS contains assets/masque-config.json (MASQUE account)")
+        else:
+            print("WARN no assets/masque-config.json (MASQUE unavailable, WireGuard fallback)")
     compressed = [lib for lib in sorted(REQUIRED_LIBS)
                   if lib in infos and infos[lib].compress_type != zipfile.ZIP_STORED]
     if compressed:
