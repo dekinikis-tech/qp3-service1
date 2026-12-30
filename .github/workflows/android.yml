@@ -156,6 +156,15 @@ jobs:
           printf 'y\n' | (cd usque-reg && timeout 90 "../$BIN" register)
           cp usque-reg/config.json app/src/main/assets/masque-config.json
           ls -la app/src/main/assets/masque-config.json
+          python3 - <<'PYEOF'
+          import json
+          p = 'app/src/main/assets/masque-config.json'
+          c = json.load(open(p))
+          if not c.get('endpoint_h2_v6') and c.get('endpoint_v6'):
+              c['endpoint_h2_v6'] = c['endpoint_v6']
+              json.dump(c, open(p, 'w'))
+              print('endpoint_h2_v6 patched from endpoint_v6:', c['endpoint_h2_v6'])
+          PYEOF
           echo "::notice::usque MASQUE client and embedded account ready"
       - name: Assemble debug APK
         run: |

@@ -38,15 +38,26 @@ import hev.htproxy.TProxyService;
     // innocuous SNIs); a proven variant is locked for the session.
     // Rotation only restarts the usque subprocess - the YouTube
     // engine path is untouched.
+    // 96199: all four IPv4 variants failed the probe on the phone;
+    // warp-lab rejected every alternate IPv4 endpoint (key pin) and
+    // --insecure got HTTP 400 - 162.159.198.2 is the only pinned
+    // MASQUE endpoint and the carrier blackholes it. The IPv6
+    // endpoint (2606:4700:103::2) leads the rotation now: the lab
+    // cannot test it (no v6 route in the datacenter), the phone
+    // has global IPv6; without a v6 route usque errors fast and the
+    // probe rotates on as usual.
     private static final String[][] MASQUE_VARIANT_ARGS = {
+        {"--ipv6"},
+        {"--http2", "--ipv6", "-s", "www.cloudflare.com"},
         {"--http2", "-s", "www.cloudflare.com"},
         {"-s", "www.cloudflare.com"},
         {"--http2", "-s", "cloudflareaccess.com"},
         {"-s", "cloudflareaccess.com"},
         };
     private static final String[] MASQUE_VARIANT_NAMES = {
-        "H2, SNI www.cloudflare.com", "H3, SNI www.cloudflare.com",
-        "H2, SNI cloudflareaccess.com", "H3, SNI cloudflareaccess.com",
+        "H3 IPv6", "H2 IPv6, SNI www.cloudflare.com",
+        "H2 IPv4, SNI www.cloudflare.com", "H3 IPv4, SNI www.cloudflare.com",
+        "H2 IPv4, SNI cloudflareaccess.com", "H3 IPv4, SNI cloudflareaccess.com",
         };
     private volatile int masqueVariant = 0;
     private volatile long masqueStartedAt = 0;
@@ -707,7 +718,7 @@ import hev.htproxy.TProxyService;
             java.util.ArrayList<String> cmd = new java.util.ArrayList<>(java.util.Arrays.asList(exe.getAbsolutePath(), "-c", cfg.getAbsolutePath(), "socks", "-b", "127.0.0.1", "-p", "19994"));
             cmd.addAll(java.util.Arrays.asList(MASQUE_VARIANT_ARGS[masqueVariant % MASQUE_VARIANT_ARGS.length]));
             masqueProc = new ProcessBuilder(cmd)
-                .redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.to(ulog())).start();
+                .redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.appendTo(ulog())).start();
             masqueStartedAt = System.currentTimeMillis();
             masqueLastProbeAt = 0;
             audit("MASQUE (usque): SOCKS 127.0.0.1:19994 запущен (" + MASQUE_VARIANT_NAMES[masqueVariant % MASQUE_VARIANT_NAMES.length] + ")");
