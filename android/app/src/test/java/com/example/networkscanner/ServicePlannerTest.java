@@ -294,10 +294,15 @@ public class ServicePlannerTest {
         int gw = indexOfToken(tokens, "gateway.discord.gg");
         assertTrue(yt >= 0 && dc >= 0 && gw >= 0);
         assertFalse(tokens.get(yt).contains("youtubei"));
-        // 96164: gateway and CDN hosts share the single ladder
-        // host list (same token on every rung).
-        assertEquals(tokens.get(dc), tokens.get(gw));
-        assertTrue(tokens.get(gw).contains("discordcdn.com"));
+        // 96209 split: the gateway host rides its OWN clean-disoob
+        // group (first gateway token = ":gateway.discord.gg" only),
+        // emitted BEFORE the full-list disoob+rcvbuf group that
+        // carries discordcdn.com (and gateway.discord.gg again).
+        assertTrue(tokens.get(gw).contains("gateway.discord.gg"));
+        assertFalse(tokens.get(gw).contains("discordcdn.com"));
+        assertTrue(tokens.get(dc).contains("discordcdn.com"));
+        assertTrue(tokens.get(dc).contains("gateway.discord.gg"));
+        assertTrue(gw < dc);
         assertTrue(gw < tokens.indexOf("--ipset"));
     }
 
