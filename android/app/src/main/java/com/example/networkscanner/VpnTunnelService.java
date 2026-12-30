@@ -29,6 +29,29 @@ import hev.htproxy.TProxyService;
     private ParcelFileDescriptor tun;
     private java.lang.Process core, bypass, masqueProc;
     private volatile boolean masqueMode = false;
+    // MASQUE transport rotation (96197 phone journal: usque hung at
+    // "Establishing MASQUE connection" with the stock SNI
+    // consumer-masque.cloudflareclient.com; warp-lab proved the
+    // endpoint accepts arbitrary SNI - routing is by IP and the cert
+    // is key-pinned client-side). Until one SOCKS probe through usque
+    // succeeds, the monitor rotates variants (H2/TCP443 vs H3/QUIC,
+    // innocuous SNIs); a proven variant is locked for the session.
+    // Rotation only restarts the usque subprocess - the YouTube
+    // engine path is untouched.
+    private static final String[][] MASQUE_VARIANT_ARGS = {
+        {"--http2", "-s", "www.cloudflare.com"},
+        {"-s", "www.cloudflare.com"},
+        {"--http2", "-s", "cloudflareaccess.com"},
+        {"-s", "cloudflareaccess.com"},
+        };
+    private static final String[] MASQUE_VARIANT_NAMES = {
+        "H2, SNI www.cloudflare.com", "H3, SNI www.cloudflare.com",
+        "H2, SNI cloudflareaccess.com", "H3, SNI cloudflareaccess.com",
+        };
+    private volatile int masqueVariant = 0;
+    private volatile long masqueStartedAt = 0;
+    private volatile long masqueLastProbeAt = 0;
+    private volatile boolean masqueLocked = false;
     private volatile java.util.ArrayList < String > lastDpiCmd;
     private volatile int engineRestarts;
     private org.flowseal.tgwsproxy.proxy.ScoutBridge telegramBridge;
@@ -513,6 +536,8 @@ import hev.htproxy.TProxyService;
             dpiStrategy = Math.max(0, Math.min(6, intent.getIntExtra("dpi_strategy", 0)));
             xrayDnsMode = dpiMode || intent.getBooleanExtra("dns_xray", true);
             masqueMode = intent.getBooleanExtra("masque", false);
+            masqueVariant = 0;
+            masqueLocked = false;
             active = true;
             current = this;
             stopping = false;
@@ -640,6 +665,35 @@ import hev.htproxy.TProxyService;
             core = new ProcessBuilder(exe.getAbsolutePath(), "run", "-c", config().getAbsolutePath()).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.to(xlog())).start();
             }
         }
+    private void stopMasqueProc() {
+        if (masqueProc != null) {
+            try {
+                ProcessTermination.stop(masqueProc, 1000); } catch (Exception ignored) {
+                }
+            masqueProc = null;
+            }
+        }
+    // One SOCKS5 CONNECT through usque to a neutral host (93.184.216.34
+    // is example.com): proves the MASQUE tunnel itself is up. usque
+    // queues connections while establishing, so a blackholed dial
+    // surfaces here as a timeout, not an error.
+    private boolean probeMasque() {
+        try (java.net.Socket s = new java.net.Socket()) {
+            s.connect(new java.net.InetSocketAddress("127.0.0.1", 19994), 2000);
+            s.setSoTimeout(6000);
+            java.io.OutputStream out = s.getOutputStream();
+            java.io.InputStream in = s.getInputStream();
+            out.write(new byte[]{5, 1, 0});
+            out.flush();
+            if (in.read() != 5) return false;
+            in.read();
+            out.write(new byte[]{5, 1, 0, 1, 93, (byte) 184, (byte) 216, 34, 0, 80});
+            out.flush();
+            return in.read() == 5 && in.read() == 0;
+            } catch (Exception e) {
+                return false;
+                }
+        }
     private void startMasque() {
         if (!masqueMode) return;
         try {
@@ -650,9 +704,13 @@ import hev.htproxy.TProxyService;
                 audit("MASQUE: бинарь usque или конфиг отсутствуют — релей недоступен");
                 return;
                 }
-            masqueProc = new ProcessBuilder(exe.getAbsolutePath(), "-c", cfg.getAbsolutePath(), "socks", "-b", "127.0.0.1", "-p", "19994", "--http2")
+            java.util.ArrayList<String> cmd = new java.util.ArrayList<>(java.util.Arrays.asList(exe.getAbsolutePath(), "-c", cfg.getAbsolutePath(), "socks", "-b", "127.0.0.1", "-p", "19994"));
+            cmd.addAll(java.util.Arrays.asList(MASQUE_VARIANT_ARGS[masqueVariant % MASQUE_VARIANT_ARGS.length]));
+            masqueProc = new ProcessBuilder(cmd)
                 .redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.to(ulog())).start();
-            audit("MASQUE (usque): SOCKS 127.0.0.1:19994 запущен (HTTP/2, TCP/443)");
+            masqueStartedAt = System.currentTimeMillis();
+            masqueLastProbeAt = 0;
+            audit("MASQUE (usque): SOCKS 127.0.0.1:19994 запущен (" + MASQUE_VARIANT_NAMES[masqueVariant % MASQUE_VARIANT_NAMES.length] + ")");
             } catch (Exception e) {
                 audit("MASQUE (usque): запуск не удался (" + e + ")");
                 }
@@ -3179,7 +3237,25 @@ import hev.htproxy.TProxyService;
                     boolean coreRestarted = dpiMode && tryRestartCore();
                     if (!coreRestarted) throw new IOException(dpiMode ? "Экстренный режим остановился" : "Туннель или Xray остановился");
                     }
-                if (masqueMode && (masqueProc == null || !masqueProc.isAlive())) startMasque();
+                if (masqueMode) {
+                    if (masqueProc == null || !masqueProc.isAlive()) {
+                        startMasque();
+                        } else if (!masqueLocked) {
+                        long nowMs = System.currentTimeMillis();
+                        if (nowMs - masqueStartedAt > 20000 && nowMs - masqueLastProbeAt > 15000) {
+                            masqueLastProbeAt = nowMs;
+                            if (probeMasque()) {
+                                masqueLocked = true;
+                                audit("MASQUE (usque): вариант подтверждён пробой через SOCKS: " + MASQUE_VARIANT_NAMES[masqueVariant % MASQUE_VARIANT_NAMES.length]);
+                                } else {
+                                audit("MASQUE (usque): вариант не подключился за 20с (" + MASQUE_VARIANT_NAMES[masqueVariant % MASQUE_VARIANT_NAMES.length] + "), пробую следующий");
+                                masqueVariant++;
+                                stopMasqueProc();
+                                startMasque();
+                                }
+                            }
+                        }
+                    }
                 if (dpiMode && ++monitorTick % 12 == 0 && !stopping) {
                     // Periodic diagnostic tails (96070): the device
                     // journals kept being copied mid-session before the
@@ -3284,11 +3360,7 @@ import hev.htproxy.TProxyService;
                             ProcessTermination.stop(core, 1000); } catch (Exception ignored) {
                             }
                         core = null; }
-                    if (masqueProc != null) {
-                        try {
-                            ProcessTermination.stop(masqueProc, 1000); } catch (Exception ignored) {
-                            }
-                        masqueProc = null; }
+                    stopMasqueProc();
                     if (bypass != null) {
                         try {
                             ProcessTermination.stop(bypass, 1000); } catch (Exception ignored) {
