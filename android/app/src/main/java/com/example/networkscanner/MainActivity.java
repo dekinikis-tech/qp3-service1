@@ -412,13 +412,6 @@ public class MainActivity extends Activity {
         ScanService.progress(s, 0, 0, ok);
         ui.post(() -> status.setText(s));
         }
-    int val(EditText e, int def, int min, int max) {
-        try {
-            return Math.max(min, Math.min(max, Integer.parseInt(e.getText().toString())));
-            } catch (Exception x) {
-            return def;
-            }
-        }
     void showStored() {
         for (String link : loadBase()) {
             try {
@@ -2093,7 +2086,7 @@ public class MainActivity extends Activity {
             File f = new File(getCacheDir(), "vpn-config.json");
             boolean masque = false;
             if (warp != null) {
-                try { masque = applyWarp(cfg, warp); if (!masque) { warp = null; warpErr = "тест движка B2 (релей выключен)"; } } catch (Exception e) { warp = null; warpErr = e.toString(); }
+                try { masque = applyWarp(cfg, warp); if (!masque) { warp = null; if (RELAY_ENABLED) warpErr = "тест движка B2 (релей выключен)"; } } catch (Exception e) { warp = null; warpErr = e.toString(); }
                 }
             journal(warp != null ? "WARP: релей Discord включён (Cloudflare); YouTube прежним путём" : warpErr != null ? "WARP: релей недоступен (" + warpErr + "), Discord через движок" : RELAY_ENABLED ? "WARP: регистрация релея в фоне, Discord пока через движок" : "WARP: релей выключен, Discord через движок");
             try(FileOutputStream out = new FileOutputStream(f)) {
@@ -2104,7 +2097,7 @@ public class MainActivity extends Activity {
             VpnTunnelService.state = "Подключение…";
             VpnTunnelService.detail = "Запускаю локальный обход DPI";
             vpnRequestPending = true;
-            startForegroundService(new Intent(this, VpnTunnelService.class).setAction(VpnTunnelService.START).putExtra("dpi_mode", true).putExtra("scout_profile", selectedEmergencyProfile).putExtra("skip_tg_startup", prefs.getBoolean("skip_tg_startup", false)).putExtra("check_instagram", prefs.getBoolean("check_instagram", true)).putExtra("dpi_strategy", prefs.getInt("dpi_strategy", 1)).putExtra("dpi_preview_fix", prefs.getBoolean("dpi_preview_fix", true)).putExtra("dpi_discord_fix", prefs.getBoolean("dpi_discord_fix", true)).putExtra("dns_xray", true).putExtra("masque", masque));
+            startForegroundService(new Intent(this, VpnTunnelService.class).setAction(VpnTunnelService.START).putExtra("dpi_mode", true).putExtra("scout_profile", selectedEmergencyProfile).putExtra("dpi_strategy", prefs.getInt("dpi_strategy", 1)).putExtra("dpi_preview_fix", prefs.getBoolean("dpi_preview_fix", true)).putExtra("dpi_discord_fix", prefs.getBoolean("dpi_discord_fix", true)).putExtra("dns_xray", true).putExtra("masque", masque));
             ui.postDelayed(() -> {
                 vpnRequestPending = false; if (!VpnTunnelService.active && VpnTunnelService.state.equals("Подключение…") && "LOCAL_DPI".equals(VpnTunnelService.selectedKey)) {
                     VpnTunnelService.state = "Ошибка VPN"; VpnTunnelService.selectedKey = ""; VpnTunnelService.detail = "Экстренный режим не запустился"; new File(getCacheDir(), "vpn-config.json").delete(); }
@@ -2223,7 +2216,7 @@ public class MainActivity extends Activity {
                     VpnTunnelService.state = "Подключение…";
                     VpnTunnelService.detail = "Запускаю локальный обход DPI с релеем";
                     vpnRequestPending = true;
-                    startForegroundService(new Intent(MainActivity.this, VpnTunnelService.class).setAction(VpnTunnelService.START).putExtra("dpi_mode", true).putExtra("scout_profile", selectedEmergencyProfile).putExtra("skip_tg_startup", prefs.getBoolean("skip_tg_startup", false)).putExtra("check_instagram", prefs.getBoolean("check_instagram", true)).putExtra("dpi_strategy", prefs.getInt("dpi_strategy", 1)).putExtra("dpi_preview_fix", prefs.getBoolean("dpi_preview_fix", true)).putExtra("dpi_discord_fix", prefs.getBoolean("dpi_discord_fix", true)).putExtra("dns_xray", true).putExtra("masque", masque));
+                    startForegroundService(new Intent(MainActivity.this, VpnTunnelService.class).setAction(VpnTunnelService.START).putExtra("dpi_mode", true).putExtra("scout_profile", selectedEmergencyProfile).putExtra("dpi_strategy", prefs.getInt("dpi_strategy", 1)).putExtra("dpi_preview_fix", prefs.getBoolean("dpi_preview_fix", true)).putExtra("dpi_discord_fix", prefs.getBoolean("dpi_discord_fix", true)).putExtra("dns_xray", true).putExtra("masque", masque));
                     journal("WARP: релей Discord включён (Cloudflare); YouTube прежним путём");
                     ui.postDelayed(() -> {
                         vpnRequestPending = false; if (!VpnTunnelService.active && VpnTunnelService.state.equals("Подключение…") && "LOCAL_DPI".equals(VpnTunnelService.selectedKey)) {

@@ -1215,6 +1215,35 @@ single-attempt (desktop only, ~21с вместо ~63с за проверку);
 - Вердикты: Discord живёт в приложении (статус/чат/медиа устойчиво) → виноваты race/сиблинги, лестницу пересобираем поверх r6. Умирает с тем же downstream-срезом → DPI downstream/«честной» пересборки, формы ClientHello бесполезны; следующий кандидат — r6+rcvbuf одной группой.
 - Пробу в тесте не смотреть: Java-пробы Discord ранее расходились с поведением приложения (96089/96096); вердикт — только приложение + BYEDPI-DEBUG (calls группы discord-r6-clean, recv в close-while-waiting).
 
+## 96224 - audit round 3: inert Discord walk and orphan methods deleted
+
+- verifyAdaptiveFinal still carried the whole pre-pin Discord
+  gateway walk behind discordPinned=true: gwOrder build, the
+  64-line variant loop and both !discordPinned media blocks
+  (incl. the matrix walk) never executed. Deleted (~165 lines).
+  gw* state vars keep their pinned initial values, so the
+  downstream inert conditionals and the {y, d=false} return
+  behave byte-identically (YouTube side untouched).
+- Orphan sweep after block deletion: gatewayFinalOk,
+  wsSustainedOk, discordSustainedOk/Bytes, discordMediaOk/
+  Bytes, mediaIpBytes, youtubeiFinalOk, diagnoseImageHost,
+  ipv4All, nextGatewayVariant - zero callers package-wide,
+  deleted. Voice-trace subsystem was inert too (starter never
+  called): fields, reader, shutdown flush/cleanup and
+  VoiceTraceCounts.java deleted (dpiLog() stays, engine log).
+- `if (false && ...)` Telegram startup block deleted with
+  TelegramDiagnostic.java. skipTgStartup/checkInstagram were
+  force-set in dpiMode and read only by one audit line: fields,
+  both intent extras and the audit clauses removed - the
+  startup line no longer claims checks that cannot run.
+- ServicePlanner: addVariantGroup + withRcvbuf had no callers
+  (plan emits trickle groups directly) - deleted; variant
+  statics stay (tests pin them as inert). MainActivity: unused
+  val() helper deleted. finishEmergency journal nit fixed
+  (cached-WARP line no longer double-negatives when relay off).
+- No behavior change: every deleted block was unreachable or
+  constant-false under the pinned plan.
+
 ## 96223 - button audit: tiles tappable, recheck state follows the tunnel
 
 - Full button audit (every setOnClickListener traced to its

@@ -158,27 +158,6 @@ import java.util.*;
     // mid-stream on discord.com/media under the old pinned method,
     // so the final-chain walk now governs every Discord host with
     // the variant it proves (sustained WS + sustained page bytes).
-    static void addVariantGroup(ArrayList < String > out, String[] hosts, int variant) {
-        if (variant == 1) addGroup(out, hosts, 8);
-        else if (variant == 2) addFakedsplitGroup(out, hosts, "2:3-12");
-        else if (variant == 3) addGroupRaw(out, hosts, "-q1+s", "-s25+s", "-o5+s", "--rcvbuf", "256:131072");
-        else if (variant == 4) addHostfakeGroup(out, hosts, "2:3-12");
-        // 96157: old light candidates from DiscordMediaAuto.flags
-        // (0.65-era separate selection): probes pass with small
-        // hellos while the app (large hellos) stays dead under
-        // every heavy variant - these were never in the walk.
-        else if (variant == 5) addGroupRaw(out, hosts, "--oob", "1", "--tlsrec", "-5+se");
-        else if (variant == 6) addGroupRaw(out, hosts, "--disorder", "1");
-        else if (variant == 7) addGroupRaw(out, hosts, "--oob", "1", "--disorder", "1", "--tlsrec", "1+s");
-        // 96159: clean cascade + rcvbuf (return-path segmentation
-        // candidate for media, whose body stalls at ~1.6KB).
-        else if (variant == 8) addGroupRaw(out, hosts, withRcvbuf(CASCADE_CLEAN));
-        // 96163: hostfake delta 1 (youtubei-style): fake hello
-        // with decoy SNI spans the real SNI for the DPI, real
-        // hello follows; youtubei app flows live on exactly this.
-        else if (variant == 11) addHostfakeGroup(out, hosts, "1:3-12");
-        else addGroupRaw(out, hosts, CASCADE_CLEAN);
-        }
     // 96217: the 96164 in-engine race ladder (addDiscordLadder) was deleted
     // 96209: host coverage is NOT the gap - upstream host_cmp
     // (mpool.c, CMP_HOST) matches by suffix on a label boundary,
@@ -227,12 +206,6 @@ import java.util.*;
     // Flags + userspace-wssize rcvbuf appended (96112): the fork
     // validates the initial window b in [256, 1048576] and the
     // restore value <= 4194304 (handler disassembly, 96110).
-    static String[] withRcvbuf(String[] flags) {
-        String[] out = java.util.Arrays.copyOf(flags, flags.length + 2);
-        out[flags.length] = "--rcvbuf";
-        out[flags.length + 1] = "256:131072";
-        return out;
-        }
     static void addGroupRaw(ArrayList < String > out, String[] hosts, String... flags) {
         out.add("--hosts");
         out.add(":" + String.join(" ", hosts));

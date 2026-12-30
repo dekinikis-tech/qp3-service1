@@ -15,8 +15,6 @@ import hev.htproxy.TProxyService;
     public static volatile long lastStopAt = 0;
     public static volatile VpnTunnelService current = null;
     private volatile int selectedProfile = - 1;
-    private volatile boolean skipTgStartup = false;
-    private volatile boolean checkInstagram = true;
     private volatile boolean stopping = false;
     private volatile boolean xrayDnsMode = true;
     private volatile boolean dpiMode = false;
@@ -214,57 +212,6 @@ import hev.htproxy.TProxyService;
                 } catch (Exception ignored) {
                 }
             }
-        }
-    private final Object voiceTraceLock = new Object();
-    private VoiceTraceCounts voiceTraceCounts;
-    private long voiceTraceOffset;
-    private String voiceTraceLast = "";
-    private void readVoiceTrace() {
-        synchronized (voiceTraceLock) {
-            if (voiceTraceCounts == null) return;
-            File f = dpiLog();
-            try(RandomAccessFile r = new RandomAccessFile(f, "r")) {
-                if (r.length() < voiceTraceOffset) voiceTraceOffset = 0;
-                if (r.length() - voiceTraceOffset > 1048576) voiceTraceOffset = Math.max(0, r.length() - 1048576);
-                r.seek(voiceTraceOffset);
-                String line;
-                while (true) {
-                    long start = r.getFilePointer();
-                    line = r.readLine();
-                    if (line == null) break;
-                    long end = r.getFilePointer();
-                    r.seek(end - 1);
-                    int last = r.read();
-                    if (last != '\n') {
-                        r.seek(start);
-                        break;
-                        }
-                    voiceTraceCounts.accept(line);
-                    voiceTraceOffset = end;
-                    r.seek(end);
-                    }
-                } catch (IOException ignored) {
-                }
-            String summary = voiceTraceCounts.summary();
-            if (!summary.equals(voiceTraceLast)) {
-                voiceTraceLast = summary;
-                audit("диагностика UDP (не обязательно Discord): " + summary + "; форматы и порты ограничены, голос не проверен");
-                }
-            }
-        }
-    private void startVoiceTrace(final int generation) {
-        synchronized (voiceTraceLock) {
-            voiceTraceCounts = new VoiceTraceCounts();
-            voiceTraceOffset = 0;
-            voiceTraceLast = "";
-            }
-        new Thread(() -> {
-            while (!stopping && current == this && generation == sessionStartId) {
-                readVoiceTrace(); try {
-                    Thread.sleep(4000); } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt(); return; }
-                }
-            }, "voice-counters").start();
         }
     private File dpiLog() {
         return new File(getCacheDir(), "dpi-engine.log");
@@ -545,12 +492,6 @@ import hev.htproxy.TProxyService;
             dpiMode = intent.getBooleanExtra("dpi_mode", false);
             selectedProfile = intent.getIntExtra("scout_profile", - 1);
             if (selectedProfile < - 1 || selectedProfile >= ScoutProfiles.FLAGS.length) selectedProfile = - 1;
-            skipTgStartup = intent.getBooleanExtra("skip_tg_startup", false);
-            checkInstagram = intent.getBooleanExtra("check_instagram", true);
-            if (dpiMode) {
-                skipTgStartup = true;
-                checkInstagram = false;
-                }
             dpiPreviewFix = intent.getBooleanExtra("dpi_preview_fix", false);
             dpiDiscordFix = intent.getBooleanExtra("dpi_discord_fix", false);
             dpiStrategy = Math.max(0, Math.min(6, intent.getIntExtra("dpi_strategy", 0)));
@@ -607,23 +548,6 @@ import hev.htproxy.TProxyService;
             ((NotificationManager) getSystemService(NOTIFICATION_SERVICE)).notify(105, notification());
             } catch (Exception ignored) {
             }
-        }
-    private void diagnoseImageHost(final int generation, final int strategy) {
-        new Thread(() -> {
-            if (stopping || current != this || generation != sessionStartId) return; long start = SystemClock.elapsedRealtime(); String phase = "ответ HTTPS", outcome; HttpURLConnection c = null; try {
-                URL url = new URL("https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg"); c = (HttpURLConnection) url.openConnection(new java.net.Proxy(java.net.Proxy.Type.HTTP, new InetSocketAddress("127.0.0.1", 19992))); c.setConnectTimeout(7000); c.setReadTimeout(7000); c.setInstanceFollowRedirects(false); c.setRequestProperty("Range", "bytes=0-16383"); c.setRequestProperty("Cache-Control", "no-cache"); int code = c.getResponseCode(); String type = c.getContentType(); long headers = SystemClock.elapsedRealtime() - start; if ((code == 200 || code == 206) && type != null && type.toLowerCase(java.util.Locale.ROOT).startsWith("image/")) {
-                    phase = "чтение изображения"; int count = 0; try(InputStream in = c.getInputStream()) {
-                        byte[] buf = new byte[ 4096]; int n; while (count < 16384 && (n = in.read(buf, 0, Math.min(buf.length, 16384 - count))) > 0) {
-                            count += n; if (stopping || generation != sessionStartId) return; }
-                        }
-                    outcome = count > 0 ? "HTTP " + code + ", заголовки " + headers + " мс, получено " + count + " байт за " + (SystemClock.elapsedRealtime() - start) + " мс" : "HTTP " + code + ", изображение пустое"; } else outcome = "HTTP " + code + ", " + (type != null && type.toLowerCase(java.util.Locale.ROOT).startsWith("text/html") ? "получена HTML-страница" : "ответ не является изображением") + ", " + headers + " мс"; } catch (java.net.SocketTimeoutException e) {
-                outcome = "тайм-аут: " + phase + ", прошло " + (SystemClock.elapsedRealtime() - start) + " мс"; } catch (javax.net.ssl.SSLException e) {
-                outcome = "ошибка TLS: " + phase; } catch (java.net.ConnectException e) {
-                outcome = "ошибка соединения с локальным прокси"; } catch (IOException e) {
-                outcome = "ошибка ввода-вывода: " + phase; } catch (Exception e) {
-                outcome = "ошибка диагностики (" + e.getClass().getSimpleName() + ")"; } finally {
-                if (c != null) c.disconnect(); }
-            if (!stopping && current == this && generation == sessionStartId) audit("тест изображений YouTube · вариант " + (strategy + 1) + ": " + outcome + "; тест через локальный HTTP-прокси, не проверка приложения YouTube, QUIC или всего VPN"); }, "dpi-image-check").start();
         }
     private void checkStopped() throws IOException {
         if (stopping) throw new IOException("Подключение остановлено");
@@ -755,141 +679,8 @@ import hev.htproxy.TProxyService;
     private long youtubeiProbeMs() {
         return youtubeiProbeMs(12000);
         }
-    private boolean youtubeiFinalOk() {
-        return youtubeiProbeMs() >= 0;
-        }
-    private boolean gatewayFinalOk() {
-        for (int i = 0; i < 2; i++) {
-            if (stopping) return false;
-            try(FastProbe.Group group = new FastProbe.Group()) {
-                if (QuickStrategy.checkWsUpgrade(19991, "gateway.discord.gg", group, 6000)) return true;
-                } catch (Exception e) {
-                // one retry for a transient failure
-                }
-            }
-        return false;
-        }
-    // Sustained WS exchange (96090): upgrade + server frame +
-    // ping/pong. The 101 alone kept passing while app gateway
-    // flows died seconds later.
-    private boolean wsSustainedOk() {
-        if (stopping) return false;
-        try(FastProbe.Group group = new FastProbe.Group()) {
-            return QuickStrategy.checkWsSustained(19991, "gateway.discord.gg", group, 8000);
-            } catch (Exception e) {
-            return false;
-            }
-        }
-    // Sustained page transfer (96090): at least 40 KB of body must
-    // actually arrive - app flows in the 96089 journal died at
-    // 46-55 KB (discord.com) and 1.3 KB (media) after passing
-    // every small-hello probe. One attempt (96091): the second
-    // retry only burned startup on throttled paths.
-    private boolean discordSustainedOk(int timeoutMs) {
-        return discordSustainedBytes(timeoutMs) >= 40960;
-        }
-    // Byte count behind the boolean (96113): how much body arrived
-    // before the stall discriminates a first-flight kill from a
-    // near-complete transfer in the gateway walk audit.
-    private int discordSustainedBytes(int timeoutMs) {
-        if (stopping) return -1;
-        try(FastProbe.Group group = new FastProbe.Group()) {
-            return QuickStrategy.sustainedBytes(19991, "discord.com", "/", group, 40960, timeoutMs);
-            } catch (Exception e) {
-            return -1;
-            }
-        }
-    // Media sustained transfer (96107 audit): the walk scored
-    // 101 + WS + 40 KB page, but the 96105 final-chain diagnostic
-    // timed out reading the sticker GIF body while the walk
-    // reported 3/3 - media.discordapp.net shares the variant
-    // group, so the walk must measure it too.
-    private boolean discordMediaOk() {
-        return discordMediaBytes() >= 65536;
-        }
-    private int discordMediaBytes() {
-        if (stopping) return -1;
-        try(FastProbe.Group group = new FastProbe.Group()) {
-            return QuickStrategy.sustainedBytes(19991, "media.discordapp.net", "/stickers/1216467563744198836.gif", group, 65536, 5000);
-            } catch (Exception e) {
-            return -1;
-            }
-        }
-    // 96158: IP-pinned media download through the final chain
-    // (SOCKS ATYP=1 to the given IP, SNI media.discordapp.net):
-    // the old selection paired method x IP, and hostname probes
-    // may be landing on a cut anycast IP while others pass.
-    private int mediaIpBytes(InetAddress ip, String host, String path) {
-        if (stopping || ip == null) return -1;
-        int total = 0;
-        java.net.Socket raw = null;
-        javax.net.ssl.SSLSocket ssl = null;
-        try {
-            raw = new java.net.Socket();
-            raw.connect(new java.net.InetSocketAddress("127.0.0.1", 19991), 4000);
-            raw.setSoTimeout(4000);
-            java.io.OutputStream rout = raw.getOutputStream();
-            rout.write(new byte[] { 5, 1, 0 });
-            rout.flush();
-            java.io.InputStream rin = raw.getInputStream();
-            if (!java.util.Arrays.equals(QuickStrategy.exact(rin, 2), new byte[] { 5, 0 })) return -1;
-            byte[] addr = ip.getAddress();
-            if (addr.length != 4) return -1;
-            byte[] req = new byte[10];
-            req[0] = 5; req[1] = 1; req[2] = 0; req[3] = 1;
-            System.arraycopy(addr, 0, req, 4, 4);
-            req[8] = 0; req[9] = (byte) 443;
-            rout.write(req);
-            rout.flush();
-            byte[] head = QuickStrategy.exact(rin, 4);
-            if (head[1] != 0) return -1;
-            int skip = head[3] == 1 ? 4 : head[3] == 4 ? 16 : head[3] == 3 ? (QuickStrategy.exact(rin, 1)[0] & 255) : -1;
-            if (skip < 0) return -1;
-            QuickStrategy.exact(rin, skip + 2);
-            javax.net.ssl.SSLSocketFactory factory = (javax.net.ssl.SSLSocketFactory) javax.net.ssl.SSLContext.getDefault().getSocketFactory();
-            ssl = (javax.net.ssl.SSLSocket) factory.createSocket(raw, host, 443, true);
-            raw = null; // ownership transferred to ssl
-            ssl.setSoTimeout(12000);
-            ssl.startHandshake();
-            ssl.setSoTimeout(4000);
-            String http = "GET " + path + " HTTP/1.1\r\nHost: " + host + "\r\nRange: bytes=0-65535\r\nUser-Agent: Mozilla/5.0\r\nConnection: close\r\n\r\n";
-            ssl.getOutputStream().write(http.getBytes("UTF-8"));
-            ssl.getOutputStream().flush();
-            byte[] buf = new byte[8192];
-            try {
-                int n;
-                while (total < 65536 && (n = ssl.getInputStream().read(buf)) >= 0) total += n;
-                } catch (Exception readFailure) {
-                // stall/timeout: total so far is the measurement
-                }
-            return total > 0 ? total : -1;
-            } catch (Exception e) {
-            return total > 0 ? total : -1;
-            } finally {
-            try { if (ssl != null) ssl.close(); } catch (Exception ignored) { }
-            try { if (raw != null) raw.close(); } catch (Exception ignored) { }
-            }
-        }
-    private static InetAddress[] ipv4All(String host) {
-        try {
-            java.util.ArrayList < InetAddress > v4 = new java.util.ArrayList < > ();
-            for (InetAddress a : InetAddress.getAllByName(host)) {
-                if (a instanceof java.net.Inet4Address && !v4.contains(a)) v4.add(a);
-                }
-            return v4.toArray(new InetAddress[0]);
-            } catch (Exception e) {
-            return new InetAddress[0];
-            }
-        }
 
 
-    private static int nextGatewayVariant(int current) {
-        // Hostfake first (96096): the zapret-proven Discord shape;
-        // the old 0-first order burned the walk on the cascade.
-        int[] order = { 2, 4, 1, 0, 3 };
-        for (int i = 0; i < order.length; i++) if (order[ i] == current) return i + 1 < order.length ? order[ i + 1] : - 1;
-        return 0;
-        }
     private String currentTransport() {
         try {
             android.net.ConnectivityManager cm = (android.net.ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
@@ -1341,73 +1132,6 @@ import hev.htproxy.TProxyService;
         // fakedsplit entirely depending on the saved start (96107
         // journal: saved 1 -> tried 1, 0, 3; variant 2 never ran).
         // The time budgets below still bound the walk.
-        java.util.ArrayList < Integer > gwOrder = new java.util.ArrayList < > ();
-        gwOrder.add(ServicePlanner.gatewayVariant);
-        for (int v : new int[] { 4, 3, 2, 1, 0 }) if (v != ServicePlanner.gatewayVariant) gwOrder.add(v);
-        for (int gwStep = 0; gwStep < gwOrder.size() && !stopping && !discordPinned; gwStep++) {
-            if (gwStep > 0) {
-                // Own walk budget (96113): the old OR with the global
-                // verifyStart>65s cap expired before variants 3/2/1
-                // ever ran (96112 journal: walk stopped after the
-                // saved variant and variant 4 - the same starvation
-                // class as the googlevideo A/B 150s cap). 90s bounds
-                // ~5 dead variants at full timeouts.
-                if (TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - gwWalkStart) > 75000) break;
-                int next = gwOrder.get(gwStep);
-                ServicePlanner.gatewayVariant = next;
-                gwVariant[0] = next;
-                audit("Discord Gateway: пробую вариант шлюза " + (next + 1) + " в финальной цепочке (101 + устойчивый WS, страница и медиа)");
-                try {
-                    ops.install(r.youtube, r.discord);
-                    } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                    throw e;
-                    } catch (Exception installFailure) {
-                    checkStopped();
-                    audit("Discord Gateway: установка варианта " + (next + 1) + " не удалась (" + installFailure.getMessage() + "); обход прерван, остаётся лучший измеренный");
-                    break;
-                    }
-                checkStopped();
-                }
-            gwOk = gatewayFinalOk();
-            gwWs = gwOk && wsSustainedOk();
-            // Sustained page back in the score (96098): in the
-            // 96096/96097 journals 101+sustainedWS passed for the
-            // shipped variant while app flows died at ~2.5 KB -
-            // the 40 KB transfer is the only signal that
-            // discriminates. When a shape works it completes in
-            // ~200 ms (64 KB page probe), so the 8s cap only burns
-            // on dead variants.
-            // 96157: page/media measured for every variant, not
-            // only after a 101 - a variant dead for Gateway may
-            // still be the right one for REST/media (decoupling).
-            int gwSusBytes = discordSustainedBytes(5000);
-            int gwMediaBytes = discordMediaBytes();
-            boolean gwSus = gwSusBytes >= 40960;
-            boolean gwMedia = gwMediaBytes >= 65536;
-            int gwScore = (gwOk ? 1 : 0) + (gwWs ? 1 : 0) + (gwSus ? 1 : 0) + (gwMedia ? 1 : 0);
-            audit("Discord Gateway: вариант " + (ServicePlanner.gatewayVariant + 1) + ": 101=" + gwOk + ", устойчивый WS=" + gwWs + ", страница40КБ=" + gwSus + ", медиа64КБ=" + gwMedia + " [страница " + gwSusBytes + "Б, медиа " + gwMediaBytes + "Б]");
-            if (gwScore > gwBestScore) {
-                gwBestScore = gwScore;
-                gwBestVariant = ServicePlanner.gatewayVariant;
-                gwBestOk = gwOk;
-                gwBestWs = gwWs;
-                gwBestSus = gwSus;
-                gwBestMedia = gwMedia;
-                gwBestSusBytes = gwSusBytes;
-                gwBestMediaBytes = gwMediaBytes;
-                }
-            if (gwSusBytes > gwRestBestBytes) { gwRestBestBytes = gwSusBytes; gwRestBestVariant = ServicePlanner.gatewayVariant; }
-            if (gwMediaBytes > gwMediaBestBytes) { gwMediaBestBytes = gwMediaBytes; gwMediaBestVariant = ServicePlanner.gatewayVariant; }
-            if (gwScore == 4) break;
-            // Startup cut (96121): saved variant plus at most
-            // three trials (4/3/2 in preference order); variants
-            // 1/0 stayed dead in every recent journal and the
-            // full walk burned ~60s. The 75s budget still bounds.
-            // 96158: light candidates moved to the media matrix
-            // below instead of burning gateway-walk trials.
-            if (gwStep >= 3) break;
-            }
         if (!stopping && ServicePlanner.gatewayVariant != gwBestVariant) {
             ServicePlanner.gatewayVariant = gwBestVariant;
             gwVariant[0] = gwBestVariant;
@@ -1441,113 +1165,12 @@ import hev.htproxy.TProxyService;
             // measured for media (8 cascade+rcvbuf, 0 clean
             // cascade); the other variants' media stalls are
             // already recorded in gwMediaBestBytes above.
-            if (!discordPinned && gwMediaBestBytes < 65536) {
-                int mediaBeforeHostWalk = mediaVariant[0];
-                for (int cand : new int[] { 8, 0 }) {
-                    if (stopping) break;
-                    mediaVariant[0] = cand;
-                    try {
-                        ops.install(r.youtube, r.discord);
-                        checkStopped();
-                        } catch (InterruptedException e) {
-                        Thread.currentThread().interrupt();
-                        throw e;
-                        } catch (Exception installFailure) {
-                        checkStopped();
-                        continue;
-                        }
-                    int bytes = discordMediaBytes();
-                    audit("Discord MEDIA walk: вариант " + (cand + 1) + ": " + bytes + "Б");
-                    if (bytes > gwMediaBestBytes) { gwMediaBestBytes = bytes; gwMediaBestVariant = cand; }
-                    if (bytes >= 65536) break;
-                    }
-                mediaVariant[0] = mediaBeforeHostWalk;
-                try {
-                    ops.install(r.youtube, r.discord);
-                    } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                    throw e;
-                    } catch (Exception installFailure) {
-                    checkStopped();
-                    audit("Discord MEDIA walk: переустановка не удалась (" + installFailure.getMessage() + ")");
-                    }
-                }
             // 96158: media matrix (variant x pinned IP) - the
             // hostname media probe stalls at ~1.6KB on every
             // variant while app media flows get no server reply
             // at all; the 0.65-era selection paired method with
             // a specific IP. Runs only when the walk found no
             // passing media variant.
-            if (!discordPinned && gwMediaBestBytes < 65536) {
-                int mediaBeforeMatrix = mediaVariant[0];
-                int matrixBestBytes = -1;
-                int matrixBestVariant = -1;
-                StringBuilder mb = new StringBuilder();
-                try {
-                    // 96159: IPs from Xray DNS (the resolver the
-                    // chain itself uses via PreviewAuto.dns), not
-                    // the system resolver - 96158 matrix IPs may
-                    // have been a different, dead set.
-                    InetAddress[] mediaIps;
-                    try {
-                        java.util.List < InetAddress > viaXray = PreviewAuto.dns("media.discordapp.net");
-                        mediaIps = viaXray.toArray(new InetAddress[0]);
-                        if (mediaIps.length == 0) mediaIps = ipv4All("media.discordapp.net");
-                        } catch (Exception dnsFailure) {
-                        mediaIps = ipv4All("media.discordapp.net");
-                        }
-                    boolean matrixAlive = false;
-                    try {
-                        java.util.List < InetAddress > ctrlIps = PreviewAuto.dns("discord.com");
-                        int ctrlBytes = ctrlIps.isEmpty() ? -1 : mediaIpBytes(ctrlIps.get(0), "discord.com", "/");
-                        audit("Discord MEDIA matrix control discord.com IP1: " + ctrlBytes + "Б");
-                        matrixAlive = ctrlBytes > 0;
-                        } catch (Throwable ctrlFailure) {
-                        audit("Discord MEDIA matrix control: ошибка (" + ctrlFailure.getClass().getSimpleName() + ")");
-                        }
-                    if (!matrixAlive) audit("Discord MEDIA matrix: пропущена — контроль по IP мёртв, IP-путь невалиден");
-                    for (int cand : new int[] { 1, 8, 6, 3 }) { if (!matrixAlive) break;
-                        if (stopping) break;
-                        mediaVariant[0] = cand;
-                        try {
-                            ops.install(r.youtube, r.discord);
-                            checkStopped();
-                            } catch (InterruptedException e) {
-                            Thread.currentThread().interrupt();
-                            throw e;
-                            } catch (Exception installFailure) {
-                            checkStopped();
-                            continue;
-                            }
-                        for (int ii = 0; ii < mediaIps.length && ii < 3; ii++) {
-                            if (stopping) break;
-                            int bytes = mediaIpBytes(mediaIps[ii], "media.discordapp.net", "/stickers/1216467563744198836.gif");
-                            if (mb.length() > 0) mb.append("; ");
-                            mb.append("v").append(cand + 1).append(" IP").append(ii + 1).append(": ").append(bytes).append("Б");
-                            if (bytes > matrixBestBytes) { matrixBestBytes = bytes; matrixBestVariant = cand; }
-                            if (bytes >= 65536) break;
-                            }
-                        if (matrixBestBytes >= 65536) break;
-                        }
-                    audit("Discord MEDIA matrix: " + mb + " | лучший " + matrixBestBytes + "Б вариант " + (matrixBestVariant >= 0 ? String.valueOf(matrixBestVariant + 1) : "нет"));
-                    } catch (Throwable t) {
-                    audit("Discord MEDIA matrix: ошибка (" + t.getClass().getSimpleName() + ")");
-                    }
-                mediaVariant[0] = mediaBeforeMatrix;
-                if (matrixBestBytes >= 65536 && matrixBestVariant >= 0) {
-                    gwMediaBestBytes = matrixBestBytes;
-                    gwMediaBestVariant = matrixBestVariant;
-                    }
-                try {
-                    ops.install(r.youtube, r.discord);
-                    } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                    throw e;
-                    } catch (Exception installFailure) {
-                    checkStopped();
-                    audit("Discord MEDIA matrix: переустановка после матрицы не удалась (" + installFailure.getMessage() + ")");
-                    }
-                }
             if (gwRestBestBytes >= 40960 && gwRestBestVariant >= 0 && gwRestBestVariant != gwBestVariant) {
                 restVariant[0] = gwRestBestVariant;
                 audit("Discord REST: вариант " + (gwRestBestVariant + 1) + " отдельно (страница " + gwRestBestBytes + "Б)");
@@ -1888,16 +1511,7 @@ import hev.htproxy.TProxyService;
                     audit("Диагностика сеть: не удалось получить снимок (" + e.getClass().getSimpleName() + ")");
                     }
                 }
-            if (false && dpiMode && !skipTgStartup) {
-                final int diagGeneration = sessionStartId;
-                TelegramDiagnostic.launch(new TelegramDiagnostic.Reporter() {
-                    public boolean cancelled() {
-                        return stopping || diagGeneration != sessionStartId; }
-                    public void log(String msg) {
-                        if (!cancelled()) audit(msg); }
-                    });
-                }
-            audit("Запуск: сборка " + BuildConfig.VERSION_NAME + " (" + BuildConfig.VERSION_CODE + "), " + (SystemClock.elapsedRealtime() - startupAt) + " мс до готовности VPN; проверки Telegram при запуске " + (skipTgStartup ? "пропущены" : "включены") + ", Instagram " + (checkInstagram ? "включены" : "пропущены") + "; приложения не проверены");
+            audit("Запуск: сборка " + BuildConfig.VERSION_NAME + " (" + BuildConfig.VERSION_CODE + "), " + (SystemClock.elapsedRealtime() - startupAt) + " мс до готовности VPN; приложения не проверены");
             int monitorTick = 0;
             int deadChainStreak = 0;
             while (!stopping) {
@@ -2076,8 +1690,7 @@ import hev.htproxy.TProxyService;
                             interrupted = true; }
                         }
                     if (interrupted) Thread.currentThread().interrupt(); }
-                connectThread = null; readVoiceTrace(); dumpLogTail(xaccess(), "XRAY-ACCESS", 40960); dumpLogTail(dpiLog(), "BYEDPI-DEBUG", 40960); dumpLogTail(xlog(), "XRAY-CORE", 40960); dumpLogTail(ulog(), "USQUE", 40960); config().delete(); tunconfig().delete(); xlog().delete(); dpiLog().delete(); xaccess().delete(); ulog().delete(); synchronized (voiceTraceLock) {
-                    voiceTraceCounts = null; }
+                connectThread = null; dumpLogTail(xaccess(), "XRAY-ACCESS", 40960); dumpLogTail(dpiLog(), "BYEDPI-DEBUG", 40960); dumpLogTail(xlog(), "XRAY-CORE", 40960); dumpLogTail(ulog(), "USQUE", 40960); config().delete(); tunconfig().delete(); xlog().delete(); dpiLog().delete(); xaccess().delete(); ulog().delete();
                 audit("сервис VPN остановлен"); synchronized (stopLock) {
                     current = null; selectedKey = ""; if (!keepStatus) {
                         state = "Отключён"; detail = ""; }
