@@ -2129,8 +2129,8 @@ public class MainActivity extends Activity {
         try {
             vpnRequestPending = false;
             File f = new File(getCacheDir(), "vpn-config.json");
+            boolean masque = false;
             if (warp != null) {
-                boolean masque = false;
                 try { masque = applyWarp(cfg, warp); } catch (Exception e) { warp = null; warpErr = e.toString(); }
                 }
             journal(warp != null ? "WARP: релей Discord включён (Cloudflare); YouTube прежним путём" : warpErr != null ? "WARP: релей недоступен (" + warpErr + "), Discord через движок" : "WARP: регистрация релея в фоне, Discord пока через движок");
