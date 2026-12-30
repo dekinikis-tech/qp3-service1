@@ -1215,6 +1215,30 @@ single-attempt (desktop only, ~21с вместо ~63с за проверку);
 - Вердикты: Discord живёт в приложении (статус/чат/медиа устойчиво) → виноваты race/сиблинги, лестницу пересобираем поверх r6. Умирает с тем же downstream-срезом → DPI downstream/«честной» пересборки, формы ClientHello бесполезны; следующий кандидат — r6+rcvbuf одной группой.
 - Пробу в тесте не смотреть: Java-пробы Discord ранее расходились с поведением приложения (96089/96096); вердикт — только приложение + BYEDPI-DEBUG (calls группы discord-r6-clean, recv в close-while-waiting).
 
+## 96214 - persisted host-cache poisoned gateway routing; removed (96213 journal verdict)
+
+- 96213 journal: groups `g3(discord-gateway-clean-disoob)=0` calls,
+  `g4(discord-disoob-rcvbuf)=24`, and twice
+  `host cache hit: gateway.discord.gg -> group=4`. The 96209 split
+  never engaged: a persisted `hostcache.txt` written by the 96208
+  plan stored the old single-group index; after inserting the
+  gateway group, index 4 in the new plan is the rcvbuf group, so
+  the gateway WS ran on rcvbuf again (slow replies recv~5019-5052B,
+  dt 5.5-19.3s; discord.com page probe timed out; app dead).
+- Fix 1: `gateway.discord.gg` removed from DISCORD_ALL - the
+  gateway host exists ONLY in its clean-disoob group, so no group
+  order or cache path can route it to rcvbuf.
+- Fix 2: persisted host-cache deleted from the planner (static +
+  `--host-cache-file` emission gone; in-memory `--host-cache`
+  kept - within a run the plan is fixed and each Discord SNI now
+  matches exactly one dedicated group). VpnTunnelService deletes
+  the leftover `hostcache.txt` at startup instead of setting it.
+- Tests updated: segment helper/loop now also match the full-list
+  group via discordcdn.com; explicit assert that the full list
+  excludes gateway.discord.gg; host-cache test asserts in-memory
+  only. Judge only in-app; a clean first run also proves the
+  cache-hit line is gone (or points at the clean group).
+
 ## 96209 - gateway split back to its 96162-proven form (96208 app-dead verdict)
 
 - User tested 96208 in the Discord app: "Дискорд мёртв" - probes green

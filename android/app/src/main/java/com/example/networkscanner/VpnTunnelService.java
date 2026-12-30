@@ -1745,7 +1745,10 @@ import hev.htproxy.TProxyService;
             ServicePlanner.gatewayVariant = 11;
             ServicePlanner.discordRestVariant = -1;
             ServicePlanner.discordMediaVariant = -1;
-            ServicePlanner.hostCacheFile = new File(getFilesDir(), "hostcache.txt").getAbsolutePath();
+            // 96214: persisted host-cache removed (stale group
+            // indices poisoned gateway routing in 96213); delete
+            // the leftover file once, planner no longer writes it.
+            new File(getFilesDir(), "hostcache.txt").delete();
             audit("Discord: шлюз — чистый disoob (форма 96162), остальные — disoob+rcvbuf; Java-подбор Discord пропущен");
             }
         final int[] tgVariant = { ServicePlanner.tgVariant };
@@ -2672,7 +2675,7 @@ import hev.htproxy.TProxyService;
                         ServicePlanner.gatewayVariant = 11;
                         ServicePlanner.discordRestVariant = -1;
                         ServicePlanner.discordMediaVariant = -1;
-                        ServicePlanner.hostCacheFile = new File(getFilesDir(), "hostcache.txt").getAbsolutePath();
+                        new File(getFilesDir(), "hostcache.txt").delete(); // 96214: no persisted host-cache (stale indices, see ServicePlanner)
                         // 96154 ROLLBACK TEST: the 96134/96145 force
                         // of googlevideoShape=3 (fakedsplit) is
                         // removed. 96105 recorded fakedsplit

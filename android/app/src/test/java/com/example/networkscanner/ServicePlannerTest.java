@@ -20,7 +20,6 @@ public class ServicePlannerTest {
         ServicePlanner.googlevideoShape = 0;
         ServicePlanner.discordRestVariant = -1;
         ServicePlanner.discordMediaVariant = -1;
-        ServicePlanner.hostCacheFile = null;
     }
     @After public void restoreStatics() {
         ServicePlanner.youtubeiMethod = 8;
@@ -29,14 +28,13 @@ public class ServicePlannerTest {
         ServicePlanner.googlevideoShape = 0;
         ServicePlanner.discordRestVariant = -1;
         ServicePlanner.discordMediaVariant = -1;
-        ServicePlanner.hostCacheFile = null;
     }
 
     /** Segments of the Discord group(s) (groups whose --hosts value carries gateway.discord.gg). */
     private static List<String> discordLadderSegments(List<String> tokens) {
         List<String> segs = new ArrayList<>();
         for (int i = 0; i + 1 < tokens.size(); i++) {
-            if ("--hosts".equals(tokens.get(i)) && tokens.get(i + 1).contains("gateway.discord.gg")) {
+            if ("--hosts".equals(tokens.get(i)) && (tokens.get(i + 1).contains("gateway.discord.gg") || tokens.get(i + 1).contains("discordcdn.com"))) {
                 int end = i + 1;
                 while (end < tokens.size() && !"--auto".equals(tokens.get(end))) end++;
                 segs.add(String.join(" ", tokens.subList(i, end)));
@@ -215,7 +213,7 @@ public class ServicePlannerTest {
         ArrayList<String> tokens = build();
         List<String> autos = new ArrayList<>();
         for (int i = 0; i + 1 < tokens.size(); i++) {
-            if ("--hosts".equals(tokens.get(i)) && tokens.get(i + 1).contains("gateway.discord.gg")) {
+            if ("--hosts".equals(tokens.get(i)) && (tokens.get(i + 1).contains("gateway.discord.gg") || tokens.get(i + 1).contains("discordcdn.com"))) {
                 int end = i + 1;
                 while (!"--auto".equals(tokens.get(end))) end++;
                 autos.add(tokens.get(end + 1));
@@ -227,6 +225,8 @@ public class ServicePlannerTest {
                     assertFalse(seg.contains("--rcvbuf"));
                 } else {
                     // Full Discord host list on the REST/media group.
+                    // 96214: gateway host must NOT be in this list.
+                    assertFalse(tokens.get(i + 1).contains("gateway.discord.gg"));
                     assertTrue(tokens.get(i + 1).contains("discord.com"));
                     assertTrue(tokens.get(i + 1).contains("discordapp.net"));
                     assertTrue(tokens.get(i + 1).contains("discordcdn.com"));
@@ -243,16 +243,13 @@ public class ServicePlannerTest {
         assertTrue(ladder < indexOfToken(tokens, "web.telegram.org"));
     }
 
-    @Test public void hostCacheOptionsAppendedWhenFileSet() {
-        // --host-cache is unconditional (in-memory learning);
-        // only the persisted file is optional.
+    @Test public void hostCacheInMemoryOnlyNoPersistedFile() {
+        // 96214: persisted host-cache REMOVED. A cache file from
+        // the 96208 plan routed gateway.discord.gg into the rcvbuf
+        // group in 96213 (clean group g3 got zero calls). The
+        // in-memory --host-cache stays; --host-cache-file is gone.
         assertTrue(build().contains("--host-cache"));
         assertFalse(build().contains("--host-cache-file"));
-        ServicePlanner.hostCacheFile = "/data/user/0/x/files/hostcache.txt";
-        ArrayList<String> tokens = build();
-        assertTrue(tokens.contains("--host-cache"));
-        int i = tokens.indexOf("--host-cache-file");
-        assertTrue(i >= 0 && tokens.get(i + 1).equals("/data/user/0/x/files/hostcache.txt"));
     }
 
 
@@ -297,11 +294,12 @@ public class ServicePlannerTest {
         // 96209 split: the gateway host rides its OWN clean-disoob
         // group (first gateway token = ":gateway.discord.gg" only),
         // emitted BEFORE the full-list disoob+rcvbuf group that
-        // carries discordcdn.com (and gateway.discord.gg again).
+        // carries discordcdn.com. 96214: the gateway host is
+        // removed from the full list entirely (see ServicePlanner).
         assertTrue(tokens.get(gw).contains("gateway.discord.gg"));
         assertFalse(tokens.get(gw).contains("discordcdn.com"));
         assertTrue(tokens.get(dc).contains("discordcdn.com"));
-        assertTrue(tokens.get(dc).contains("gateway.discord.gg"));
+        assertFalse(tokens.get(dc).contains("gateway.discord.gg"));
         assertTrue(gw < dc);
         assertTrue(gw < tokens.indexOf("--ipset"));
     }

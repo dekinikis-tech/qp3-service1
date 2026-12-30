@@ -215,8 +215,18 @@ import java.util.*;
     // "discordapp.net" covers media.discordapp.net (verified in
     // source 2026-12-30; the 96208 app-dead verdict therefore
     // cannot be an ungrouped-app-hosts effect).
+    // 96214: gateway.discord.gg REMOVED from this list - in the
+    // 96213 journal the gateway group got ZERO calls while the
+    // summarizer showed "host cache hit: gateway.discord.gg ->
+    // group=4": a persisted host-cache entry written by the 96208
+    // plan (single discord group) pointed at group index 4, which
+    // in the 96209 split is the rcvbuf group, so the gateway WS
+    // silently ran on rcvbuf again and the split never engaged.
+    // The gateway host now lives ONLY in DISCORD_GATEWAY, and the
+    // persisted cache is gone entirely (below), so no stale index
+    // or group-order path can steal it.
     static final String[] DISCORD_ALL = {
-        "gateway.discord.gg", "discord.gg", "discord.com", "discordapp.com",
+        "discord.gg", "discord.com", "discordapp.com",
         "discordapp.net", "discord.media", "discordcdn.com", "discordcdn.net" };
     // 96209 gateway split: 96162 in-app presence worked with the
     // gateway on CLEAN disoob (disorder 1+s split 25 OOB) and no
@@ -225,9 +235,6 @@ import java.util.*;
     // its proven 96162 form back, while the REST/media hosts
     // keep disoob+rcvbuf (full 65536B page load in 96208).
     static final String[] DISCORD_GATEWAY = { "gateway.discord.gg" };
-    // Persistent host-cache file (set by VpnTunnelService to an
-    // app-private absolute path); null = in-memory cache only.
-    static volatile String hostCacheFile = null;
     static void addLadderGroup(ArrayList < String > out, String[] hosts, String name, String nextDetect, String... flags) {
         out.add("--hosts");
         out.add(":" + String.join(" ", hosts));
@@ -475,14 +482,16 @@ import java.util.*;
         out.add("n");
         // (Voice/QUIC UDP groups sit at the head of build() since 96096;
         // here only the TCP catch-all remains, last by design.)
-        // 96164: per-domain winner cache (SNI -> group), persisted
-        // across restarts when a file path is set by the service.
-        // Loaded after parsing, saved periodically by the engine.
+        // 96164: per-domain winner cache (SNI -> group).
+        // 96214: IN-MEMORY ONLY - the persisted --host-cache-file
+        // variant is removed. A cache file written under an older
+        // plan stores bare group indices; after the 96209 split
+        // inserted a group, the stale index routed gateway flows
+        // into the rcvbuf group (96213 journal: g3 calls=0,
+        // "host cache hit: gateway.discord.gg -> group=4").
+        // Within one run the plan never changes, so the in-memory
+        // cache can only learn the single matching group per host.
         out.add("--host-cache");
-        if (hostCacheFile != null && !hostCacheFile.isEmpty()) {
-            out.add("--host-cache-file");
-            out.add(hostCacheFile);
-        }
         // Debug level 1: per-connection lines (SNI/host, group, QUIC
         // reject/drop events) into the captured engine log. Level 2 is
         // per-packet and deliberately not used. Voice counters match
