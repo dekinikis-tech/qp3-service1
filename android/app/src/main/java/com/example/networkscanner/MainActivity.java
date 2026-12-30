@@ -151,7 +151,6 @@ public class MainActivity extends Activity {
         brand.setOrientation(1);
         header.addView(brand, new LinearLayout.LayoutParams(0, - 2, 1));
         label(brand, "VPN SCOUT", 24, 0xfff6f8ff, true);
-        label(brand, "ДОСТУП И СЕТЬ", 10, 0xff8c9bc2, true);
         Button settings = action("⚙", 0xff222a3d, 0xffe1eaff);
         header.addView(settings, new LinearLayout.LayoutParams(dp(52), dp(48)));
         settings.setOnClickListener(v -> settings());
@@ -170,22 +169,18 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams vip = (LinearLayout.LayoutParams) vpnInfo.getLayoutParams();
         vip.leftMargin = dp(10);
         vpnInfo.setLayoutParams(vip);
-        emergency = action("Подключить", 0xffb6c9e7, 0xff162238);
+        emergency = action("Подключить", 0xff9cb4ff, 0xff162238);
         vpnCard.addView(emergency, space(14));
         emergency.setOnClickListener(v -> requestEmergency());
         vpnStop = action("Отключить VPN", 0xff303c59, 0xffecf2ff);
         vpnCard.addView(vpnStop, space(8));
         vpnStop.setOnClickListener(v -> stopOwnVpn());
-        TextView vnote = label(vpnCard, "Локальный режим · IP-адрес не скрывается", 11, 0xffa4b4c4, false);
-        LinearLayout.LayoutParams vnp = (LinearLayout.LayoutParams) vnote.getLayoutParams();
-        vnp.topMargin = dp(10);
-        vnote.setLayoutParams(vnp);
         baseInfo = label(vpnCard, "", 11, 0xff9dd4c0, true);
         baseInfo.setVisibility(View.GONE);
         updateBase();
         TextView appsTitle = label(root, "ПРИЛОЖЕНИЯ", 11, 0xff9eacbd, true);
         LinearLayout.LayoutParams ap = (LinearLayout.LayoutParams) appsTitle.getLayoutParams();
-        ap.topMargin = dp(22);
+        ap.topMargin = dp(26);
         appsTitle.setLayoutParams(ap);
         LinearLayout first = tileRow(root);
         appTile(first, "youtube", "YouTube", false);
@@ -193,38 +188,45 @@ public class MainActivity extends Activity {
         LinearLayout second = tileRow(root);
         appTile(second, "telegram", "Telegram", true);
         appTile(second, "instagram", "Instagram", false);
-        TextView hint = label(root, "Ползунки управляют только индикаторами. Подбор маршрутов при запуске — в настройках сервисов. Зелёный означает сетевой ответ, а не проверку видео или звонков.", 11, 0xff9ba9ba, false);
-        LinearLayout.LayoutParams hp = (LinearLayout.LayoutParams) hint.getLayoutParams();
-        hp.topMargin = dp(10);
-        hint.setLayoutParams(hp);
-        Button recheck = action("Обновить сетевые проверки", 0xff252f43, 0xffdbe7f6);
-        root.addView(recheck, space(12));
+        LinearLayout quickRow = new LinearLayout(this);
+        quickRow.setOrientation(0);
+        root.addView(quickRow, space(16));
+        Button recheck = action("↻  Обновить проверки", 0xff252f43, 0xffdbe7f6);
+        LinearLayout.LayoutParams qr1 = new LinearLayout.LayoutParams(0, dp(50), 1);
+        qr1.rightMargin = dp(5);
+        quickRow.addView(recheck, qr1);
         recheck.setOnClickListener(v -> startIndicators(true));
-        Button telegramButton = action("✈  Настроить Telegram", 0xff2d4059, 0xffe2edff);
-        root.addView(telegramButton, space(14));
+        Button telegramButton = action("Telegram", 0xff2d4059, 0xffe2edff);
+        LinearLayout.LayoutParams qr2 = new LinearLayout.LayoutParams(0, dp(50), 1);
+        qr2.leftMargin = dp(5);
+        quickRow.addView(telegramButton, qr2);
         telegramButton.setOnClickListener(v -> requestTelegramBridge());
-        Button options = action("⚙  Настройки сервисов", 0xff252f43, 0xffdbe7f6);
-        root.addView(options, space(8));
-        options.setOnClickListener(v -> serviceSettings());
         LinearLayout scanRoot = new LinearLayout(this);
         scanRoot.setOrientation(1);
         scanRoot.setVisibility(View.GONE);
         Button scanToggle = action("Сканер серверов  ▾", 0xff252f43, 0xffdbe7f6);
-        root.addView(scanToggle, space(8));
+        root.addView(scanToggle, space(12));
         root.addView(scanRoot);
         scanToggle.setOnClickListener(v -> {
             boolean opening = scanRoot.getVisibility() != View.VISIBLE; scanRoot.setVisibility(opening ? View.VISIBLE : View.GONE); scanToggle.setText(opening ? "Сканер серверов  ▴" : "Сканер серверов  ▾"); });
         monitorVpn();
         TextView mode = label(scanRoot, "Найти серверы", 17, 0xfff4f7ff, true);
         LinearLayout.LayoutParams mp = (LinearLayout.LayoutParams) mode.getLayoutParams();
-        mp.topMargin = dp(24);
+        mp.topMargin = dp(18);
         mode.setLayoutParams(mp);
         Button full = action("Начать сканирование", 0xff9cb4ff, 0xff111b38);
         scanRoot.addView(full, space(12));
+        LinearLayout scanRow = new LinearLayout(this);
+        scanRow.setOrientation(0);
+        scanRoot.addView(scanRow, space(10));
         Button saved = action("Проверить мою базу", 0xff25314a, 0xffe9efff);
-        scanRoot.addView(saved, space(9));
+        LinearLayout.LayoutParams sw1 = new LinearLayout.LayoutParams(0, dp(50), 1);
+        sw1.rightMargin = dp(5);
+        scanRow.addView(saved, sw1);
         resume = action("Продолжить проверку", 0xff344765, 0xffecf2ff);
-        scanRoot.addView(resume, space(9));
+        LinearLayout.LayoutParams sw2 = new LinearLayout.LayoutParams(0, dp(50), 1);
+        sw2.leftMargin = dp(5);
+        scanRow.addView(resume, sw2);
         resume.setOnClickListener(v -> beginResume());
         updateResume();
         LinearLayout controls = new LinearLayout(this);
@@ -249,27 +251,21 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams tp = (LinearLayout.LayoutParams) title.getLayoutParams();
         tp.topMargin = dp(24);
         title.setLayoutParams(tp);
-        TextView note = label(scanRoot, "Публичные серверы · не для чувствительных данных", 12, 0xff8c9bb6, false);
-        LinearLayout.LayoutParams np = (LinearLayout.LayoutParams) note.getLayoutParams();
-        np.topMargin = dp(5);
-        note.setLayoutParams(np);
         LinearLayout resultButtons = new LinearLayout(this);
         resultButtons.setOrientation(0);
         scanRoot.addView(resultButtons, space(12));
-        Button copyAll = action("⧉  Копировать все", 0xff344765, 0xffecf2ff), clearResults = action("Очистить экран", 0xff222a3a, 0xffc7d4ec);
+        Button copyAll = action("⧉  Копировать все", 0xff344765, 0xffecf2ff);
+        copyAll.setTextSize(13);
         LinearLayout.LayoutParams b1 = new LinearLayout.LayoutParams(0, dp(50), 1);
         b1.rightMargin = dp(5);
         resultButtons.addView(copyAll, b1);
+        speedAll = action("⇣  Скорость всех", 0xff344765, 0xffecf2ff);
+        speedAll.setTextSize(13);
         LinearLayout.LayoutParams b2 = new LinearLayout.LayoutParams(0, dp(50), 1);
         b2.leftMargin = dp(5);
-        resultButtons.addView(clearResults, b2);
-        speedAll = action("⇣    Проверить скорость всех", 0xff344765, 0xffecf2ff);
-        scanRoot.addView(speedAll, space(9));
+        resultButtons.addView(speedAll, b2);
         speedAll.setOnClickListener(v -> toggleBulkSpeed());
-        TextView speedNote = label(scanRoot, "До 600 КБ на сервер и служебный трафик", 12, 0xff8c9bb6, false);
-        LinearLayout.LayoutParams snp = (LinearLayout.LayoutParams) speedNote.getLayoutParams();
-        snp.topMargin = dp(5);
-        speedNote.setLayoutParams(snp);
+        Button clearResults = action("Очистить экран", 0xff222a3a, 0xffc7d4ec);
         LinearLayout sortRow = new LinearLayout(this);
         sortRow.setOrientation(0);
         scanRoot.addView(sortRow, space(9));
@@ -289,8 +285,16 @@ public class MainActivity extends Activity {
             sortSpeed = !sortSpeed; prefs.edit().putBoolean("sort_speed", sortSpeed).apply(); sortButton.setText(sortSpeed ? "⇅  Скорость ↓" : "⇅  Без сортировки"); refreshResults(); });
         removeFailed.setOnClickListener(v -> removeSpeedFailures());
         resultInfo = label(scanRoot, "", 12, 0xff91a7c9, false);
+        LinearLayout quietRow = new LinearLayout(this);
+        quietRow.setOrientation(0);
+        scanRoot.addView(quietRow, space(10));
+        LinearLayout.LayoutParams q1 = new LinearLayout.LayoutParams(0, dp(50), 1);
+        q1.rightMargin = dp(5);
+        quietRow.addView(clearResults, q1);
         Button resetFilters = action("Сбросить фильтры", 0xff25314a, 0xffe9efff);
-        scanRoot.addView(resetFilters, space(8));
+        LinearLayout.LayoutParams q2 = new LinearLayout.LayoutParams(0, dp(50), 1);
+        q2.leftMargin = dp(5);
+        quietRow.addView(resetFilters, q2);
         resetFilters.setOnClickListener(v -> new AlertDialog.Builder(this).setTitle("Сбросить фильтры?").setMessage("Будут сброшены фильтры экрана, копирования и Gist. Сами профили не изменятся.").setNegativeButton("Отмена", null).setPositiveButton("Сбросить", (d, w) -> {
             prefs.edit().putBoolean("filter_insecure", false).putBoolean("filter_tls", false).putBoolean("filter_ru", false).putBoolean("filter_reality", false).apply(); refreshResults(); }).show());
         copyAll.setOnClickListener(v -> copyVisibleLinks());
@@ -315,8 +319,8 @@ public class MainActivity extends Activity {
         return row;
         }
     void appTile(LinearLayout row, String key, String name, boolean telegram) {
-        LinearLayout card = panel(0xff202632, 14);
-        card.setMinimumHeight(dp(126));
+        LinearLayout card = panel(0xff202632, 12);
+        card.setMinimumHeight(dp(108));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, - 2, 1);
         lp.rightMargin = dp(4);
         lp.leftMargin = dp(4);
@@ -452,10 +456,8 @@ public class MainActivity extends Activity {
         EditText t = field(scan, "Тайм-аут запроса, сек. (1–60)", prefs.getString("timeout", "10"), true);
         EditText r = field(scan, "Успешных HTTPS-проверок (1–5)", prefs.getString("repeat", "2"), true);
         EditText par = field(scan, "Одновременных проверок (1–100)", prefs.getString("parallel", "8"), true);
-        label(scan, "Тайм-аут относится к подключениям и чтению отдельно. 1 секунда и высокая параллельность могут давать ложные ошибки. Для загрузки источников минимум 6 секунд.", 12, 0xffe2bc82, false);
         Switch confirm = toggle(scan, "Повторно подтвердить рабочие (через 5 сек.)", prefs.getBoolean("confirm_pass", false));
         Switch vpnDns = toggle(scan, "VPN: DNS через Xray (новый режим)", prefs.getBoolean("vpn_dns_xray", true));
-        TextView dnsHint = label(scan, "Если сайты не открываются, выключите этот режим и переподключите VPN для сравнения.", 12, 0xff94a6c6, false);
         LinearLayout baseBox = panel(0xff171e2e, 16);
         body.addView(baseBox, space(14));
         label(baseBox, "РАБОЧАЯ БАЗА", 12, 0xffa5baff, true);
@@ -465,20 +467,12 @@ public class MainActivity extends Activity {
         LinearLayout resourceBox = panel(0xff171e2e, 16);
         body.addView(resourceBox, space(14));
         label(resourceBox, "ИСТОЧНИКИ", 12, 0xffa5baff, true);
-        TextView resourceDesc = label(resourceBox, "Добавляйте, отключайте и удаляйте ссылки на подписки.", 12, 0xffaebbd1, false);
-        LinearLayout.LayoutParams rdp = (LinearLayout.LayoutParams) resourceDesc.getLayoutParams();
-        rdp.topMargin = dp(8);
-        resourceDesc.setLayoutParams(rdp);
         Button resources = action("☷    Ресурсы", 0xff303c59, 0xffecf2ff);
         resourceBox.addView(resources, space(12));
         resources.setOnClickListener(v -> showResources());
         LinearLayout logBox = panel(0xff171e2e, 16);
         body.addView(logBox, space(14));
         label(logBox, "ДИАГНОСТИКА", 12, 0xffa5baff, true);
-        TextView logDesc = label(logBox, "Ошибки, источники, сканирование и Gist. Без ключей и токенов.", 12, 0xffaebbd1, false);
-        LinearLayout.LayoutParams ldp = (LinearLayout.LayoutParams) logDesc.getLayoutParams();
-        ldp.topMargin = dp(8);
-        logDesc.setLayoutParams(ldp);
         Button journalButton = action("☰    Открыть журнал", 0xff303c59, 0xffecf2ff);
         logBox.addView(journalButton, space(12));
         journalButton.setOnClickListener(v -> showJournal());
@@ -489,29 +483,21 @@ public class MainActivity extends Activity {
                 Toast.makeText(this, "Сначала включите VPN", Toast.LENGTH_SHORT).show(); return; }
             new Thread(() -> {
                 String data = service.diagnose(); ui.post(() -> {
-                    if (!isFinishing() && !isDestroyed()) new AlertDialog.Builder(this).setTitle("Диагностика VPN").setMessage(data + "\n\nПопробуйте открыть сайт, затем снова нажмите диагностику и отправьте журнал. Счётчики не доказывают доступность интернета.").setPositiveButton("Понятно", null).show(); }); }).start(); });
+                    if (!isFinishing() && !isDestroyed()) new AlertDialog.Builder(this).setTitle("Диагностика VPN").setMessage(data).setPositiveButton("Понятно", null).show(); }); }).start(); });
         LinearLayout filters = panel(0xff171e2e, 16);
         body.addView(filters, space(14));
         label(filters, "ФИЛЬТРЫ РЕЗУЛЬТАТОВ", 12, 0xffa5baff, true);
-        TextView ft = label(filters, "Действуют на экран, копирование и отправку в Gist. Рабочая база не удаляется.", 12, 0xffaebbd1, false);
-        LinearLayout.LayoutParams ftp = (LinearLayout.LayoutParams) ft.getLayoutParams();
-        ftp.topMargin = dp(8);
-        ft.setLayoutParams(ftp);
         Switch insecure = toggle(filters, "Исключить незащищённые", prefs.getBoolean("filter_insecure", false));
         Switch tls = toggle(filters, "Исключить обычный TLS / SS", prefs.getBoolean("filter_tls", false));
         Switch russian = toggle(filters, "Исключить Россию по флагу", prefs.getBoolean("filter_ru", false));
         Switch reality = toggle(filters, "Исключить некорректные ключи Reality", prefs.getBoolean("filter_reality", false));
-        TextView warn = label(filters, "Страна по имени может быть неточной. TLS/SS — не означает небезопасно. При включении нескольких фильтров они действуют совместно.", 12, 0xff94a6c6, false);
-        LinearLayout.LayoutParams wp = (LinearLayout.LayoutParams) warn.getLayoutParams();
-        wp.topMargin = dp(12);
-        warn.setLayoutParams(wp);
         LinearLayout gistBox = panel(0xff171e2e, 16);
         body.addView(gistBox, space(14));
         label(gistBox, "GITHUB GIST", 12, 0xffa5baff, true);
         EditText id = field(gistBox, "ID существующего Gist", prefs.getString("gistid", ""), false);
         EditText tok = field(gistBox, "Токен GitHub · пусто — оставить прежний", "", false);
         tok.setInputType(129);
-        TextView tip = label(gistBox, "Токен шифруется на устройстве. Ссылки в Gist дают доступ к серверам.", 12, 0xffaebbd1, false);
+        TextView tip = label(gistBox, "Ссылки в Gist открывают доступ к серверам.", 12, 0xffaebbd1, false);
         LinearLayout.LayoutParams tipP = (LinearLayout.LayoutParams) tip.getLayoutParams();
         tipP.topMargin = dp(14);
         tip.setLayoutParams(tipP);
@@ -528,7 +514,6 @@ public class MainActivity extends Activity {
         updateStatus.setLayoutParams(usp);
         Button update = action("Обновить приложение", 0xff303c59, 0xffecf2ff);
         updateBox.addView(update, space(10));
-        label(updateBox, "Совет: апдейтер качает напрямую с GitHub (не через туннель), быстрее всего — по Wi-Fi при выключенном VPN.", 12, 0xff94a6c6, false);
         update.setOnClickListener(v -> {
             if (!AppUpdater.canInstall(this)) {
                 AppUpdater.requestInstallPermission(this);
@@ -545,10 +530,6 @@ public class MainActivity extends Activity {
             public void onStatus(String text) { updateStatus.setText(text); }
             public void onFinished() { }
             });
-        TextView geo = label(body, "Страна определяется через ipwho.is. Названия и IP могут не совпадать со страной выхода.", 12, 0xff96a7c5, false);
-        LinearLayout.LayoutParams gp = (LinearLayout.LayoutParams) geo.getLayoutParams();
-        gp.setMargins(dp(4), dp(16), dp(4), dp(16));
-        geo.setLayoutParams(gp);
         Button save = action("Сохранить настройки", 0xff9cb4ff, 0xff111b38);
         shell.addView(save, space(12));
         save.setOnClickListener(v -> {
@@ -740,10 +721,6 @@ public class MainActivity extends Activity {
         Button close = action("✕", 0xff222a3d, 0xffe1eaff);
         header.addView(close, new LinearLayout.LayoutParams(dp(48), dp(48)));
         close.setOnClickListener(v -> dialog.dismiss());
-        TextView desc = label(shell, "Очередь автоматически учитывает результаты предыдущих проверок. Изменения действуют при новом проходе; продолжение сохраняет прежний список.", 12, 0xffaebbd1, false);
-        LinearLayout.LayoutParams hp = (LinearLayout.LayoutParams) desc.getLayoutParams();
-        hp.setMargins(0, dp(8), 0, dp(12));
-        desc.setLayoutParams(hp);
         ScrollView scroll = new ScrollView(this);
         shell.addView(scroll, new LinearLayout.LayoutParams(- 1, 0, 1));
         LinearLayout entries = new LinearLayout(this);
@@ -892,10 +869,6 @@ public class MainActivity extends Activity {
         Button close = action("✕", 0xff222a3d, 0xffe1eaff);
         top.addView(close, new LinearLayout.LayoutParams(dp(48), dp(48)));
         close.setOnClickListener(v -> d.dismiss());
-        TextView hint = label(shell, "Локально на телефоне · без ключей, ссылок и токенов", 12, 0xff96a7c5, false);
-        LinearLayout.LayoutParams hp = (LinearLayout.LayoutParams) hint.getLayoutParams();
-        hp.setMargins(0, dp(10), 0, dp(10));
-        hint.setLayoutParams(hp);
         ScrollView scroll = new ScrollView(this);
         shell.addView(scroll, new LinearLayout.LayoutParams(- 1, 0, 1));
         TextView content = new TextView(this);
@@ -928,6 +901,7 @@ public class MainActivity extends Activity {
                 Toast.makeText(this, "Журнал пуст", Toast.LENGTH_SHORT).show(); return; }
             Intent send = new Intent(Intent.ACTION_SEND); send.setType("text/plain"); send.putExtra(Intent.EXTRA_TEXT, log); startActivity(Intent.createChooser(send, "Отправить журнал")); });
         Button clear = action("Очистить журнал", 0xff222a3a, 0xffc7d4ec);
+        clear.setTextSize(12);
         shell.addView(clear, space(9));
         clear.setOnClickListener(v -> new AlertDialog.Builder(this).setMessage("Очистить журнал? Рабочая база не изменится.").setNegativeButton("Отмена", null).setPositiveButton("Очистить", (a, b) -> {
             synchronized (journalLock) {
@@ -1731,7 +1705,7 @@ public class MainActivity extends Activity {
         String link = r.link;
         int delay = r.delay;
         boolean white = r.white;
-        LinearLayout card = panel(0xff1b2334, 16);
+        LinearLayout card = panel(0xff1b2334, 14);
         r.card = card;
         results.addView(card, space(12));
         LinearLayout row = new LinearLayout(this);
@@ -1744,20 +1718,20 @@ public class MainActivity extends Activity {
         String sec = p.proto.equals("ss") ? (securityLevel(link).equals("secure") ? "AEAD" : "неизвестное шифрование") : p.security.toUpperCase();
         TextView info = label(card, p.proto.toUpperCase() + "  /  " + p.transport.toUpperCase() + "  /  " + sec, 11, 0xffa8bbff, true);
         LinearLayout.LayoutParams il = (LinearLayout.LayoutParams) info.getLayoutParams();
-        il.topMargin = dp(10);
+        il.topMargin = dp(6);
         info.setLayoutParams(il);
         String detail = (white ? "Совпадает с IP-списком  •  " : "") + (delay < 0 ? "Сохранён ранее · требуется перепроверка" : "HTTPS: " + delay + " мс" + (p.confirmed ? " · подтверждён повторно" : ""));
         TextView details = label(card, detail, 12, 0xffaebbd1, false);
         LinearLayout.LayoutParams dl = (LinearLayout.LayoutParams) details.getLayoutParams();
-        dl.topMargin = dp(6);
+        dl.topMargin = dp(3);
         details.setLayoutParams(dl);
         TextView speed = label(card, r.speed, 13, 0xff9cc3ff, true);
         LinearLayout.LayoutParams speedP = (LinearLayout.LayoutParams) speed.getLayoutParams();
-        speedP.topMargin = dp(10);
+        speedP.topMargin = dp(8);
         speed.setLayoutParams(speedP);
         r.speedView = speed;
         Button connect = action("▶    Подключить", 0xff9cb4ff, 0xff111b38);
-        card.addView(connect, space(13));
+        card.addView(connect, space(12));
         r.connectButton = connect;
         updateConnectionButton(r);
         connect.setOnClickListener(v -> {
@@ -1871,34 +1845,6 @@ public class MainActivity extends Activity {
         View v = new View(this);
         p.addView(v, new LinearLayout.LayoutParams(1, dp(n)));
         }
-    Switch serviceSwitch(LinearLayout p, String title, String desc, boolean checked) {
-        LinearLayout box = panel(0xff222c3b, 12);
-        p.addView(box, space(8));
-        Switch sw = new Switch(this);
-        sw.setText(title);
-        sw.setTextSize(15);
-        sw.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-        sw.setTextColor(0xffedf3ff);
-        sw.setChecked(checked);
-        sw.setThumbTintList(android.content.res.ColorStateList.valueOf(0xffb8cee9));
-        box.addView(sw, new LinearLayout.LayoutParams(- 1, - 2));
-        TextView t = label(box, desc, 12, 0xffadbbcb, false);
-        LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) t.getLayoutParams();
-        lp.topMargin = dp(5);
-        t.setLayoutParams(lp);
-        return sw;
-        }
-    void serviceSettings() {
-        LinearLayout shell = panel(0xff17202c, 20);
-        label(shell, "Профили обхода", 21, 0xfff4f7ff, true);
-        dialogSpacer(shell, 8);
-        label(shell, "При подключении выберите раздельный умный подбор для YouTube и Discord или один из отдельных профилей. Профили не работают одновременно. Журнал показывает отдельные проверки DNS, Discord и YouTube через локальный прокси. Проверки не подтверждают видео или голос. UDP 443 блокируется для перехода на TCP; влияние на звонки не проверено.", 14, 0xffc4d0df, false);
-        Dialog d = makeScoutDialog(shell);
-        Button close = action("Закрыть", 0xff2b3544, 0xffdbe6f4);
-        shell.addView(close, space(8));
-        close.setOnClickListener(v -> d.dismiss());
-        showScoutDialog(d);
-        }
     void reportDialog(String title, String message, boolean copy) {
         LinearLayout shell = panel(0xff17202c, 20);
         label(shell, title, 20, 0xfff4f7ff, true);
@@ -1912,7 +1858,7 @@ public class MainActivity extends Activity {
         t.setTextIsSelectable(true);
         Dialog d = makeScoutDialog(shell);
         if (copy) {
-            Button b = action("Скопировать", 0xffb6c9e7, 0xff162238);
+            Button b = action("Скопировать", 0xff9cb4ff, 0xff162238);
             shell.addView(b, space(14));
             b.setOnClickListener(v -> {
                 ((android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("Проверка Telegram", message)); Toast.makeText(this, "Скопировано", Toast.LENGTH_SHORT).show(); });
@@ -1953,16 +1899,12 @@ public class MainActivity extends Activity {
         LinearLayout shell = panel(0xff17202c, 20);
         label(shell, "Telegram", 22, 0xfff4f7ff, true);
         dialogSpacer(shell, 6);
-        label(shell, "Локальный мост работает на этом телефоне. После запуска подтвердите настройки прокси в Telegram.", 13, 0xffc0cdde, false);
         LinearLayout note = panel(0xff243140, 12);
         shell.addView(note, space(12));
         label(note, "Без стороннего прокси", 13, 0xffdceaf7, true);
-        label(note, "Медиа DC203: без внешнего TLS, шифрование Telegram сохраняется. После отключения Scout мост остановится. Локальный порт доступен и другим приложениям телефона.", 12, 0xffb2c1cf, false);
-        Switch direct = serviceSwitch(shell, "Подбор прямого подключения", "В этой быстрой сборке проверка при запуске отключена.", !prefs.getBoolean("skip_tg_startup", false));
-        direct.setChecked(false);
-        direct.setEnabled(false);
+        label(note, "127.0.0.1:1443 · в Telegram добавьте прокси вручную", 12, 0xffb2c1cf, false);
         Dialog d = makeScoutDialog(shell);
-        Button open = action("Подключить Telegram", 0xffb6c9e7, 0xff162238);
+        Button open = action("Подключить Telegram", 0xff9cb4ff, 0xff162238);
         shell.addView(open, space(14));
         open.setOnClickListener(v -> {
             d.dismiss(); activateTelegramBridge(); });
@@ -2462,7 +2404,7 @@ public class MainActivity extends Activity {
                 latch.await(); } catch (InterruptedException e) {
                 Thread.currentThread().interrupt(); }
             int finished = done.get(), success = okSpeed.get(); boolean stopped = speedCancelled; journal("Массовый тест скорости: проверено " + finished + "/" + targets.size() + ", успешно " + success + ", без успешного результата " + (finished - success) + ", остановлено " + stopped); for (java.util.Map.Entry < String, java.util.concurrent.atomic.AtomicInteger > e : reasons.entrySet()) journal("Тест скорости: " + e.getKey() + " · " + e.getValue().get()); ui.post(() -> {
-                speedRunning = false; speedCancelled = false; speedAll.setEnabled(true); speedAll.setText("⇣    Проверить скорость всех"); if (sortSpeed && !isFinishing() && !isDestroyed()) refreshResults(); if (!isFinishing() && !isDestroyed()) Toast.makeText(this, "Тест скорости: " + success + " из " + finished + " успешно", Toast.LENGTH_LONG).show(); }); }).start();
+                speedRunning = false; speedCancelled = false; speedAll.setEnabled(true); speedAll.setText("⇣  Скорость всех"); if (sortSpeed && !isFinishing() && !isDestroyed()) refreshResults(); if (!isFinishing() && !isDestroyed()) Toast.makeText(this, "Тест скорости: " + success + " из " + finished + " успешно", Toast.LENGTH_LONG).show(); }); }).start();
         }
     final Runnable speedSortRefresh = () -> {
         if (!isFinishing() && !isDestroyed() && sortSpeed) refreshResults();

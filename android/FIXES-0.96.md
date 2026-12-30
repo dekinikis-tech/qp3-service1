@@ -1215,6 +1215,29 @@ single-attempt (desktop only, ~21с вместо ~63с за проверку);
 - Вердикты: Discord живёт в приложении (статус/чат/медиа устойчиво) → виноваты race/сиблинги, лестницу пересобираем поверх r6. Умирает с тем же downstream-срезом → DPI downstream/«честной» пересборки, формы ClientHello бесполезны; следующий кандидат — r6+rcvbuf одной группой.
 - Пробу в тесте не смотреть: Java-пробы Discord ранее расходились с поведением приложения (96089/96096); вердикт — только приложение + BYEDPI-DEBUG (calls группы discord-r6-clean, recv в close-while-waiting).
 
+## 96222 - UI polish: hierarchy cleaned, explanation walls gone
+
+- Main screen: brand subtitle, the 3-line tile hint and the
+  static "IP not hidden" note removed; recheck + Telegram are
+  now one half-width quick row; the "Настройки сервисов" button
+  and serviceSettings() deleted - it was an info-only dialog
+  with zero controls (header gear opens the real settings).
+- Scanner: "Проверить мою базу" + "Продолжить проверку" share
+  a row; result actions regrouped into 3 compact rows
+  (copy|speed, sort|remove-failed, clear|reset-filters);
+  static notes under results removed.
+- Settings/resources/journal dialogs: description paragraphs
+  cut (timeout essay, DNS hint, resource/log/filters blurbs,
+  geo footer, update tip, resources desc, journal hint);
+  the one safety line (Gist links expose servers) kept short.
+- Telegram dialog: permanently-disabled dead switch and the
+  serviceSwitch() helper deleted; note shortened to one line.
+  VPN diagnostics dialog: how-to tail removed.
+- Accent unified to 0xff9cb4ff for every primary button (was
+  mixed b6c9e7/9cb4ff); app tiles 126->108dp, result cards
+  padding 16->14 with tighter inner margins.
+- Pure presentation: no listeners, prefs keys or flows changed.
+
 ## 96220 - audit round 2: dead Auto/DpiRules cluster deleted; honest journal
 
 - Reference-counted every class in the package. Deleted zero-ref
