@@ -1215,6 +1215,30 @@ single-attempt (desktop only, ~21с вместо ~63с за проверку);
 - Вердикты: Discord живёт в приложении (статус/чат/медиа устойчиво) → виноваты race/сиблинги, лестницу пересобираем поверх r6. Умирает с тем же downstream-срезом → DPI downstream/«честной» пересборки, формы ClientHello бесполезны; следующий кандидат — r6+rcvbuf одной группой.
 - Пробу в тесте не смотреть: Java-пробы Discord ранее расходились с поведением приложения (96089/96096); вердикт — только приложение + BYEDPI-DEBUG (calls группы discord-r6-clean, recv в close-while-waiting).
 
+## 96216 - trickle applied to REST/media group too (96215 in-app verdict)
+
+- 96215 journal + user in-app test: gateway trickle HELD - zero
+  gateway cut lines (first journal ever without a gateway
+  downstream death; gw-disoob-trickle=4 calls, all flows lived).
+  User verdict shifted from "dead" (96208) to "connected, but
+  images don't load, chats don't load into" - presence works,
+  content does not.
+- Remaining cuts all sit on the REST/media group (still
+  `256:131072`): media.discordapp.net close-while-waiting
+  recv=2536B, discord.com recv=31143B then cut, discord.media
+  streaming host cut earlier at 1337B. Chat history (api REST)
+  and images (media/cdn) ride this group.
+- 96216: REST/media group renamed `discord-rest-trickle`, flags
+  `-q1+s -s25+s -o5+s --rcvbuf 256:256` - identical trickle form
+  as the now-proven gateway group. Both Discord groups now never
+  open the receive window, so no return flight completes a
+  certificate reassembly for the carrier DPI.
+- Expected cost: downloads pace at the kernel-minimum window
+  (slow images), but complete instead of dying at ~2.5KB. If
+  content loads yet crawls, next discriminator is rest=1024/2048
+  on REST only. Judge in-app; journal tell: media/discord.com
+  close-while-waiting recv >> 2536/31143 or absent.
+
 ## 96215 - gateway trickle: rcvbuf 256:256, window never opens (96214 journal verdict)
 
 - 96214 journal (routing fix confirmed working): groups show

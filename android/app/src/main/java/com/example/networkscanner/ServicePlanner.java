@@ -402,9 +402,13 @@ import java.util.*;
         // (MainActivity.applyWarp), Discord reaches the engine.
         // 96215: gateway = disoob + rcvbuf 256:256 (window never
         // opens; see DISCORD_GATEWAY comment). REST/media group
-        // unchanged this round (256:131072 delivered 29-65KB).
+        // 96216: REST/media group gets the same trickle - the
+        // 96215 in-app verdict was "connected, but images and
+        // chat history do not load" on 256:131072 (media cut at
+        // recv=2536B, discord.com after ~31KB), while the gateway
+        // trickle held with zero cut lines.
         addGroupRaw(out, DISCORD_GATEWAY, "--comment", "gw-disoob-trickle", "-q1+s", "-s25+s", "-o5+s", "--rcvbuf", "256:256");
-        addGroupRaw(out, DISCORD_ALL, "--comment", "discord-disoob-rcvbuf", "-q1+s", "-s25+s", "-o5+s", "--rcvbuf", "256:131072");
+        addGroupRaw(out, DISCORD_ALL, "--comment", "discord-rest-trickle", "-q1+s", "-s25+s", "-o5+s", "--rcvbuf", "256:256");
         // 96154 ROLLBACK TEST: no dedicated googlevideo group.
         // The original simple planner (d9507b4) carried
         // googlevideo.com inside YOUTUBE under the page-selected
