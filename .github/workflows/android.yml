@@ -136,6 +136,27 @@ jobs:
           ls -la app/src/main/assets/warp-fallback.json 2>/dev/null || echo "no fallback asset this build"
           exit 0
 
+      - name: Fetch usque MASQUE client and register embedded MASQUE account
+        continue-on-error: true
+        run: |
+          mkdir -p android/app/src/main/jniLibs/arm64-v8a android/app/src/main/assets
+          curl -sL -o usque-arm64.zip https://github.com/Diniboy1123/usque/releases/download/v5.0.0/usque_5.0.0_android_arm64.zip
+          echo "de7de253e0446fd74e74f6b434db12e37ccbf72384e29a763921b228b81e9e9a  usque-arm64.zip" | sha256sum -c -
+          unzip -qo usque-arm64.zip -d usque-arm
+          BIN=$(find usque-arm -type f -name usque | head -n 1)
+          test -n "$BIN"
+          cp "$BIN" android/app/src/main/jniLibs/arm64-v8a/libusque.so
+          ls -la android/app/src/main/jniLibs/arm64-v8a/libusque.so
+          echo "::notice::usque binary staged"
+          curl -sL -o usque-amd64.zip https://github.com/Diniboy1123/usque/releases/download/v5.0.0/usque_5.0.0_linux_amd64.zip
+          unzip -qo usque-amd64.zip -d usque-amd
+          BIN=$(find usque-amd -type f -name usque | head -n 1)
+          test -n "$BIN"
+          mkdir -p usque-reg
+          printf 'y\n' | (cd usque-reg && timeout 90 "../$BIN" register)
+          cp usque-reg/config.json android/app/src/main/assets/masque-config.json
+          ls -la android/app/src/main/assets/masque-config.json
+          echo "::notice::usque MASQUE client and embedded account ready"
       - name: Assemble debug APK
         run: |
           set +e

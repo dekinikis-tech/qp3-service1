@@ -2065,8 +2065,45 @@ public class MainActivity extends Activity {
             journal("Экстренный режим: ошибка подготовки " + safeError(e));
             }
         }
-    void applyWarp(JSONObject cfg, WarpAccount.Account a) throws Exception {
-        cfg.getJSONArray("outbounds").put(new JSONObject(WarpAccount.buildOutboundJson(a)));
+    // MASQUE relay via the bundled usque client: the wireguard data
+    // plane to Cloudflare is dead on this carrier (96189 journal: tun
+    // connect timeouts, handshake never completes), while MASQUE over
+    // HTTP/2 (TCP/443) passes warp-lab egress. The embedded config is a
+    // per-build MASQUE account registered by CI (assets/masque-config.json);
+    // usque runs as a subprocess SOCKS5 (127.0.0.1:19994) started by
+    // VpnTunnelService when the "masque" extra is set. Any failure here
+    // falls back to the wireguard outbound in applyWarp.
+    boolean applyMasqueOutbound(JSONObject cfg) {
+        try {
+            java.io.File exe = new java.io.File(getApplicationInfo().nativeLibraryDir, "libusque.so");
+            if (!exe.canExecute()) return false;
+            byte[] conf;
+            try (java.io.InputStream in = getAssets().open("masque-config.json")) {
+                java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
+                byte[] buf = new byte[8192];
+                int n;
+                while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
+                conf = bos.toByteArray();
+                }
+            if (conf == null || conf.length == 0) return false;
+            java.io.File f = new java.io.File(getCacheDir(), "usque-config.json");
+            try (java.io.FileOutputStream out = new java.io.FileOutputStream(f)) {
+                out.write(conf);
+                out.getFD().sync();
+                }
+            cfg.getJSONArray("outbounds").put(new JSONObject("{\"tag\":\"warp\",\"protocol\":\"socks\",\"settings\":{\"servers\":[{\"address\":\"127.0.0.1\",\"port\":19994}]}}"));
+            journal("WARP: MASQUE-релей (usque, HTTP/2) применён вместо WireGuard");
+            return true;
+            } catch (Exception e) {
+                journal("WARP: MASQUE недоступен (" + e + "), откат на WireGuard");
+                return false;
+                }
+        }
+    boolean applyWarp(JSONObject cfg, WarpAccount.Account a) throws Exception {
+        boolean masque = applyMasqueOutbound(cfg);
+        if (!masque) {
+            cfg.getJSONArray("outbounds").put(new JSONObject(WarpAccount.buildOutboundJson(a)));
+            }
         JSONArray rules = cfg.getJSONObject("routing").getJSONArray("rules");
         JSONArray domains = new JSONArray();
         for (String d : WarpAccount.DISCORD_DOMAINS) domains.put("domain:" + d);
@@ -2086,13 +2123,15 @@ public class MainActivity extends Activity {
                 ib.put("sniffing", new JSONObject().put("enabled", true).put("destOverride", new JSONArray().put("tls").put("http")).put("routeOnly", true));
                 }
             }
+        return masque;
         }
     void finishEmergency(JSONObject cfg, WarpAccount.Account warp, String warpErr) {
         try {
             vpnRequestPending = false;
             File f = new File(getCacheDir(), "vpn-config.json");
             if (warp != null) {
-                try { applyWarp(cfg, warp); } catch (Exception e) { warp = null; warpErr = e.toString(); }
+                boolean masque = false;
+                try { masque = applyWarp(cfg, warp); } catch (Exception e) { warp = null; warpErr = e.toString(); }
                 }
             journal(warp != null ? "WARP: релей Discord включён (Cloudflare); YouTube прежним путём" : warpErr != null ? "WARP: релей недоступен (" + warpErr + "), Discord через движок" : "WARP: регистрация релея в фоне, Discord пока через движок");
             try(FileOutputStream out = new FileOutputStream(f)) {
@@ -2103,7 +2142,7 @@ public class MainActivity extends Activity {
             VpnTunnelService.state = "Подключение…";
             VpnTunnelService.detail = "Запускаю локальный обход DPI";
             vpnRequestPending = true;
-            startForegroundService(new Intent(this, VpnTunnelService.class).setAction(VpnTunnelService.START).putExtra("dpi_mode", true).putExtra("scout_profile", selectedEmergencyProfile).putExtra("skip_tg_startup", prefs.getBoolean("skip_tg_startup", false)).putExtra("check_instagram", prefs.getBoolean("check_instagram", true)).putExtra("dpi_strategy", prefs.getInt("dpi_strategy", 1)).putExtra("dpi_preview_fix", prefs.getBoolean("dpi_preview_fix", true)).putExtra("dpi_discord_fix", prefs.getBoolean("dpi_discord_fix", true)).putExtra("dns_xray", true));
+            startForegroundService(new Intent(this, VpnTunnelService.class).setAction(VpnTunnelService.START).putExtra("dpi_mode", true).putExtra("scout_profile", selectedEmergencyProfile).putExtra("skip_tg_startup", prefs.getBoolean("skip_tg_startup", false)).putExtra("check_instagram", prefs.getBoolean("check_instagram", true)).putExtra("dpi_strategy", prefs.getInt("dpi_strategy", 1)).putExtra("dpi_preview_fix", prefs.getBoolean("dpi_preview_fix", true)).putExtra("dpi_discord_fix", prefs.getBoolean("dpi_discord_fix", true)).putExtra("dns_xray", true).putExtra("masque", masque));
             ui.postDelayed(() -> {
                 vpnRequestPending = false; if (!VpnTunnelService.active && VpnTunnelService.state.equals("Подключение…") && "LOCAL_DPI".equals(VpnTunnelService.selectedKey)) {
                     VpnTunnelService.state = "Ошибка VPN"; VpnTunnelService.selectedKey = ""; VpnTunnelService.detail = "Экстренный режим не запустился"; new File(getCacheDir(), "vpn-config.json").delete(); }
@@ -2179,9 +2218,10 @@ public class MainActivity extends Activity {
             return;
             }
         final String preparedText;
+        final boolean masque;
         try {
             JSONObject prepared = new JSONObject(cfg.toString());
-            applyWarp(prepared, warp);
+            masque = applyWarp(prepared, warp);
             preparedText = prepared.toString();
             } catch (Exception e) {
             journal("WARP: не смог собрать конфиг релея (" + safeError(e) + "), остаюсь на движке");
@@ -2220,7 +2260,7 @@ public class MainActivity extends Activity {
                     VpnTunnelService.state = "Подключение…";
                     VpnTunnelService.detail = "Запускаю локальный обход DPI с релеем";
                     vpnRequestPending = true;
-                    startForegroundService(new Intent(MainActivity.this, VpnTunnelService.class).setAction(VpnTunnelService.START).putExtra("dpi_mode", true).putExtra("scout_profile", selectedEmergencyProfile).putExtra("skip_tg_startup", prefs.getBoolean("skip_tg_startup", false)).putExtra("check_instagram", prefs.getBoolean("check_instagram", true)).putExtra("dpi_strategy", prefs.getInt("dpi_strategy", 1)).putExtra("dpi_preview_fix", prefs.getBoolean("dpi_preview_fix", true)).putExtra("dpi_discord_fix", prefs.getBoolean("dpi_discord_fix", true)).putExtra("dns_xray", true));
+                    startForegroundService(new Intent(MainActivity.this, VpnTunnelService.class).setAction(VpnTunnelService.START).putExtra("dpi_mode", true).putExtra("scout_profile", selectedEmergencyProfile).putExtra("skip_tg_startup", prefs.getBoolean("skip_tg_startup", false)).putExtra("check_instagram", prefs.getBoolean("check_instagram", true)).putExtra("dpi_strategy", prefs.getInt("dpi_strategy", 1)).putExtra("dpi_preview_fix", prefs.getBoolean("dpi_preview_fix", true)).putExtra("dpi_discord_fix", prefs.getBoolean("dpi_discord_fix", true)).putExtra("dns_xray", true).putExtra("masque", masque));
                     journal("WARP: релей Discord включён (Cloudflare); YouTube прежним путём");
                     ui.postDelayed(() -> {
                         vpnRequestPending = false; if (!VpnTunnelService.active && VpnTunnelService.state.equals("Подключение…") && "LOCAL_DPI".equals(VpnTunnelService.selectedKey)) {

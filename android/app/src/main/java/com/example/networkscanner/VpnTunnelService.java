@@ -27,7 +27,8 @@ import hev.htproxy.TProxyService;
     private volatile Thread connectThread;
     private final Object lock = new Object(), stopLock = new Object();
     private ParcelFileDescriptor tun;
-    private java.lang.Process core, bypass;
+    private java.lang.Process core, bypass, masqueProc;
+    private volatile boolean masqueMode = false;
     private volatile java.util.ArrayList < String > lastDpiCmd;
     private volatile int engineRestarts;
     private org.flowseal.tgwsproxy.proxy.ScoutBridge telegramBridge;
@@ -231,6 +232,9 @@ import hev.htproxy.TProxyService;
     private File xlog() {
         return new File(getCacheDir(), "vpn-core.log");
         }
+    private File ulog() {
+        return new File(getCacheDir(), "usque.log");
+        }
     private File xaccess() {
         return new File(getCacheDir(), "xray-access.log");
         }
@@ -423,6 +427,17 @@ import hev.htproxy.TProxyService;
                 for (int i = from; i < kept.size(); i++) data.append(kept.get(i)).append('\n');
                 if (kept.isEmpty()) data.append("(нет строк wireguard/handshake/error)\n");
                 }
+            else if ("USQUE".equals(label)) {
+                // MASQUE relay (usque) subprocess log: connection state.
+                java.util.ArrayList<String> kept = new java.util.ArrayList<>();
+                for (String line : lines) {
+                    String low = line.toLowerCase(java.util.Locale.ROOT);
+                    if (low.contains("connected") || low.contains("masque") || low.contains("error") || low.contains("fail") || low.contains("listen") || low.contains("socks") || low.contains("warp") || low.contains("handshake") || low.contains("connect")) kept.add(line);
+                    }
+                int from = Math.max(0, kept.size() - 15);
+                for (int i = from; i < kept.size(); i++) data.append(kept.get(i)).append('\n');
+                if (kept.isEmpty()) data.append("(нет строк MASQUE)\n");
+                }
             else {
                 java.util.LinkedHashMap<String, Integer> targets = new java.util.LinkedHashMap<>();
                 java.util.ArrayList<String> kept = new java.util.ArrayList<>();
@@ -497,6 +512,7 @@ import hev.htproxy.TProxyService;
             dpiDiscordFix = intent.getBooleanExtra("dpi_discord_fix", false);
             dpiStrategy = Math.max(0, Math.min(6, intent.getIntExtra("dpi_strategy", 0)));
             xrayDnsMode = dpiMode || intent.getBooleanExtra("dns_xray", true);
+            masqueMode = intent.getBooleanExtra("masque", false);
             active = true;
             current = this;
             stopping = false;
@@ -623,6 +639,23 @@ import hev.htproxy.TProxyService;
             checkStopped();
             core = new ProcessBuilder(exe.getAbsolutePath(), "run", "-c", config().getAbsolutePath()).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.to(xlog())).start();
             }
+        }
+    private void startMasque() {
+        if (!masqueMode) return;
+        try {
+            if (masqueProc != null && masqueProc.isAlive()) return;
+            File exe = new File(getApplicationInfo().nativeLibraryDir, "libusque.so");
+            File cfg = new File(getCacheDir(), "usque-config.json");
+            if (!exe.canExecute() || !cfg.isFile()) {
+                audit("MASQUE: бинарь usque или конфиг отсутствуют — релей недоступен");
+                return;
+                }
+            masqueProc = new ProcessBuilder(exe.getAbsolutePath(), "-c", cfg.getAbsolutePath(), "socks", "-b", "127.0.0.1", "-p", "19994", "--http2")
+                .redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.to(ulog())).start();
+            audit("MASQUE (usque): SOCKS 127.0.0.1:19994 запущен (HTTP/2, TCP/443)");
+            } catch (Exception e) {
+                audit("MASQUE (usque): запуск не удался (" + e + ")");
+                }
         }
     private void restartCombined(String engine, java.util.List < TelegramAuto.Choice > telegram, int preview, GatewayAuto.Choice gateway, DiscordRestAuto.Choice rest, DiscordMediaAuto.Choice media, DiscordMediaAuto.Choice cdn) throws Exception {
         synchronized (lock) {
@@ -1606,6 +1639,7 @@ import hev.htproxy.TProxyService;
             restartCore(exe);
             waitPort(19991, 5000);
             waitPort(19992, 5000);
+            startMasque();
             engineRestarts = 0;
             audit("мониторинг: Xray перезапущен");
             return true;
@@ -2592,6 +2626,7 @@ import hev.htproxy.TProxyService;
                 }
             waitPort(19991, 5000);
             waitPort(19992, 5000);
+            startMasque();
             if (!dpiMode) verifyProxy();
             checkStopped();
             if (dpiMode && preliminary != null) finalPair = verifyAdaptiveFinal(preliminary);
@@ -3144,6 +3179,7 @@ import hev.htproxy.TProxyService;
                     boolean coreRestarted = dpiMode && tryRestartCore();
                     if (!coreRestarted) throw new IOException(dpiMode ? "Экстренный режим остановился" : "Туннель или Xray остановился");
                     }
+                if (masqueMode && (masqueProc == null || !masqueProc.isAlive())) startMasque();
                 if (dpiMode && ++monitorTick % 12 == 0 && !stopping) {
                     // Periodic diagnostic tails (96070): the device
                     // journals kept being copied mid-session before the
@@ -3157,6 +3193,7 @@ import hev.htproxy.TProxyService;
                         dumpLogTail(xaccess(), "XRAY-ACCESS", 12000);
                         dumpLogTail(dpiLog(), "BYEDPI-DEBUG", 12000);
                         dumpLogTail(xlog(), "XRAY-CORE", 12000);
+                        dumpLogTail(ulog(), "USQUE", 12000);
                         }
                     // Two independent control targets (96085): one
                     // blocked range (gstatic on the broken Wi-Fi)
@@ -3247,6 +3284,11 @@ import hev.htproxy.TProxyService;
                             ProcessTermination.stop(core, 1000); } catch (Exception ignored) {
                             }
                         core = null; }
+                    if (masqueProc != null) {
+                        try {
+                            ProcessTermination.stop(masqueProc, 1000); } catch (Exception ignored) {
+                            }
+                        masqueProc = null; }
                     if (bypass != null) {
                         try {
                             ProcessTermination.stop(bypass, 1000); } catch (Exception ignored) {
@@ -3261,7 +3303,7 @@ import hev.htproxy.TProxyService;
                             interrupted = true; }
                         }
                     if (interrupted) Thread.currentThread().interrupt(); }
-                connectThread = null; readVoiceTrace(); dumpLogTail(xaccess(), "XRAY-ACCESS", 40960); dumpLogTail(dpiLog(), "BYEDPI-DEBUG", 40960); dumpLogTail(xlog(), "XRAY-CORE", 40960); config().delete(); tunconfig().delete(); xlog().delete(); dpiLog().delete(); xaccess().delete(); synchronized (voiceTraceLock) {
+                connectThread = null; readVoiceTrace(); dumpLogTail(xaccess(), "XRAY-ACCESS", 40960); dumpLogTail(dpiLog(), "BYEDPI-DEBUG", 40960); dumpLogTail(xlog(), "XRAY-CORE", 40960); dumpLogTail(ulog(), "USQUE", 40960); config().delete(); tunconfig().delete(); xlog().delete(); dpiLog().delete(); xaccess().delete(); ulog().delete(); synchronized (voiceTraceLock) {
                     voiceTraceCounts = null; }
                 audit("сервис VPN остановлен"); synchronized (stopLock) {
                     current = null; selectedKey = ""; if (!keepStatus) {
