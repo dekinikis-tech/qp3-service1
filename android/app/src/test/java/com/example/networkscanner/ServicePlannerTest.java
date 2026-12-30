@@ -100,7 +100,7 @@ public class ServicePlannerTest {
         assertEquals(2, ladder.size());
         String gw = null, rest = null;
         for (String s : ladder) {
-            if (s.contains("discord-gateway-clean-disoob")) gw = s;
+            if (s.contains("gw-disoob-trickle")) gw = s;
             if (s.contains("discord-disoob-rcvbuf")) rest = s;
         }
         assertNotNull("gateway-clean-disoob segment", gw);
@@ -111,7 +111,7 @@ public class ServicePlannerTest {
         assertFalse(rest.contains("--autottl"));
         assertTrue(gw.contains("-q1+s"));
         assertTrue(rest.contains("-q1+s"));
-        assertFalse(gw.contains("--rcvbuf"));
+        assertTrue(gw.contains("--rcvbuf 256:256"));
         assertTrue(rest.contains("--rcvbuf 256:131072"));
         assertFalse(gw.contains("--tlsrec"));
         assertFalse(rest.contains("--tlsrec"));
@@ -128,13 +128,13 @@ public class ServicePlannerTest {
         // 96207 discriminator B2: single disoob+rcvbuf group -
         // no cascade rung, no oob+tlsrec rung.
         // 96209 split: TWO segments - the gateway-clean-disoob
-        // group (96162 form, NO rcvbuf) and the full-list
+        // group (disoob + rcvbuf 256:256 trickle, 96215) and the full-list
         // disoob+rcvbuf group. Pick by comment, order-free.
         List<String> segs = discordLadderSegments(build());
         assertEquals(2, segs.size());
         String gw = null, rest = null;
         for (String s : segs) {
-            if (s.contains("discord-gateway-clean-disoob")) gw = s;
+            if (s.contains("gw-disoob-trickle")) gw = s;
             if (s.contains("discord-disoob-rcvbuf")) rest = s;
         }
         assertNotNull("gateway-clean-disoob segment", gw);
@@ -142,7 +142,7 @@ public class ServicePlannerTest {
         assertTrue(gw.contains("-q1+s"));
         assertTrue(gw.contains("-s25+s"));
         assertTrue(gw.contains("-o5+s"));
-        assertFalse(gw.contains("--rcvbuf"));
+        assertTrue(gw.contains("--rcvbuf 256:256"));
         assertTrue(rest.contains("-q1+s"));
         assertTrue(rest.contains("-s25+s"));
         assertTrue(rest.contains("-o5+s"));
@@ -184,7 +184,7 @@ public class ServicePlannerTest {
         // Order-insensitive: pick segments by group comment.
         String gw = null, rest = null;
         for (String seg : a) {
-            if (seg.contains("discord-gateway-clean-disoob")) gw = seg;
+            if (seg.contains("gw-disoob-trickle")) gw = seg;
             if (seg.contains("discord-disoob-rcvbuf")) rest = seg;
         }
         assertNotNull("gateway-clean-disoob segment present", gw);
@@ -192,7 +192,7 @@ public class ServicePlannerTest {
         assertTrue(gw.contains("-q1+s"));
         assertTrue(gw.contains("-s25+s"));
         assertTrue(gw.contains("-o5+s"));
-        assertFalse(gw.contains("--rcvbuf"));
+        assertTrue(gw.contains("--rcvbuf 256:256"));
         assertTrue(rest.contains("-q1+s"));
         assertTrue(rest.contains("--rcvbuf 256:131072"));
         assertFalse(gw.contains("--fake"));
@@ -219,10 +219,10 @@ public class ServicePlannerTest {
                 autos.add(tokens.get(end + 1));
                 String seg = String.join(" ", tokens.subList(i, end));
                 assertFalse(seg.contains("--auto-mode"));
-                if (seg.contains("discord-gateway-clean-disoob")) {
+                if (seg.contains("gw-disoob-trickle")) {
                     // Gateway split group: host list is the gateway
                     // only, and rcvbuf must NOT reach the live WS.
-                    assertFalse(seg.contains("--rcvbuf"));
+                    assertTrue(seg.contains("--rcvbuf 256:256"));
                 } else {
                     // Full Discord host list on the REST/media group.
                     // 96214: gateway host must NOT be in this list.

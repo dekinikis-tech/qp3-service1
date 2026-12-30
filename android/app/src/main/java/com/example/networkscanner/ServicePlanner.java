@@ -231,9 +231,20 @@ import java.util.*;
     // 96209 gateway split: 96162 in-app presence worked with the
     // gateway on CLEAN disoob (disorder 1+s split 25 OOB) and no
     // rcvbuf; 96208 put the gateway on disoob+rcvbuf and the app
-    // died although probes went green. So the gateway WS gets
-    // its proven 96162 form back, while the REST/media hosts
-    // keep disoob+rcvbuf (full 65536B page load in 96208).
+    // died although probes went green. So the gateway WS got its
+    // proven 96162 form back in 96209, while the REST/media hosts
+    // kept disoob+rcvbuf (full 65536B page load in 96208).
+    // 96215 verdicts: 96213 split never engaged (stale persisted
+    // host-cache, fixed in 96214); 96214 journal shows the clean
+    // group engaged (g3=3 calls) yet gateway still cut downstream
+    // at recv=1322B - the 96162 form is NOT sufficient on this
+    // carrier anymore. Fork rcvbuf semantics (disassembly, 96108):
+    // initial SO_RCVBUF at connect, restore value applied after
+    // 2049 proxied bytes; 256:131072 therefore opens the window
+    // to 128KB right after the first flight fragment and the DPI
+    // completes the certificate reassembly -> cut (~5KB in 96213).
+    // 96215: restore value 256 too - the window NEVER opens, the
+    // whole ServerHello flight trickles below reassembly size.
     static final String[] DISCORD_GATEWAY = { "gateway.discord.gg" };
     static void addLadderGroup(ArrayList < String > out, String[] hosts, String name, String nextDetect, String... flags) {
         out.add("--hosts");
@@ -389,7 +400,10 @@ import java.util.*;
         // splits the ServerHello flight so it completes slowly.
         // No race, no ladder, no siblings. Relay stays disabled
         // (MainActivity.applyWarp), Discord reaches the engine.
-        addGroupRaw(out, DISCORD_GATEWAY, "--comment", "discord-gateway-clean-disoob", "-q1+s", "-s25+s", "-o5+s");
+        // 96215: gateway = disoob + rcvbuf 256:256 (window never
+        // opens; see DISCORD_GATEWAY comment). REST/media group
+        // unchanged this round (256:131072 delivered 29-65KB).
+        addGroupRaw(out, DISCORD_GATEWAY, "--comment", "gw-disoob-trickle", "-q1+s", "-s25+s", "-o5+s", "--rcvbuf", "256:256");
         addGroupRaw(out, DISCORD_ALL, "--comment", "discord-disoob-rcvbuf", "-q1+s", "-s25+s", "-o5+s", "--rcvbuf", "256:131072");
         // 96154 ROLLBACK TEST: no dedicated googlevideo group.
         // The original simple planner (d9507b4) carried

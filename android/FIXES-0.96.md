@@ -1215,6 +1215,34 @@ single-attempt (desktop only, ~21с вместо ~63с за проверку);
 - Вердикты: Discord живёт в приложении (статус/чат/медиа устойчиво) → виноваты race/сиблинги, лестницу пересобираем поверх r6. Умирает с тем же downstream-срезом → DPI downstream/«честной» пересборки, формы ClientHello бесполезны; следующий кандидат — r6+rcvbuf одной группой.
 - Пробу в тесте не смотреть: Java-пробы Discord ранее расходились с поведением приложения (96089/96096); вердикт — только приложение + BYEDPI-DEBUG (calls группы discord-r6-clean, recv в close-while-waiting).
 
+## 96215 - gateway trickle: rcvbuf 256:256, window never opens (96214 journal verdict)
+
+- 96214 journal (routing fix confirmed working): groups show
+  `g3(discord-gateway-clean-disoob)=3` calls and no bad cache-hit
+  lines - the split now engages. But the gateway flow still dies:
+  `close while waiting reply: gateway.discord.gg, wait=22605ms,
+  recv=1322`. Media similarly recv=1337. So clean disoob (96162
+  form) is cut downstream on this carrier NOW; the ClientHello
+  side passes (handshake completes, ServerHello starts), the DPI
+  kills on the return flight. User symptom matches: Discord app
+  disconnects and loops reconnecting ("tries RTC" - voice signals
+  over the same gateway WS).
+- Fork rcvbuf semantics (disassembly of libscoutfast.so, 96108):
+  `--rcvbuf init:rest` sets SO_RCVBUF=init at connect and applies
+  `rest` once 2049 proxied bytes pass; init must be in
+  [256, 1048576]. Every rcvbuf use so far was 256:131072 - the
+  window opens to 128KB after ~2KB, DPI finishes reassembling the
+  certificate and cuts (96213 rcvbuf-gateway: ~5019-5052B).
+- 96215: gateway group renamed `gw-disoob-trickle` =
+  `-q1+s -s25+s -o5+s --rcvbuf 256:256`: the restore value equals
+  the initial minimum, so the receive window never opens and the
+  entire ServerHello flight trickles in sub-reassembly pieces
+  (zapret wssize analogue; rcvbuf is the fork's only return-path
+  primitive). REST/media group unchanged (256:131072 delivered
+  29884B/65536B page-class volumes). Judge in-app; journal tell:
+  gateway close-while-waiting recv >> 1322B or absent = trickle
+  is passing the DPI inspection.
+
 ## 96214 - persisted host-cache poisoned gateway routing; removed (96213 journal verdict)
 
 - 96213 journal: groups `g3(discord-gateway-clean-disoob)=0` calls,
