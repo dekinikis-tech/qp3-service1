@@ -93,9 +93,8 @@ public class ServicePlannerTest {
         // sustained flows; the engine now measures hops per IP.
         // 96207 discriminator B2: Discord is disoob(+rcvbuf) -
         // no hostfake/fakedsplit siblings, no autottl.
-        // 96209 split: TWO segments (gateway-clean-disoob +
-        // full-list disoob+rcvbuf); BOTH carry -q1+s, neither
-        // carries fake/autottl/tlsrec; rcvbuf only on the second.
+        // 96228: gw/rest disoob+rcvbuf, media hostfake+rcvbuf;
+        // no tlsrec on any Discord segment.
         List<String> ladder = discordLadderSegments(build());
         assertEquals(3, ladder.size());
         String gw = null, rest = null, media = null;
@@ -109,13 +108,13 @@ public class ServicePlannerTest {
         assertNotNull("discord-media-hostfake segment", media);
         assertFalse(gw.contains("--fake"));
         assertFalse(rest.contains("--fake"));
-        assertFalse(media.contains("--fake"));
+        assertTrue(media.contains("--fake-sni www.google.com"));
         assertFalse(gw.contains("--autottl"));
         assertFalse(rest.contains("--autottl"));
-        assertFalse(media.contains("--autottl"));
+        assertTrue(media.contains("--autottl 2:3-12"));
         assertTrue(gw.contains("-q1+s"));
         assertTrue(rest.contains("-q1+s"));
-        assertTrue(media.contains("-q1+s"));
+        assertFalse(media.contains("-q1+s"));
         assertTrue(gw.contains("--rcvbuf 256:256"));
         assertTrue(rest.contains("--rcvbuf 256:2048"));
         assertTrue(media.contains("--rcvbuf 256:1024"));
@@ -161,12 +160,12 @@ public class ServicePlannerTest {
         assertFalse(rest.contains("-d35+s"));
         assertFalse(rest.contains("-At,r,s"));
         assertFalse(rest.contains("-An"));
-        assertTrue(media.contains("-q1+s"));
-        assertTrue(media.contains("-s25+s"));
-        assertTrue(media.contains("-o5+s"));
+        assertTrue(media.contains("--fake-sni www.google.com"));
+        assertTrue(media.contains("--fake-offset 0+h"));
+        assertTrue(media.contains("--autottl 2:3-12"));
         assertTrue(media.contains("--rcvbuf 256:1024"));
         assertFalse(media.contains("--tlsrec"));
-        assertFalse(media.contains("--fake"));
+        assertFalse(media.contains("-q1+s"));
         ServicePlanner.tgVariant = 2;
         String tg = segment(build(), "web.telegram.org");
         assertTrue(tg.contains("-d35+s"));
@@ -212,7 +211,7 @@ public class ServicePlannerTest {
         assertTrue(gw.contains("--rcvbuf 256:256"));
         assertTrue(rest.contains("-q1+s"));
         assertTrue(rest.contains("--rcvbuf 256:2048"));
-        assertTrue(media.contains("-q1+s"));
+        assertTrue(media.contains("--fake-sni www.google.com"));
         assertTrue(media.contains("--rcvbuf 256:1024"));
         assertFalse(gw.contains("--fake"));
         assertFalse(rest.contains("--fake"));
@@ -222,7 +221,7 @@ public class ServicePlannerTest {
         assertFalse(rest.contains("--auto-mode"));
         assertFalse(gw.contains("--auto t"));
         assertFalse(rest.contains("--auto t"));
-        assertFalse(media.contains("--fake"));
+        assertFalse(media.contains("-q1+s"));
         assertFalse(media.contains("--tlsrec"));
         assertFalse(media.contains("--auto-mode"));
         assertFalse(media.contains("--auto t"));
