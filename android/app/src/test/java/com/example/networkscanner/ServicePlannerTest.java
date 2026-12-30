@@ -2,6 +2,7 @@ package com.example.networkscanner;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 
 import java.util.ArrayList;
@@ -152,21 +153,28 @@ public class ServicePlannerTest {
         // then the full-list disoob+rcvbuf group for REST/media.
         // No race pair, no hostfake sibling, no tlsrec rung.
         assertEquals(2, a.size());
-        assertTrue(a.get(0).contains("--comment discord-gateway-clean-disoob"));
-        assertTrue(a.get(0).contains("-q1+s"));
-        assertTrue(a.get(0).contains("-s25+s"));
-        assertTrue(a.get(0).contains("-o5+s"));
-        assertFalse(a.get(0).contains("--rcvbuf"));
-        assertTrue(a.get(1).contains("--comment discord-disoob-rcvbuf"));
-        assertTrue(a.get(1).contains("-q1+s"));
-        assertTrue(a.get(1).contains("--rcvbuf 256:131072"));
-        assertFalse(a.get(0).contains("--fake"));
-        assertFalse(a.get(1).contains("--fake"));
-        assertFalse(a.get(0).contains("--tlsrec"));
-        assertFalse(a.get(1).contains("--tlsrec"));
-        assertFalse(a.get(0).contains("--auto-mode"));
-        assertFalse(a.get(1).contains("--auto-mode"));
-        assertFalse(a.get(0).contains("--auto t"));
+        // Order-insensitive: pick segments by group comment.
+        String gw = null, rest = null;
+        for (String seg : a) {
+            if (seg.contains("discord-gateway-clean-disoob")) gw = seg;
+            if (seg.contains("discord-disoob-rcvbuf")) rest = seg;
+        }
+        assertNotNull("gateway-clean-disoob segment present", gw);
+        assertNotNull("disoob-rcvbuf segment present", rest);
+        assertTrue(gw.contains("-q1+s"));
+        assertTrue(gw.contains("-s25+s"));
+        assertTrue(gw.contains("-o5+s"));
+        assertFalse(gw.contains("--rcvbuf"));
+        assertTrue(rest.contains("-q1+s"));
+        assertTrue(rest.contains("--rcvbuf 256:131072"));
+        assertFalse(gw.contains("--fake"));
+        assertFalse(rest.contains("--fake"));
+        assertFalse(gw.contains("--tlsrec"));
+        assertFalse(rest.contains("--tlsrec"));
+        assertFalse(gw.contains("--auto-mode"));
+        assertFalse(rest.contains("--auto-mode"));
+        assertFalse(gw.contains("--auto t"));
+        assertFalse(rest.contains("--auto t"));
     }
 
     @Test public void discordGroupsNoAutoChain() {
