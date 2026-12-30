@@ -78,6 +78,13 @@ def main():
 
     # Every .so the code executes/loads must be shipped.
     for lib in sorted(set(re.findall(r'"(lib[A-Za-z0-9_-]+\.so)"', all_code))):
+        if lib == "libusque.so":
+            # Staged by CI at build time (pinned usque android_arm64 zip,
+            # sha256-checked in the workflow); absent in a plain checkout,
+            # where the app simply falls back to the WireGuard relay.
+            if (jni / lib).is_file():
+                check((jni / lib).read_bytes()[:4] == b"\x7fELF", "libusque.so is ELF")
+            continue
         check((jni / lib).is_file(), f"code-referenced native lib shipped: {lib}")
 
     # R.drawable.* references must resolve to a source resource.
