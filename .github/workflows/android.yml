@@ -707,6 +707,38 @@ jobs:
               kill $UPID 2>/dev/null || true
               sleep 1
             done
+              echo "--- cloudflareaccess edge endpoint tests:" >> $R
+              EDGEIP=$(python3 -c "import socket; print(socket.getaddrinfo('cloudflareaccess.com',443,socket.AF_INET)[0][4][0])" 2>/dev/null || echo "")
+              MASQUEIP=$(python3 -c "import socket; print(socket.getaddrinfo('consumer-masque.cloudflareclient.com',443,socket.AF_INET)[0][4][0])" 2>/dev/null || echo "")
+              echo "EDGEIPS cloudflareaccess=$EDGEIP consumer-masque=$MASQUEIP" >> $R
+              for IP in $EDGEIP $MASQUEIP; do
+                [ -z "$IP" ] && continue
+                python3 -c "import json; c=json.load(open('config.json')); c['endpoint_v4']='$IP'; c['endpoint_h2_v4']='$IP'; json.dump(c, open('lab/usque-edge-$IP.json','w'))" >> $R 2>&1 || { echo "USQUE-EDGE-CFG-FAIL $IP" >> $R; continue; }
+                ./usquebin/usque -c lab/usque-edge-$IP.json socks -b 127.0.0.1 -p 19998 --http2 --insecure > lab/usque-edge-$IP.log 2>&1 &
+                UPID=$!
+                sleep 3
+                curl -s -o /dev/null -w "USQUE-EDGE[$IP] discord HTTP %{http_code} t=%{time_total} " --max-time 12 --socks5-hostname 127.0.0.1:19998 https://discord.com/ >> $R 2>&1 || echo "USQUE-EDGE-DISCORD-FAIL $IP" >> $R
+                curl -s --max-time 12 --socks5-hostname 127.0.0.1:19998 https://www.cloudflare.com/cdn-cgi/trace > lab/trace-edge.txt 2>>$R || true
+                grep -q "warp=on" lab/trace-edge.txt && echo "USQUE-EDGE[$IP] EGRESS PASS" >> $R || echo "USQUE-EDGE[$IP] EGRESS FAIL" >> $R
+                tail -n 2 lab/usque-edge-$IP.log >> $R 2>&1 || true
+                kill $UPID 2>/dev/null || true
+                sleep 1
+              done
+              echo "--- usque H2 via local xray HTTP proxy (plumbing):" >> $R
+              python3 -c "import json; json.dump({'inbounds':[{'port':19992,'protocol':'http','listen':'127.0.0.1'}],'outbounds':[{'protocol':'freedom','tag':'direct'}]}, open('lab/xray-httpproxy.json','w'))" >> $R 2>&1 || echo "XRAYHP-CFG-FAIL" >> $R
+              ./xraybin/xray run -c lab/xray-httpproxy.json > lab/xrayhp.log 2>&1 &
+              XPID=$!
+              sleep 2
+              HTTPS_PROXY=http://127.0.0.1:19992 ./usquebin/usque socks -b 127.0.0.1 -p 19998 --http2 > lab/usque-viahp.log 2>&1 &
+              UPID=$!
+              sleep 3
+              kill -0 $UPID 2>/dev/null && echo "usque viahp alive" >> $R || echo "USQUE-VIAHP-DEAD" >> $R
+              curl -s -o /dev/null -w "USQUE-VIAHP discord HTTP %{http_code} t=%{time_total} " --max-time 15 --socks5-hostname 127.0.0.1:19998 https://discord.com/ >> $R 2>&1 || echo "USQUE-VIAHP-DISCORD-FAIL" >> $R
+              curl -s --max-time 15 --socks5-hostname 127.0.0.1:19998 https://www.cloudflare.com/cdn-cgi/trace > lab/trace-viahp.txt 2>>$R || true
+              grep -q "warp=on" lab/trace-viahp.txt && echo "USQUE-VIAHP EGRESS PASS" >> $R || echo "USQUE-VIAHP EGRESS FAIL" >> $R
+              tail -n 3 lab/usque-viahp.log >> $R 2>&1 || true
+              kill $UPID 2>/dev/null || true
+              kill $XPID 2>/dev/null || true
           ./usquebin/usque socks -b 127.0.0.1 -p 19995 --http2 > lab/usque-h2.log 2>&1 &
           UPID=$!
           sleep 4
