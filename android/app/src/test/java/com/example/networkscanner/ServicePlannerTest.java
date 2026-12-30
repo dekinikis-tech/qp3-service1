@@ -114,16 +114,31 @@ public class ServicePlannerTest {
         // every later group. It also carried -t10/-b1500/-f-1/-S.
         // 96207 discriminator B2: single disoob+rcvbuf group -
         // no cascade rung, no oob+tlsrec rung.
-        String seg = discordLadderSegments(build()).get(0);
-        assertTrue(seg.contains("-q1+s"));
-        assertTrue(seg.contains("-s25+s"));
-        assertTrue(seg.contains("-o5+s"));
-        assertTrue(seg.contains("--rcvbuf 256:131072"));
-        assertFalse(seg.contains("--tlsrec"));
-        assertFalse(seg.contains("-d1"));
-        assertFalse(seg.contains("-d35+s"));
-        assertFalse(seg.contains("-At,r,s"));
-        assertFalse(seg.contains("-An"));
+        // 96209 split: TWO segments - the gateway-clean-disoob
+        // group (96162 form, NO rcvbuf) and the full-list
+        // disoob+rcvbuf group. Pick by comment, order-free.
+        List<String> segs = discordLadderSegments(build());
+        assertEquals(2, segs.size());
+        String gw = null, rest = null;
+        for (String s : segs) {
+            if (s.contains("discord-gateway-clean-disoob")) gw = s;
+            if (s.contains("discord-disoob-rcvbuf")) rest = s;
+        }
+        assertNotNull("gateway-clean-disoob segment", gw);
+        assertNotNull("disoob-rcvbuf segment", rest);
+        assertTrue(gw.contains("-q1+s"));
+        assertTrue(gw.contains("-s25+s"));
+        assertTrue(gw.contains("-o5+s"));
+        assertFalse(gw.contains("--rcvbuf"));
+        assertTrue(rest.contains("-q1+s"));
+        assertTrue(rest.contains("-s25+s"));
+        assertTrue(rest.contains("-o5+s"));
+        assertTrue(rest.contains("--rcvbuf 256:131072"));
+        assertFalse(rest.contains("--tlsrec"));
+        assertFalse(rest.contains("-d1"));
+        assertFalse(rest.contains("-d35+s"));
+        assertFalse(rest.contains("-At,r,s"));
+        assertFalse(rest.contains("-An"));
         ServicePlanner.tgVariant = 2;
         String tg = segment(build(), "web.telegram.org");
         assertTrue(tg.contains("-d35+s"));
