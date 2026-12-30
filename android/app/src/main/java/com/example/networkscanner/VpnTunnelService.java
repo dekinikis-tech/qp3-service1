@@ -1746,7 +1746,7 @@ import hev.htproxy.TProxyService;
             ServicePlanner.discordRestVariant = -1;
             ServicePlanner.discordMediaVariant = -1;
             ServicePlanner.hostCacheFile = new File(getFilesDir(), "hostcache.txt").getAbsolutePath();
-            audit("Discord: единая группа движка discord-disoob-rcvbuf (без гонки/лестницы); Java-подбор Discord пропущен");
+            audit("Discord: шлюз — чистый disoob (форма 96162), остальные — disoob+rcvbuf; Java-подбор Discord пропущен");
             }
         final int[] tgVariant = { ServicePlanner.tgVariant };
         final int[] yiVariant = { ServicePlanner.youtubeiMethod };

@@ -209,9 +209,22 @@ import java.util.*;
     // googlevideo-winning METHODS[1] shape, never pinned whole
     // for Discord). Hostfake delta1 (96163 pin) is excluded: it
     // regressed the app to fully dead.
+    // 96209: host coverage is NOT the gap - upstream host_cmp
+    // (mpool.c, CMP_HOST) matches by suffix on a label boundary,
+    // so "discord.com" in this list covers api.discord.com and
+    // "discordapp.net" covers media.discordapp.net (verified in
+    // source 2026-12-30; the 96208 app-dead verdict therefore
+    // cannot be an ungrouped-app-hosts effect).
     static final String[] DISCORD_ALL = {
         "gateway.discord.gg", "discord.gg", "discord.com", "discordapp.com",
         "discordapp.net", "discord.media", "discordcdn.com", "discordcdn.net" };
+    // 96209 gateway split: 96162 in-app presence worked with the
+    // gateway on CLEAN disoob (disorder 1+s split 25 OOB) and no
+    // rcvbuf; 96208 put the gateway on disoob+rcvbuf and the app
+    // died although probes went green. So the gateway WS gets
+    // its proven 96162 form back, while the REST/media hosts
+    // keep disoob+rcvbuf (full 65536B page load in 96208).
+    static final String[] DISCORD_GATEWAY = { "gateway.discord.gg" };
     // Persistent host-cache file (set by VpnTunnelService to an
     // app-private absolute path); null = in-memory cache only.
     static volatile String hostCacheFile = null;
@@ -369,6 +382,7 @@ import java.util.*;
         // splits the ServerHello flight so it completes slowly.
         // No race, no ladder, no siblings. Relay stays disabled
         // (MainActivity.applyWarp), Discord reaches the engine.
+        addGroupRaw(out, DISCORD_GATEWAY, "--comment", "discord-gateway-clean-disoob", "-q1+s", "-s25+s", "-o5+s");
         addGroupRaw(out, DISCORD_ALL, "--comment", "discord-disoob-rcvbuf", "-q1+s", "-s25+s", "-o5+s", "--rcvbuf", "256:131072");
         // 96154 ROLLBACK TEST: no dedicated googlevideo group.
         // The original simple planner (d9507b4) carried

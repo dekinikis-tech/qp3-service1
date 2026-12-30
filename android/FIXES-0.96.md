@@ -1215,6 +1215,24 @@ single-attempt (desktop only, ~21с вместо ~63с за проверку);
 - Вердикты: Discord живёт в приложении (статус/чат/медиа устойчиво) → виноваты race/сиблинги, лестницу пересобираем поверх r6. Умирает с тем же downstream-срезом → DPI downstream/«честной» пересборки, формы ClientHello бесполезны; следующий кандидат — r6+rcvbuf одной группой.
 - Пробу в тесте не смотреть: Java-пробы Discord ранее расходились с поведением приложения (96089/96096); вердикт — только приложение + BYEDPI-DEBUG (calls группы discord-r6-clean, recv в close-while-waiting).
 
+## 96209 - gateway split back to its 96162-proven form (96208 app-dead verdict)
+
+- User tested 96208 in the Discord app: "Дискорд мёртв" - probes green
+  (discord.com HTTP 200, 65536B) but the app dead. Probe != app, again.
+- Host coverage falsified as cause: upstream byedpi mpool.c
+  `host_cmp` (CMP_HOST) matches by suffix on a label boundary -
+  "discord.com" in DISCORD_ALL already covers api.discord.com and
+  "discordapp.net" covers media.discordapp.net. The catch-all g7=58
+  calls were other apps' traffic, not ungrouped Discord hosts.
+- Remaining delta vs 96162 (the only run where the Discord app
+  showed online on the phone): 96162 gateway = clean disoob
+  (1+s / 25+s / 5+s, NO rcvbuf); 96208 gateway = disoob + rcvbuf,
+  app dead. rcvbuf helps one-shot page probes but delays/shapes the
+  long-lived gateway WS badly enough to kill steady state.
+- 96209: gateway host gets its own group `discord-gateway-clean-disoob`
+  (clean disoob, no rcvbuf); DISCORD_ALL keeps disoob+rcvbuf for
+  REST/media (full page load proven). Judge only in-app.
+
 ## 96207 — дискриминатор B2: Discord одной группой disoob+rcvbuf (B: r6 чистый — тот же downstream-срез)
 - Журнал 96206 (тест B, r6 clean): группа discord-r6-clean вызвана 13 раз, TLS-рукопожатие проходит (проба дошла до «HTTP заголовки»), но флоу умирает downstream: gateway recv=2555Б wait=14с, media recv=928Б. Race/сиблинги невиновны — DPI downstream/«честной» пересборки (согласуется с LAB-REPORT-96166 гипотеза 2 и zapret-документацией про DPI, проверяющие ServerHello: контрмера — wssize-сегментация обратного полёта).
 - Аудит по итогам: журнал больше не врёт про «лестницу» (VpnTunnelService:1749 — единая группа); фоновая регистрация WARP пропускается при RELAY_ENABLED=false (MainActivity: константа-переключатель у relay, гейт на warp-reg потоке) — на свежем старте больше не висят 30с таймауты к мёртвому API.

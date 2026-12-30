@@ -145,22 +145,35 @@ public class ServicePlannerTest {
         assertEquals(a, discordLadderSegments(build()));
         ServicePlanner.gatewayVariant = 11;
         assertEquals(a, discordLadderSegments(build()));
-        // 96207 discriminator B2: exactly ONE disoob+rcvbuf group,
-        // no race pair, no hostfake sibling, no tlsrec rung.
-        assertEquals(1, a.size());
+        // 96207 B2 + 96209 split: exactly TWO groups carry the
+        // gateway host - the clean-disoob gateway group FIRST
+        // (its 96162-proven form; 96208 verdict: rcvbuf on the
+        // gateway WS killed the app although probes went green),
+        // then the full-list disoob+rcvbuf group for REST/media.
+        // No race pair, no hostfake sibling, no tlsrec rung.
+        assertEquals(2, a.size());
+        assertTrue(a.get(0).contains("--comment discord-gateway-clean-disoob"));
         assertTrue(a.get(0).contains("-q1+s"));
-        assertTrue(a.get(0).contains("--rcvbuf 256:131072"));
+        assertTrue(a.get(0).contains("-s25+s"));
+        assertTrue(a.get(0).contains("-o5+s"));
+        assertFalse(a.get(0).contains("--rcvbuf"));
+        assertTrue(a.get(1).contains("--comment discord-disoob-rcvbuf"));
+        assertTrue(a.get(1).contains("-q1+s"));
+        assertTrue(a.get(1).contains("--rcvbuf 256:131072"));
         assertFalse(a.get(0).contains("--fake"));
+        assertFalse(a.get(1).contains("--fake"));
         assertFalse(a.get(0).contains("--tlsrec"));
+        assertFalse(a.get(1).contains("--tlsrec"));
         assertFalse(a.get(0).contains("--auto-mode"));
+        assertFalse(a.get(1).contains("--auto-mode"));
         assertFalse(a.get(0).contains("--auto t"));
-        // Group name lands in the engine dump for journal mapping.
-        assertTrue(a.get(0).contains("--comment discord-disoob-rcvbuf"));
     }
 
-    @Test public void discordSingleCleanGroupNoAutoChain() {
+    @Test public void discordGroupsNoAutoChain() {
         // 96204 discriminator B: race/trigger machinery fully off -
         // no "--auto t,r,s,c" chain, no "--auto-mode o,s" racing.
+        // 96209: two groups - gateway-clean-disoob (gateway host
+        // only, NO rcvbuf) then the full-list disoob+rcvbuf group.
         ArrayList<String> tokens = build();
         List<String> autos = new ArrayList<>();
         for (int i = 0; i + 1 < tokens.size(); i++) {
@@ -168,15 +181,24 @@ public class ServicePlannerTest {
                 int end = i + 1;
                 while (!"--auto".equals(tokens.get(end))) end++;
                 autos.add(tokens.get(end + 1));
-                assertFalse(String.join(" ", tokens.subList(i, end)).contains("--auto-mode"));
-                // Full Discord host list on the single group.
-                assertTrue(tokens.get(i + 1).contains("discord.com"));
-                assertTrue(tokens.get(i + 1).contains("discordapp.net"));
-                assertTrue(tokens.get(i + 1).contains("discordcdn.com"));
+                String seg = String.join(" ", tokens.subList(i, end));
+                assertFalse(seg.contains("--auto-mode"));
+                if (seg.contains("discord-gateway-clean-disoob")) {
+                    // Gateway split group: host list is the gateway
+                    // only, and rcvbuf must NOT reach the live WS.
+                    assertFalse(seg.contains("--rcvbuf"));
+                } else {
+                    // Full Discord host list on the REST/media group.
+                    assertTrue(tokens.get(i + 1).contains("discord.com"));
+                    assertTrue(tokens.get(i + 1).contains("discordapp.net"));
+                    assertTrue(tokens.get(i + 1).contains("discordcdn.com"));
+                    assertTrue(seg.contains("--rcvbuf 256:131072"));
+                }
             }
         }
-        assertEquals(1, autos.size());
+        assertEquals(2, autos.size());
         assertEquals("n", autos.get(0));
+        assertEquals("n", autos.get(1));
         // Ladder precedes Telegram groups, ipset and catch-all.
         int ladder = indexOfToken(tokens, "gateway.discord.gg");
         assertTrue(ladder < tokens.indexOf("--ipset"));
