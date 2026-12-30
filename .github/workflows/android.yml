@@ -622,7 +622,7 @@ jobs:
           unzip -qo usque.zip -d usquebin >> $R 2>&1 || echo "USQUE-UNZIP-FAIL" >> $R
           ls -la usquebin >> $R 2>&1 || true
           ./usquebin/usque version >> $R 2>&1 || true
-          timeout 90 ./usquebin/usque register >> $R 2>&1 || echo "USQUE-REG-FAIL" >> $R
+          printf 'y\n' | timeout 90 ./usquebin/usque register >> $R 2>&1 || echo "USQUE-REG-FAIL" >> $R
           cp config.json lab/usque-config.json 2>/dev/null || true
           ls -la config.json lab/usque-config.json >> $R 2>&1 || echo "USQUE-NOCONFIG" >> $R
           ./usquebin/usque socks -b 127.0.0.1 -p 19995 --http2 > lab/usque-h2.log 2>&1 &
