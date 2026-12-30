@@ -253,7 +253,7 @@ public class ServicePlannerTest {
                     assertTrue(tokens.get(i + 1).contains("discordapp.net"));
                     assertTrue(tokens.get(i + 1).contains("cdn.discordapp.com"));
                     assertTrue(tokens.get(i + 1).contains("discordcdn.com"));
-                    assertTrue(seg.contains("--rcvbuf 256:256"));
+                    assertTrue(seg.contains("--rcvbuf 256:1024"));
                 } else {
                     // REST host list (96218 split).
                     // 96214: gateway host must NOT be in this list.
