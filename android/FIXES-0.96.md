@@ -1215,6 +1215,49 @@ single-attempt (desktop only, ~21с вместо ~63с за проверку);
 - Вердикты: Discord живёт в приложении (статус/чат/медиа устойчиво) → виноваты race/сиблинги, лестницу пересобираем поверх r6. Умирает с тем же downstream-срезом → DPI downstream/«честной» пересборки, формы ClientHello бесполезны; следующий кандидат — r6+rcvbuf одной группой.
 - Пробу в тесте не смотреть: Java-пробы Discord ранее расходились с поведением приложения (96089/96096); вердикт — только приложение + BYEDPI-DEBUG (calls группы discord-r6-clean, recv в close-while-waiting).
 
+## 96234 - adaptive revival: conditional per-component Discord selection
+
+- User report: in the 0.69-era engine Discord worked for a
+  day (Gateway Hello+heartbeat ACK, page answered, Media and
+  CDN 2x128KiB each) and then died together with Telegram -
+  the signature of a carrier DPI rule push, not a code
+  regression. Fixed shapes are a gamble on the current rule
+  state; the durable answer is the 0.69 architecture itself,
+  restored lean: pinned plan first, selection only on
+  failure.
+- Restored from git history (c13e1f0; deleted in 96220 as
+  orphaned by its callers, machinery intact):
+  DiscordMediaAuto (13 shapes via flags() table, IP-pinned
+  2x128KiB sustained checks, separate CDN host support),
+  DiscordRestAuto (32KiB sustained page), GatewayAuto (WS
+  upgrade + sustained hello/heartbeat). PreviewAuto and
+  ProcessTermination dependencies were still in tree.
+- Wiring: ChainDiagnostics now returns pass/fail per Discord
+  Итог probe (HTTP 200/206 without body-shortfall markers)
+  and fires onDiscordProbes; on any failure the service runs
+  walkDiscord on its own thread: per failed component,
+  Auto.select on aux probe engines (20400+/20500+/20600+,
+  live bypass untouched, 75s budgets), winners installed
+  with ONE restartCombined-style reinstall (old engine stop
+  confirmed, port 19993 rebind verified),
+  then page+image re-probed. Good sessions pay zero startup
+  cost; bad sessions search. Media+CDN share one method in
+  v1 (the old separate CDN choice is not restored); Choice
+  IPs are not pinned into the plan (shapes only). Winners
+  persist as statics for the process lifetime (later sessions
+  in the same process reuse them; app restart re-pins).
+- Planner: gatewayMethod/restMethod/mediaMethod statics
+  (-1 = pinned built-in forms, 96233 emissions unchanged;
+  >=0 = DiscordMediaAuto.flags(m) + component rcvbuf).
+  lastYoutube/lastDiscord remember the last build() pair for
+  the walk reinstall. Dispatch covered by a unit test.
+- 96233 pinned fakedsplit remains the default plan; the walk
+  replaces it per component only when Итог probes fail AND
+  a candidate verifies sustained under the current DPI
+  state. Falsifier unchanged: if even the walk finds nothing
+  across two sessions at different times, the byedpi shape
+  space on this carrier is exhausted for Discord.
+
 ## 96233 - media+REST: hostfake -> fakedsplit (96232 journal: freezes persist)
 
 - 96232 journal read (03:21 session, ~4 min, real app traffic):
