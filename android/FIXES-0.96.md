@@ -1215,6 +1215,25 @@ single-attempt (desktop only, ~21с вместо ~63с за проверку);
 - Вердикты: Discord живёт в приложении (статус/чат/медиа устойчиво) → виноваты race/сиблинги, лестницу пересобираем поверх r6. Умирает с тем же downstream-срезом → DPI downstream/«честной» пересборки, формы ClientHello бесполезны; следующий кандидат — r6+rcvbuf одной группой.
 - Пробу в тесте не смотреть: Java-пробы Discord ранее расходились с поведением приложения (96089/96096); вердикт — только приложение + BYEDPI-DEBUG (calls группы discord-r6-clean, recv в close-while-waiting).
 
+## 96231 - REST: disoob -> clean hostfake delta-2 (voice is downstream of TCP)
+
+- User correction: voice calls cannot even be attempted while
+  the app shows offline - TCP app connectivity comes first,
+  voice/media are downstream. 96230 journal (no call attempt
+  possible): even the Discord page and Gateway API probes
+  timed out that session and a discord.com flow froze at
+  recv=1152B, while the same build delivered 81KB in the
+  previous session - carrier DPI variance across TSPU nodes.
+- REST request desync switches disoob -> clean hostfake
+  delta-2 (same shape youtubei already runs successfully on
+  this device; delta-2 carries the 96096 Discord record).
+  rcvbuf 256:2048 kept. Gateway untouched (holds every
+  session). Group renamed discord-rest-hostfake; tests updated
+  at all shape sites.
+- If REST now holds across sessions, the app reaches
+  connected state and voice (fake=0 since 96230) and media
+  (hostfake since 96228) become testable for the first time.
+
 ## 96230 - voice UDP fake 1 -> 0 (calls are the real blocker, not images)
 
 - User reframing: the actual failure is Discord voice calls

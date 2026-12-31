@@ -100,20 +100,20 @@ public class ServicePlannerTest {
         String gw = null, rest = null, media = null;
         for (String s : ladder) {
             if (s.contains("gw-disoob-trickle")) gw = s;
-            if (s.contains("discord-rest-trickle")) rest = s;
+            if (s.contains("discord-rest-hostfake")) rest = s;
             if (s.contains("discord-media-hostfake")) media = s;
         }
         assertNotNull("gateway-clean-disoob segment", gw);
         assertNotNull("disoob-rcvbuf segment", rest);
         assertNotNull("discord-media-hostfake segment", media);
         assertFalse(gw.contains("--fake"));
-        assertFalse(rest.contains("--fake"));
+        assertTrue(rest.contains("--fake-sni www.google.com"));
         assertTrue(media.contains("--fake-sni www.google.com"));
         assertFalse(gw.contains("--autottl"));
-        assertFalse(rest.contains("--autottl"));
+        assertTrue(rest.contains("--autottl 2:3-12"));
         assertTrue(media.contains("--autottl 2:3-12"));
         assertTrue(gw.contains("-q1+s"));
-        assertTrue(rest.contains("-q1+s"));
+        assertFalse(rest.contains("-q1+s"));
         assertFalse(media.contains("-q1+s"));
         assertTrue(gw.contains("--rcvbuf 256:256"));
         assertTrue(rest.contains("--rcvbuf 256:2048"));
@@ -141,7 +141,7 @@ public class ServicePlannerTest {
         String gw = null, rest = null, media = null;
         for (String s : segs) {
             if (s.contains("gw-disoob-trickle")) gw = s;
-            if (s.contains("discord-rest-trickle")) rest = s;
+            if (s.contains("discord-rest-hostfake")) rest = s;
             if (s.contains("discord-media-hostfake")) media = s;
         }
         assertNotNull("gateway-clean-disoob segment", gw);
@@ -151,9 +151,9 @@ public class ServicePlannerTest {
         assertTrue(gw.contains("-s25+s"));
         assertTrue(gw.contains("-o5+s"));
         assertTrue(gw.contains("--rcvbuf 256:256"));
-        assertTrue(rest.contains("-q1+s"));
-        assertTrue(rest.contains("-s25+s"));
-        assertTrue(rest.contains("-o5+s"));
+        assertTrue(rest.contains("--fake-sni www.google.com"));
+        assertTrue(rest.contains("--fake-offset 0+h"));
+        assertTrue(rest.contains("--autottl 2:3-12"));
         assertTrue(rest.contains("--rcvbuf 256:2048"));
         assertFalse(rest.contains("--tlsrec"));
         assertFalse(rest.contains("-d1"));
@@ -199,7 +199,7 @@ public class ServicePlannerTest {
         String gw = null, rest = null, media = null;
         for (String seg : a) {
             if (seg.contains("gw-disoob-trickle")) gw = seg;
-            if (seg.contains("discord-rest-trickle")) rest = seg;
+            if (seg.contains("discord-rest-hostfake")) rest = seg;
             if (seg.contains("discord-media-hostfake")) media = seg;
         }
         assertNotNull("gateway-clean-disoob segment present", gw);
@@ -209,8 +209,9 @@ public class ServicePlannerTest {
         assertTrue(gw.contains("-s25+s"));
         assertTrue(gw.contains("-o5+s"));
         assertTrue(gw.contains("--rcvbuf 256:256"));
-        assertTrue(rest.contains("-q1+s"));
+        assertFalse(rest.contains("-q1+s"));
         assertTrue(rest.contains("--rcvbuf 256:2048"));
+        assertTrue(rest.contains("--fake-sni www.google.com"));
         assertTrue(media.contains("--fake-sni www.google.com"));
         assertTrue(media.contains("--rcvbuf 256:1024"));
         assertFalse(gw.contains("--fake"));
@@ -270,7 +271,7 @@ public class ServicePlannerTest {
         // cdn.discordapp.com suffix-matches REST discordapp.com) -
         // pin gw < media < rest token order mechanically.
         assertTrue(indexOfToken(tokens, "gw-disoob-trickle") < indexOfToken(tokens, "discord-media-hostfake"));
-        assertTrue(indexOfToken(tokens, "discord-media-hostfake") < indexOfToken(tokens, "discord-rest-trickle"));
+        assertTrue(indexOfToken(tokens, "discord-media-hostfake") < indexOfToken(tokens, "discord-rest-hostfake"));
         // Ladder precedes Telegram groups, ipset and catch-all.
         int ladder = indexOfToken(tokens, "gateway.discord.gg");
         assertTrue(ladder < tokens.indexOf("--ipset"));
