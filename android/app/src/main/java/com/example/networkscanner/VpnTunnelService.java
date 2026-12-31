@@ -835,7 +835,7 @@ import hev.htproxy.TProxyService;
                 if (c != null) {
                     ServicePlanner.gatewayMethod = c.method;
                     changed = true;
-                    audit("подбор Discord: Gateway способ " + (c.method + 1) + " (форма из таблицы DiscordMediaAuto.flags)");
+                    audit("подбор Discord: Gateway способ " + (c.method + 1) + ", IP " + c.ip);
                     }
                 }
             if (!pageOk && !rep.cancelled()) {
@@ -843,7 +843,7 @@ import hev.htproxy.TProxyService;
                 if (c != null) {
                     ServicePlanner.restMethod = c.method;
                     changed = true;
-                    audit("подбор Discord: REST/API способ " + (c.method + 1));
+                    audit("подбор Discord: REST/API способ " + (c.method + 1) + ", IP " + c.ip);
                     }
                 }
             if (!imageOk && !rep.cancelled()) {
@@ -851,7 +851,7 @@ import hev.htproxy.TProxyService;
                 if (c != null) {
                     ServicePlanner.mediaMethod = c.method;
                     changed = true;
-                    audit("подбор Discord: медиа/CDN способ " + (c.method + 1));
+                    audit("подбор Discord: медиа/CDN способ " + (c.method + 1) + ", IP " + c.ip);
                     }
                 }
             } catch (Exception e) {
@@ -866,8 +866,16 @@ import hev.htproxy.TProxyService;
         try {
             applyPlan(engine, ServicePlanner.lastYoutube, ServicePlanner.lastDiscord);
             audit("подбор Discord: применён план (gw=" + (ServicePlanner.gatewayMethod < 0 ? "прежний" : Integer.toString(ServicePlanner.gatewayMethod + 1)) + ", rest=" + (ServicePlanner.restMethod < 0 ? "прежний" : Integer.toString(ServicePlanner.restMethod + 1)) + ", media=" + (ServicePlanner.mediaMethod < 0 ? "прежний" : Integer.toString(ServicePlanner.mediaMethod + 1)) + ")");
-            audit("После подбора · Discord страница: " + ChainDiagnostics.check("https://discord.com/", 200, true, 19992, 128));
-            audit("После подбора · Discord изображение: " + ChainDiagnostics.check("https://media.discordapp.net/stickers/1216467563744198836.gif", 200, true, 19992, 65536));
+            if (masqueMode) audit("подбор Discord: релей включён — финальные пробы идут через warp; при нерабочем usque они не отражают план движка");
+            for (int attempt = 1; attempt <= 3; attempt ++) {
+                if (rep.cancelled()) return;
+                String page = ChainDiagnostics.check("https://discord.com/", 200, true, 19992, 128);
+                String image = ChainDiagnostics.check("https://media.discordapp.net/stickers/1216467563744198836.gif", 200, true, 19992, 65536);
+                audit("После подбора (попытка " + attempt + ") · Discord страница: " + page);
+                audit("После подбора (попытка " + attempt + ") · Discord изображение: " + image);
+                if (ChainDiagnostics.passed(page) && ChainDiagnostics.passed(image)) break;
+                try { Thread.sleep(1500); } catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); return; }
+                }
             } catch (Exception e) {
             audit("подбор Discord: установка плана не удалась (" + e.getMessage() + "); туннель может потребовать переподключения");
             }
@@ -1034,7 +1042,7 @@ import hev.htproxy.TProxyService;
             // indices poisoned gateway routing in 96213); delete
             // the leftover file once, planner no longer writes it.
             new File(getFilesDir(), "hostcache.txt").delete();
-            audit("Discord: шлюз — disoob + rcvbuf 256:256, media — fakedsplit + rcvbuf 256:1024, REST — fakedsplit + rcvbuf 256:2048 (trickle); Java-подбор Discord пропущен");
+            audit("Discord: шлюз — disoob + rcvbuf 256:256, media — oob+disorder+tlsrec (96244, по живому подбору), REST — fakedsplit + rcvbuf 256:2048 (trickle); Java-подбор Discord пропущен");
             }
         final int[] tgVariant = { ServicePlanner.tgVariant };
         final int[] yiVariant = { ServicePlanner.youtubeiMethod };

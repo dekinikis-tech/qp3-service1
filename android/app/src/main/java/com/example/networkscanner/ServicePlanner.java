@@ -366,9 +366,18 @@ import java.util.*;
         // -S MD5 makes the server drop it at any TTL; the real
         // hello follows untouched. Last untried mechanism for
         // content classes after hostfake froze at flight scale
-        // across every class in the 96232 journal.
-        if (mediaMethod < 0) addGroupRaw(out, DISCORD_MEDIA, "--comment", "discord-media-fakedsplit", "--fake", "0+ne", "--fake-offset", "0", "--fake-sni", "www.google.com", "--fake-tls-mod", "hostfake", "-S", "--ttl", "4", "--autottl", "2:3-12", "--rcvbuf", "256:1024");
-        else addShapedGroup(out, DISCORD_MEDIA, "discord-media-fakedsplit", DiscordMediaAuto.flags(mediaMethod));
+        // across every class in the 96232 journal. FALSIFIED on
+        // device (96237/96240/96243 journals: TLS errors).
+        // 96244: media switches to the walk-verified winner from
+        // the 96243 mobile journal - DiscordMediaAuto.flags(12)
+        // (--oob 1 --disorder 1 --tlsrec 1+s) passed 2x128KiB
+        // sustained on media.discordapp.net straight from the
+        // aux probe engine. Installed exactly as probed (no
+        // rcvbuf). REST/gateway keep their pinned forms; the
+        // widened family-2 hunt (flags 13..20) runs only via
+        // the conditional walk.
+        if (mediaMethod < 0) addGroupRaw(out, DISCORD_MEDIA, "--comment", "discord-media-oobtlsrec", "--oob", "1", "--disorder", "1", "--tlsrec", "1+s");
+        else addShapedGroup(out, DISCORD_MEDIA, "discord-media-oobtlsrec", DiscordMediaAuto.flags(mediaMethod));
         // 96217: REST rest=2048 (effective window ~4KB) - 256:256
         // starved bootstrap (96216 "dead" verdict), 256:131072
         // bursts after 2049B and the DPI cuts (~2.5KB media).

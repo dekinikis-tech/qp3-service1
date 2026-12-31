@@ -27,6 +27,22 @@ import javax.net.ssl.*;
                 "--disoob", "1", "--disorder", "3+s" };
             case 12 : return new String[] {
                 "--oob", "1", "--disorder", "1", "--tlsrec", "1+s" };
+            case 13 : return new String[] {
+                "--oob", "1", "--disorder", "1", "--tlsrec", "1+s", "--split", "1+s" };
+            case 14 : return new String[] {
+                "--disorder", "1", "--oob", "1", "--tlsrec", "1+s" };
+            case 15 : return new String[] {
+                "--oob", "1", "--tlsrec", "1+s", "--disorder", "1" };
+            case 16 : return new String[] {
+                "--oob", "1", "--disorder", "1", "--tlsrec", "3+s" };
+            case 17 : return new String[] {
+                "--disoob", "1", "--oob", "1", "--tlsrec", "1+s" };
+            case 18 : return new String[] {
+                "--oob", "1", "--disorder", "1", "--tlsrec", "1+s", "--disorder", "0+sm" };
+            case 19 : return new String[] {
+                "--split", "1+s", "--oob", "1", "--disorder", "1", "--tlsrec", "1+s" };
+            case 20 : return new String[] {
+                "--oob", "1", "--disorder", "3+s", "--tlsrec", "1+s" };
             default : throw new IllegalArgumentException("method");
             }
         }

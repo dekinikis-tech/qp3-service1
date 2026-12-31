@@ -1215,6 +1215,34 @@ single-attempt (desktop only, ~21с вместо ~63с за проверку);
 - Вердикты: Discord живёт в приложении (статус/чат/медиа устойчиво) → виноваты race/сиблинги, лестницу пересобираем поверх r6. Умирает с тем же downstream-срезом → DPI downstream/«честной» пересборки, формы ClientHello бесполезны; следующий кандидат — r6+rcvbuf одной группой.
 - Пробу в тесте не смотреть: Java-пробы Discord ранее расходились с поведением приложения (96089/96096); вердикт — только приложение + BYEDPI-DEBUG (calls группы discord-r6-clean, recv в close-while-waiting).
 
+## 96244 - media pinned to walk winner flags(12); REST/gateway hunt widened to family-2
+
+- 96243 mobile journal breakthroughs: (a) raw TCP to both
+  MASQUE endpoints connects in ~90ms - the carrier does
+  NOT blackhole them at TCP layer; H2 variants still fail
+  probeMasque (TLS-stage cut), H3 variants die locally in
+  usque with EMSGSIZE ("message too long" on sendmsg).
+  (b) MEDIA SELECT WON on mobile: method 13 (1-based) =
+  --oob 1 --disorder 1 --tlsrec 1+s passed 2x128KiB GIF
+  sustained via the aux engine. First content-class shape
+  win on this carrier in many builds. The post-install
+  final probes failed only because relay routing sent
+  them into the dead warp outbound, never reaching the
+  engine (g4/g5 calls stayed 0 in the restarted engine).
+- Pinned media group now emits flags(12) exactly as
+  probed (comment discord-media-oobtlsrec, no rcvbuf);
+  fakedsplit media form retired. REST (fakedsplit+rcvbuf
+  256:2048) and gateway (disoob trickle) pinned forms
+  unchanged - their selects tried flags(12) and failed.
+- REST/Gateway selects widened with family-2 shapes
+  (flags 13..20: winner permutations/order swaps),
+  budgets unchanged (75s/45s deadlines bound the poll).
+- Walk final probes now retry up to 3x (restart races
+  produced false SocketExceptions), log all attempts,
+  and warn when masqueMode makes final-chain probes run
+  through warp instead of the engine plan. Winner audit
+  lines now include the verified IP.
+
 ## 96243 - MASQUE rotation: H2-over-TCP to endpoint 162.159.198.1 (untested on device)
 
 - User demand: phone (mobile carrier), not Wi-Fi. Facts:
