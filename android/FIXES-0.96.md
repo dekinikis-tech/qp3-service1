@@ -1215,6 +1215,31 @@ single-attempt (desktop only, ~21с вместо ~63с за проверку);
 - Вердикты: Discord живёт в приложении (статус/чат/медиа устойчиво) → виноваты race/сиблинги, лестницу пересобираем поверх r6. Умирает с тем же downstream-срезом → DPI downstream/«честной» пересборки, формы ClientHello бесполезны; следующий кандидат — r6+rcvbuf одной группой.
 - Пробу в тесте не смотреть: Java-пробы Discord ранее расходились с поведением приложения (96089/96096); вердикт — только приложение + BYEDPI-DEBUG (calls группы discord-r6-clean, recv в close-while-waiting).
 
+## 96247 - MASQUE H2 tunnel connects on mobile; probe patience fix
+
+- 96246 journal (mobile, relay ON): usque.log shows
+  "Connected to MASQUE server" THREE times - under H2
+  cloudflareaccess (after one x509 endpoint-key mismatch
+  retry) and twice under the locked H2 www.cloudflare.com.
+  The MASQUE tunnel CAN establish on this carrier over
+  TCP/443. probeMasque still reported every variant dead:
+  its 6s reply timeout expired during on-demand
+  establishment (the probe CONNECT itself triggers it),
+  and rotation then killed usque mid-connect. Fixed:
+  25s reply wait (96247).
+- UDP probe: silence from both endpoint IPs (no ICMP, no
+  data) - the carrier drops UDP to the MASQUE endpoints.
+  H3 is dead on this carrier regardless of the EMSGSIZE
+  fix; H2/TCP is the only relay door, and it works.
+- Media select won again on mobile (method 12 in 96246,
+  method 11 in the 96245 session - both on 162.159.136.232).
+  REST/Gateway selects still empty across 21 shapes.
+- Engine-path REST/Gateway on this carrier remains dead;
+  the phone path is now: relay ON -> H2 variant confirms
+  (or locked variant connects on app activity) -> Discord
+  TCP via warp. First app load may stall ~20-30s while
+  usque establishes on demand.
+
 ## 96246 - usque built classical-only (PQ Initial EMSGSIZE fix); H3 earlier; UDP endpoint probe
 
 - Root cause found in the 96243 usque.log tail: every H3

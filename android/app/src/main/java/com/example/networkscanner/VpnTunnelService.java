@@ -613,10 +613,16 @@ import hev.htproxy.TProxyService;
     // is example.com): proves the MASQUE tunnel itself is up. usque
     // queues connections while establishing, so a blackholed dial
     // surfaces here as a timeout, not an error.
+    // 96247: reply wait 6s -> 25s. The 96246 journal shows the H2
+    // tunnel DID establish on the mobile carrier (usque.log
+    // "Connected to MASQUE server" x3) but the 6s probe timed out
+    // during establishment and rotation killed usque mid-connect.
+    // The probe's own CONNECT is the activity that triggers
+    // on-demand establishment, so the wait must cover it.
     private boolean probeMasque() {
         try (java.net.Socket s = new java.net.Socket()) {
-            s.connect(new java.net.InetSocketAddress("127.0.0.1", 19994), 2000);
-            s.setSoTimeout(6000);
+            s.connect(new java.net.InetSocketAddress("127.0.0.1", 19994), 3000);
+            s.setSoTimeout(25000);
             java.io.OutputStream out = s.getOutputStream();
             java.io.InputStream in = s.getInputStream();
             out.write(new byte[]{5, 1, 0});
