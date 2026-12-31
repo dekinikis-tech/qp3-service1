@@ -54,9 +54,15 @@ import hev.htproxy.TProxyService;
     // and stops rotating: usque keeps retrying on its own, so on an
     // unblocked network (e.g. home Wi-Fi) the tunnel still comes up
     // on first Discord activity without another probe cycle.
+    // 96243: variant 2 rewrites endpoint_h2_v4 to 162.159.198.1
+    // before spawn (see startMasque). Every prior rotation dialed
+    // H2/TCP at .198.2 and H3/UDP at .198.1; H2-over-TCP to .198.1
+    // was never tried on device. If the carrier blackhole is
+    // scoped to .198.2:443 specifically, this variant connects.
     private static final String[][] MASQUE_VARIANT_ARGS = {
         {"--ipv6"},
         {"--http2", "--ipv6", "-s", "www.cloudflare.com"},
+        {"--http2", "-s", "www.cloudflare.com"},
         {"--http2", "-s", "www.cloudflare.com"},
         {"-s", "www.cloudflare.com"},
         {"--http2", "-s", "cloudflareaccess.com"},
@@ -64,10 +70,12 @@ import hev.htproxy.TProxyService;
         };
     private static final String[] MASQUE_VARIANT_NAMES = {
         "H3 IPv6", "H2 IPv6, SNI www.cloudflare.com",
+        "H2 IPv4, endpoint 162.159.198.1, SNI www.cloudflare.com",
         "H2 IPv4, SNI www.cloudflare.com", "H3 IPv4, SNI www.cloudflare.com",
         "H2 IPv4, SNI cloudflareaccess.com", "H3 IPv4, SNI cloudflareaccess.com",
         };
     private volatile int masqueVariant = 0;
+    private String masqueEndpointBackup = null;
     private volatile long masqueStartedAt = 0;
     private volatile long masqueLastProbeAt = 0;
     private volatile boolean masqueLocked = false;
@@ -616,6 +624,46 @@ import hev.htproxy.TProxyService;
                 return false;
                 }
         }
+    private String tcpProbe(String ip, int port, int timeoutMs) {
+        long t0 = System.nanoTime();
+        try (Socket s = new Socket()) {
+            s.connect(new InetSocketAddress(ip, port), timeoutMs);
+            return "достижим за " + ((System.nanoTime() - t0) / 1000000) + " мс";
+            } catch (Exception e) {
+            return "недостижим (" + e.getClass().getSimpleName() + ")";
+            }
+        }
+    private void rewriteMasqueEndpointH2(String ip) {
+        try {
+            File cfg = new File(getCacheDir(), "usque-config.json");
+            org.json.JSONObject conf = new org.json.JSONObject(new String(java.nio.file.Files.readAllBytes(cfg.toPath()), StandardCharsets.UTF_8));
+            if (masqueEndpointBackup == null) masqueEndpointBackup = conf.optString("endpoint_h2_v4", "");
+            conf.put("endpoint_h2_v4", ip);
+            try (FileOutputStream out = new FileOutputStream(cfg)) {
+                out.write(conf.toString().getBytes(StandardCharsets.UTF_8));
+                out.getFD().sync();
+                }
+            audit("MASQUE (usque): endpoint_h2_v4 переписан на " + ip + " (был: " + (masqueEndpointBackup.isEmpty() ? "пусто (по умолчанию 162.159.198.2)" : masqueEndpointBackup) + ")");
+            } catch (Exception e) {
+            audit("MASQUE (usque): не удалось переписать endpoint_h2_v4 (" + e + ")");
+            }
+        }
+    private void restoreMasqueEndpointH2() {
+        if (masqueEndpointBackup == null) return;
+        try {
+            File cfg = new File(getCacheDir(), "usque-config.json");
+            org.json.JSONObject conf = new org.json.JSONObject(new String(java.nio.file.Files.readAllBytes(cfg.toPath()), StandardCharsets.UTF_8));
+            conf.put("endpoint_h2_v4", masqueEndpointBackup);
+            try (FileOutputStream out = new FileOutputStream(cfg)) {
+                out.write(conf.toString().getBytes(StandardCharsets.UTF_8));
+                out.getFD().sync();
+                }
+            audit("MASQUE (usque): endpoint_h2_v4 возвращён (" + (masqueEndpointBackup.isEmpty() ? "пусто" : masqueEndpointBackup) + ")");
+            } catch (Exception e) {
+            audit("MASQUE (usque): не удалось вернуть endpoint_h2_v4 (" + e + ")");
+            }
+        masqueEndpointBackup = null;
+        }
     private void startMasque() {
         if (!masqueMode) return;
         try {
@@ -626,6 +674,10 @@ import hev.htproxy.TProxyService;
                 audit("MASQUE: бинарь usque или конфиг отсутствуют — релей недоступен");
                 return;
                 }
+            if (masqueVariant % MASQUE_VARIANT_ARGS.length == 2) {
+                audit("MASQUE (usque): TCP 162.159.198.1:443 " + tcpProbe("162.159.198.1", 443, 2500) + "; 162.159.198.2:443 " + tcpProbe("162.159.198.2", 443, 2500));
+                rewriteMasqueEndpointH2("162.159.198.1");
+                } else restoreMasqueEndpointH2();
             java.util.ArrayList<String> cmd = new java.util.ArrayList<>(java.util.Arrays.asList(exe.getAbsolutePath(), "-c", cfg.getAbsolutePath(), "socks", "-b", "127.0.0.1", "-p", "19994"));
             cmd.addAll(java.util.Arrays.asList(MASQUE_VARIANT_ARGS[masqueVariant % MASQUE_VARIANT_ARGS.length]));
             masqueProc = new ProcessBuilder(cmd)
@@ -1785,7 +1837,7 @@ import hev.htproxy.TProxyService;
                                 audit("MASQUE (usque): вариант подтверждён пробой через SOCKS: " + MASQUE_VARIANT_NAMES[masqueVariant % MASQUE_VARIANT_NAMES.length]);
                                 } else if (masqueVariant % MASQUE_VARIANT_ARGS.length >= MASQUE_VARIANT_ARGS.length - 1) {
                                 masqueLocked = true;
-                                masqueVariant = 2;
+                                masqueVariant = 3;
                                 audit("MASQUE (usque): ни один вариант не подтвердился на этой сети; фиксирую H2 IPv4 (SNI www.cloudflare.com), перебор прекращён — usque продолжит попытки сам");
                                 stopMasqueProc();
                                 startMasque();

@@ -1215,6 +1215,31 @@ single-attempt (desktop only, ~21с вместо ~63с за проверку);
 - Вердикты: Discord живёт в приложении (статус/чат/медиа устойчиво) → виноваты race/сиблинги, лестницу пересобираем поверх r6. Умирает с тем же downstream-срезом → DPI downstream/«честной» пересборки, формы ClientHello бесполезны; следующий кандидат — r6+rcvbuf одной группой.
 - Пробу в тесте не смотреть: Java-пробы Discord ранее расходились с поведением приложения (96089/96096); вердикт — только приложение + BYEDPI-DEBUG (calls группы discord-r6-clean, recv в close-while-waiting).
 
+## 96243 - MASQUE rotation: H2-over-TCP to endpoint 162.159.198.1 (untested on device)
+
+- User demand: phone (mobile carrier), not Wi-Fi. Facts:
+  the phone has no global IPv6 on mobile (v6=false), so
+  IPv6 variants are dead there; shapes are dead (96241,
+  destination-IP blocking); the relay endpoints tried so
+  far are .198.2 over TCP/H2 and .198.1 over UDP/H3 - both
+  blackholed on the carrier (96202).
+- Never tried on device: H2 over TCP to 162.159.198.1
+  (usque defaults H2 to .198.2; the config field
+  endpoint_h2_v4 is ours to rewrite). New rotation variant
+  at index 2 rewrites endpoint_h2_v4=.198.1 before spawn
+  (original restored for every other variant), and logs
+  raw TCP reachability of both endpoint IPs first - the
+  journal will show exactly what the carrier does to each.
+- Lock target after full rotation is now index 3 (the
+  classic H2 www.cloudflare.com on .198.2). Wi-Fi behavior
+  unchanged except rotation order (the .1 variant probes
+  out in ~20s if Cloudflare does not serve H2 there).
+- Falsifier: if TCP to .198.1 also times out on mobile -
+  or connects but MASQUE refuses - every Cloudflare relay
+  door is closed on this carrier and no code-side phone
+  fix remains; only a different operator/SIM changes the
+  DPI profile (paid-server egress stays rejected).
+
 ## 96242 - Discord via MASQUE relay: pref switch re-enables intact 96167 block
 
 - 96241 verdict: destination-IP blocking; shapes exhausted.
