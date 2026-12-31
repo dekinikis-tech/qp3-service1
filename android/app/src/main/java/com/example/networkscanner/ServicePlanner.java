@@ -222,10 +222,13 @@ import java.util.*;
         Collections.addAll(out, "--auto", "n");
         }
     static void addShapedGroup(ArrayList < String > out, String[] hosts, String comment, String[] flags, String rcvbuf) {
-        ArrayList < String > all = new ArrayList < > (Arrays.asList(flags));
+        ArrayList < String > all = new ArrayList < > ();
+        all.add("--comment");
+        all.add(comment);
+        all.addAll(Arrays.asList(flags));
         all.add("--rcvbuf");
         all.add(rcvbuf);
-        addGroupRaw(out, hosts, "--comment", comment, all.toArray(new String[0]));
+        addGroupRaw(out, hosts, all.toArray(new String[0]));
         }
     public static ArrayList < String > build(String engine, int port, int youtube, int discord) {
         if (engine == null || engine.isEmpty() || port < 1 || port > 65535 || youtube < - 1 || youtube >= METHODS.length || discord < - 1 || discord >= METHODS.length) throw new IllegalArgumentException();
