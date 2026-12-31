@@ -367,17 +367,14 @@ public class ServicePlannerTest {
     @Test public void discordAutoMethodDispatch() {
         // 96234: -1 keeps the pinned built-in forms (covered by
         // the shape tests above); >=0 installs the Auto-class
-        // candidate flags for that component plus its rcvbuf.
+        // candidate flags for that component, exactly as probed.
         try {
             ServicePlanner.mediaMethod = 9;
             assertTrue(segment(build(), "discordapp.net").contains("--disorder 1"));
-            assertTrue(segment(build(), "discordapp.net").contains("--rcvbuf 256:1024"));
             ServicePlanner.restMethod = 6;
             assertTrue(segment(build(), "discord.com").contains("--oob 1"));
-            assertTrue(segment(build(), "discord.com").contains("--rcvbuf 256:2048"));
             ServicePlanner.gatewayMethod = 9;
             assertTrue(segment(build(), "gateway.discord.gg").contains("--disorder 1"));
-            assertTrue(segment(build(), "gateway.discord.gg").contains("--rcvbuf 256:256"));
             assertTrue(segment(build(), "gateway.discord.gg").contains("gateway.discord.gg"));
             } finally {
             ServicePlanner.mediaMethod = -1;

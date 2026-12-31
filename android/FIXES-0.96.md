@@ -1248,7 +1248,8 @@ single-attempt (desktop only, ~21с вместо ~63с за проверку);
   in the same process reuse them; app restart re-pins).
 - Planner: gatewayMethod/restMethod/mediaMethod statics
   (-1 = pinned built-in forms, 96233 emissions unchanged;
-  >=0 = DiscordMediaAuto.flags(m) + component rcvbuf).
+  >=0 = DiscordMediaAuto.flags(m) exactly as probed,
+  no rcvbuf appended - 96235).
   lastYoutube/lastDiscord remember the last build() pair for
   the walk reinstall. Dispatch covered by a unit test.
 - 96233 pinned fakedsplit remains the default plan; the walk
