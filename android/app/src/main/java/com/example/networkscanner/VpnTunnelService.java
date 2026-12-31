@@ -54,28 +54,33 @@ import hev.htproxy.TProxyService;
     // and stops rotating: usque keeps retrying on its own, so on an
     // unblocked network (e.g. home Wi-Fi) the tunnel still comes up
     // on first Discord activity without another probe cycle.
-    // 96243: variant 2 rewrites endpoint_h2_v4 to 162.159.198.1
-    // before spawn (see startMasque). Every prior rotation dialed
-    // H2/TCP at .198.2 and H3/UDP at .198.1; H2-over-TCP to .198.1
-    // was never tried on device. If the carrier blackhole is
-    // scoped to .198.2:443 specifically, this variant connects.
+    // 96243: the endpoint-.1 H2 variant rewrites endpoint_h2_v4
+    // to 162.159.198.1 before spawn (see startMasque).
+    // 96246: H3 IPv4 moved to index 2. The shipped usque binary
+    // is now built from source with classical-only TLS curves
+    // (no ML-KEM keyshare): the stock binary's QUIC Initial
+    // exceeds the mobile path MTU and dies locally with
+    // sendmsg EMSGSIZE before any carrier involvement
+    // (96243 journal usque.log). Lock target below is index 4.
     private static final String[][] MASQUE_VARIANT_ARGS = {
         {"--ipv6"},
         {"--http2", "--ipv6", "-s", "www.cloudflare.com"},
-        {"--http2", "-s", "www.cloudflare.com"},
-        {"--http2", "-s", "www.cloudflare.com"},
         {"-s", "www.cloudflare.com"},
+        {"--http2", "-s", "www.cloudflare.com"},
+        {"--http2", "-s", "www.cloudflare.com"},
         {"--http2", "-s", "cloudflareaccess.com"},
         {"-s", "cloudflareaccess.com"},
         };
     private static final String[] MASQUE_VARIANT_NAMES = {
         "H3 IPv6", "H2 IPv6, SNI www.cloudflare.com",
+        "H3 IPv4, SNI www.cloudflare.com",
         "H2 IPv4, endpoint 162.159.198.1, SNI www.cloudflare.com",
-        "H2 IPv4, SNI www.cloudflare.com", "H3 IPv4, SNI www.cloudflare.com",
+        "H2 IPv4, SNI www.cloudflare.com",
         "H2 IPv4, SNI cloudflareaccess.com", "H3 IPv4, SNI cloudflareaccess.com",
         };
     private volatile int masqueVariant = 0;
     private String masqueEndpointBackup = null;
+    private volatile boolean masqueUdpProbed = false;
     private volatile long masqueStartedAt = 0;
     private volatile long masqueLastProbeAt = 0;
     private volatile boolean masqueLocked = false;
@@ -511,6 +516,7 @@ import hev.htproxy.TProxyService;
             masqueMode = intent.getBooleanExtra("masque", false);
             masqueVariant = 0;
             masqueLocked = false;
+            masqueUdpProbed = false;
             active = true;
             current = this;
             stopping = false;
@@ -624,6 +630,21 @@ import hev.htproxy.TProxyService;
                 return false;
                 }
         }
+    private String udpProbe(String ip, int port) {
+        try (DatagramSocket s = new DatagramSocket()) {
+            s.connect(InetAddress.getByName(ip), port);
+            s.setSoTimeout(2000);
+            s.send(new DatagramPacket(new byte[1200], 1200));
+            byte[] buf = new byte[64];
+            DatagramPacket p = new DatagramPacket(buf, buf.length);
+            s.receive(p);
+            return "ответ " + p.getLength() + " байт";
+            } catch (java.net.SocketTimeoutException e) {
+            return "тишина за 2с (дроп или нет ответа)";
+            } catch (Exception e) {
+            return "ошибка приёма " + e.getClass().getSimpleName() + " (ICMP = маршрут до IP есть)";
+            }
+        }
     private String tcpProbe(String ip, int port, int timeoutMs) {
         long t0 = System.nanoTime();
         try (Socket s = new Socket()) {
@@ -674,7 +695,11 @@ import hev.htproxy.TProxyService;
                 audit("MASQUE: бинарь usque или конфиг отсутствуют — релей недоступен");
                 return;
                 }
-            if (masqueVariant % MASQUE_VARIANT_ARGS.length == 2) {
+            if (!masqueUdpProbed) {
+                masqueUdpProbed = true;
+                audit("MASQUE (usque): UDP 162.159.198.1:443 " + udpProbe("162.159.198.1", 443) + "; 162.159.198.2:443 " + udpProbe("162.159.198.2", 443));
+                }
+            if (masqueVariant % MASQUE_VARIANT_ARGS.length == 3) {
                 audit("MASQUE (usque): TCP 162.159.198.1:443 " + tcpProbe("162.159.198.1", 443, 2500) + "; 162.159.198.2:443 " + tcpProbe("162.159.198.2", 443, 2500));
                 rewriteMasqueEndpointH2("162.159.198.1");
                 } else restoreMasqueEndpointH2();
@@ -1861,7 +1886,7 @@ import hev.htproxy.TProxyService;
                                 audit("MASQUE (usque): вариант подтверждён пробой через SOCKS: " + MASQUE_VARIANT_NAMES[masqueVariant % MASQUE_VARIANT_NAMES.length]);
                                 } else if (masqueVariant % MASQUE_VARIANT_ARGS.length >= MASQUE_VARIANT_ARGS.length - 1) {
                                 masqueLocked = true;
-                                masqueVariant = 3;
+                                masqueVariant = 4;
                                 audit("MASQUE (usque): ни один вариант не подтвердился на этой сети; фиксирую H2 IPv4 (SNI www.cloudflare.com), перебор прекращён — usque продолжит попытки сам");
                                 stopMasqueProc();
                                 startMasque();

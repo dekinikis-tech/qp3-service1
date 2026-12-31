@@ -136,16 +136,46 @@ jobs:
           ls -la app/src/main/assets/warp-fallback.json 2>/dev/null || echo "no fallback asset this build"
           exit 0
 
+      - name: Set up Go (usque source build)
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.27"
+
       - name: Fetch usque MASQUE client and register embedded MASQUE account
         continue-on-error: true
         run: |
           mkdir -p app/src/main/jniLibs/arm64-v8a app/src/main/assets
-          curl -sL -o usque-arm64.zip https://github.com/Diniboy1123/usque/releases/download/v5.0.0/usque_5.0.0_android_arm64.zip
-          echo "de7de253e0446fd74e74f6b434db12e37ccbf72384e29a763921b228b81e9e9a  usque-arm64.zip" | sha256sum -c -
-          unzip -qo usque-arm64.zip -d usque-arm
-          BIN=$(find usque-arm -type f -name usque | head -n 1)
-          test -n "$BIN"
-          cp "$BIN" app/src/main/jniLibs/arm64-v8a/libusque.so
+          # 96246: build usque from pinned v5.0.0 source with PQ key
+          # shares removed (api/pq.go defaultCurves -> classical only).
+          # The ML-KEM share inflates the QUIC Initial past the mobile
+          # path MTU -> sendmsg EMSGSIZE on device (96243 journal);
+          # classical-only Initials fit. Registration below still uses
+          # the pristine amd64 release binary. Release binary is the
+          # fallback if the source build fails (step is continue-on-error).
+          curl -sL -o usque-src.tar.gz https://codeload.github.com/Diniboy1123/usque/tar.gz/refs/tags/v5.0.0
+          tar xzf usque-src.tar.gz
+          python3 - <<'PYEOF'
+          import pathlib, re
+          p = pathlib.Path("usque-5.0.0/api/pq.go")
+          s = p.read_text()
+          new = "var defaultCurves = []tls.CurveID{tls.X25519, tls.CurveP256, tls.CurveP384, tls.CurveP521}"
+          s2, n = re.subn(r"var defaultCurves = append\(.*?\)\n", new + "\n", s, flags=re.S)
+          assert n == 1, n
+          p.write_text(s2)
+          print("pq.go patched: classical curves only")
+          PYEOF
+          set +e
+          (cd usque-5.0.0 && GOOS=android GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o "$GITHUB_WORKSPACE/android/app/src/main/jniLibs/arm64-v8a/libusque.so" .)
+          build_code=$?
+          set -e
+          if [ "$build_code" -ne 0 ]; then
+            echo "::warning::usque source build failed (code $build_code), falling back to release binary"
+            curl -sL -o usque-arm64.zip https://github.com/Diniboy1123/usque/releases/download/v5.0.0/usque_5.0.0_android_arm64.zip
+            echo "de7de253e0446fd74e74f6b434db12e37ccbf72384e29a763921b228b81e9e9a  usque-arm64.zip" | sha256sum -c -
+            unzip -qo usque-arm64.zip -d usque-arm
+            BIN=$(find usque-arm -type f -name usque | head -n 1)
+            cp "$BIN" app/src/main/jniLibs/arm64-v8a/libusque.so
+          fi
           ls -la app/src/main/jniLibs/arm64-v8a/libusque.so
           echo "::notice::usque binary staged"
           curl -sL -o usque-amd64.zip https://github.com/Diniboy1123/usque/releases/download/v5.0.0/usque_5.0.0_linux_amd64.zip

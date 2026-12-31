@@ -1215,6 +1215,31 @@ single-attempt (desktop only, ~21с вместо ~63с за проверку);
 - Вердикты: Discord живёт в приложении (статус/чат/медиа устойчиво) → виноваты race/сиблинги, лестницу пересобираем поверх r6. Умирает с тем же downstream-срезом → DPI downstream/«честной» пересборки, формы ClientHello бесполезны; следующий кандидат — r6+rcvbuf одной группой.
 - Пробу в тесте не смотреть: Java-пробы Discord ранее расходились с поведением приложения (96089/96096); вердикт — только приложение + BYEDPI-DEBUG (calls группы discord-r6-clean, recv в close-while-waiting).
 
+## 96246 - usque built classical-only (PQ Initial EMSGSIZE fix); H3 earlier; UDP endpoint probe
+
+- Root cause found in the 96243 usque.log tail: every H3
+  attempt died LOCALLY with "sendmsg: message too long"
+  (EMSGSIZE) - usque v5 always offers ML-KEM hybrid key
+  shares (api/pq.go defaultCurves, no opt-out flag), the
+  QUIC Initial balloons past the mobile path MTU, and the
+  send fails before the carrier sees anything. The
+  long-standing "carrier blackholes UDP relay endpoints"
+  verdict was never actually proven for UDP.
+- CI now builds libusque.so from the pinned v5.0.0 source
+  tarball with defaultCurves patched to classical curves
+  only (X25519/P-256/P-384/P-521); the release binary is
+  the automatic fallback if the source build fails, and
+  registration still uses the pristine amd64 release.
+  Trade-off accepted: no post-quantum key exchange in the
+  relay hop (censorship circumvention over PQ here).
+- Rotation reordered: H3 IPv4 is now index 2 (first real
+  MASQUE shot at ~40s), endpoint-.1 H2 rewrite hook moved
+  to index 3, give-up lock target re-indexed to 4.
+- New per-session UDP probe (connected socket): a 1200B
+  datagram to each endpoint IP; PortUnreachableException
+  proves the carrier routes UDP to that IP (ICMP back),
+  silence means drop. Logged before the first spawn.
+
 ## 96245 - walk goes concurrent + incremental installs (96244 journals)
 
 - 96244 mobile session: pinned media flags(12) in the final
