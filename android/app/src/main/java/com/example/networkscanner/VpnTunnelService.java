@@ -808,7 +808,9 @@ import hev.htproxy.TProxyService;
     // its own probe engines on aux ports (20400+/20500+/20600+)
     // with IP-pinned sustained checks (128KiB media/CDN twice,
     // 32KiB REST page, WS hello+heartbeat) and never touches
-    // the live bypass; winners are installed with ONE restart.
+    // the live bypass; winners install incrementally (96245:
+    // REST+MEDIA concurrent, each winner restarts the plan at
+    // once, gateway after - phone sessions end at 60-100s).
     // Media and CDN share one method in the plan (lean v1: the
     // media select also resolved CDN IPs; old separate CDN
     // selection is not restored). Probe IPs from Choice are not
@@ -828,43 +830,57 @@ import hev.htproxy.TProxyService;
             audit("подбор Discord: контроль aux-движка (example.com): " + auxControl(engine));
             if (!rep.cancelled()) audit("подбор Discord: дискриминатор SNI/IP (TLS к Discord-IP с чужим SNI): " + sniSwap(engine));
             }
-        boolean changed = false;
+        final boolean[] changed = { false };
         try {
+            Thread restThread = pageOk ? null : new Thread(() -> {
+                try {
+                    DiscordRestAuto.Choice c = DiscordRestAuto.select(engine, rep);
+                    if (c != null && !rep.cancelled()) {
+                        ServicePlanner.restMethod = c.method;
+                        changed[0] = true;
+                        applyPlan(engine, ServicePlanner.lastYoutube, ServicePlanner.lastDiscord);
+                        audit("подбор Discord: REST/API способ " + (c.method + 1) + ", IP " + c.ip + " — план переустановлен");
+                        }
+                    } catch (Exception e) {
+                    if (!rep.cancelled()) audit("подбор Discord: REST: установка не удалась (" + e.getMessage() + ")");
+                    }
+                }, "scout-walk-rest");
+            Thread mediaThread = imageOk ? null : new Thread(() -> {
+                try {
+                    DiscordMediaAuto.Choice c = DiscordMediaAuto.select(engine, rep);
+                    if (c != null && !rep.cancelled()) {
+                        ServicePlanner.mediaMethod = c.method;
+                        changed[0] = true;
+                        applyPlan(engine, ServicePlanner.lastYoutube, ServicePlanner.lastDiscord);
+                        audit("подбор Discord: медиа/CDN способ " + (c.method + 1) + ", IP " + c.ip + " — план переустановлен");
+                        }
+                    } catch (Exception e) {
+                    if (!rep.cancelled()) audit("подбор Discord: медиа: установка не удалась (" + e.getMessage() + ")");
+                    }
+                }, "scout-walk-media");
+            if (restThread != null) restThread.start();
+            if (mediaThread != null) mediaThread.start();
+            if (restThread != null) restThread.join();
+            if (mediaThread != null) mediaThread.join();
             if (!gwOk && !rep.cancelled()) {
                 GatewayAuto.Choice c = GatewayAuto.select(engine, rep);
                 if (c != null) {
                     ServicePlanner.gatewayMethod = c.method;
-                    changed = true;
-                    audit("подбор Discord: Gateway способ " + (c.method + 1) + ", IP " + c.ip);
-                    }
-                }
-            if (!pageOk && !rep.cancelled()) {
-                DiscordRestAuto.Choice c = DiscordRestAuto.select(engine, rep);
-                if (c != null) {
-                    ServicePlanner.restMethod = c.method;
-                    changed = true;
-                    audit("подбор Discord: REST/API способ " + (c.method + 1) + ", IP " + c.ip);
-                    }
-                }
-            if (!imageOk && !rep.cancelled()) {
-                DiscordMediaAuto.Choice c = DiscordMediaAuto.select(engine, rep);
-                if (c != null) {
-                    ServicePlanner.mediaMethod = c.method;
-                    changed = true;
-                    audit("подбор Discord: медиа/CDN способ " + (c.method + 1) + ", IP " + c.ip);
+                    changed[0] = true;
+                    applyPlan(engine, ServicePlanner.lastYoutube, ServicePlanner.lastDiscord);
+                    audit("подбор Discord: Gateway способ " + (c.method + 1) + ", IP " + c.ip + " — план переустановлен");
                     }
                 }
             } catch (Exception e) {
             if (!rep.cancelled()) audit("подбор Discord: ошибка подбора (" + e.getClass().getSimpleName() + "); прежний план сохранён");
             return;
             }
-        if (!changed) {
+        if (!changed[0]) {
             if (!rep.cancelled()) audit("подбор Discord: проходящего способа не нашлось; прежний план сохранён");
             return;
             }
         if (rep.cancelled()) return;
         try {
-            applyPlan(engine, ServicePlanner.lastYoutube, ServicePlanner.lastDiscord);
             audit("подбор Discord: применён план (gw=" + (ServicePlanner.gatewayMethod < 0 ? "прежний" : Integer.toString(ServicePlanner.gatewayMethod + 1)) + ", rest=" + (ServicePlanner.restMethod < 0 ? "прежний" : Integer.toString(ServicePlanner.restMethod + 1)) + ", media=" + (ServicePlanner.mediaMethod < 0 ? "прежний" : Integer.toString(ServicePlanner.mediaMethod + 1)) + ")");
             if (masqueMode) audit("подбор Discord: релей включён — финальные пробы идут через warp; при нерабочем usque они не отражают план движка");
             for (int attempt = 1; attempt <= 3; attempt ++) {

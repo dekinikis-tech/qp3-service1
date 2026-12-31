@@ -1215,6 +1215,28 @@ single-attempt (desktop only, ~21с вместо ~63с за проверку);
 - Вердикты: Discord живёт в приложении (статус/чат/медиа устойчиво) → виноваты race/сиблинги, лестницу пересобираем поверх r6. Умирает с тем же downstream-срезом → DPI downstream/«честной» пересборки, формы ClientHello бесполезны; следующий кандидат — r6+rcvbuf одной группой.
 - Пробу в тесте не смотреть: Java-пробы Discord ранее расходились с поведением приложения (96089/96096); вердикт — только приложение + BYEDPI-DEBUG (calls группы discord-r6-clean, recv в close-while-waiting).
 
+## 96245 - walk goes concurrent + incremental installs (96244 journals)
+
+- 96244 mobile session: pinned media flags(12) in the final
+  chain passed TLS but the body cut at recv=1348B
+  ("тайм-аут: чтение тела") - the aux win of 96243 did not
+  reproduce end-to-end (IP choice / DPI moment / hello
+  framing unknowns remain; aux != app is the known trap).
+  Widened REST and Gateway selects (21 shapes) found
+  nothing on mobile. The user disconnected during the
+  media select in every 96244 session (60-100s sessions)
+  - the sequential walk installs nothing before ~2min.
+- 96245: REST and MEDIA selects run concurrently; each
+  winner sets its planner static and reinstalls the plan
+  immediately (applyPlan is lock-guarded); Gateway select
+  runs after the join. Partial progress now survives a
+  mid-walk disconnect. Final probes keep their 3x retry.
+- Relay facts settled: TCP to both MASQUE endpoints
+  connects in ~90ms on the carrier (96243) - H2 dies at
+  the TLS stage, H3 dies locally in usque (EMSGSIZE on
+  sendmsg). Relay switch stays default-off; with it ON,
+  Discord traffic routes into the dead warp outbound.
+
 ## 96244 - media pinned to walk winner flags(12); REST/gateway hunt widened to family-2
 
 - 96243 mobile journal breakthroughs: (a) raw TCP to both

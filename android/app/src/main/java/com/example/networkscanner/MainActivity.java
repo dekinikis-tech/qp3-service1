@@ -2103,7 +2103,7 @@ public class MainActivity extends Activity {
             File f = new File(getCacheDir(), "vpn-config.json");
             boolean masque = false;
             if (warp != null) {
-                try { masque = applyWarp(cfg, warp); if (!masque) { warp = null; if (warpErr == null) warpErr = "релей не применился"; } } catch (Exception e) { warp = null; warpErr = e.toString(); }
+                try { masque = applyWarp(cfg, warp); if (!masque) { warp = null; if (warpErr == null && relayWanted()) warpErr = "релей не применился"; } } catch (Exception e) { warp = null; warpErr = e.toString(); }
                 }
             journal(warp != null ? "WARP: релей Discord включён (Cloudflare); YouTube прежним путём" : warpErr != null ? "WARP: релей недоступен (" + warpErr + "), Discord через движок" : relayWanted() ? "WARP: регистрация релея в фоне, Discord пока через движок" : "WARP: релей выключен, Discord через движок");
             try(FileOutputStream out = new FileOutputStream(f)) {
