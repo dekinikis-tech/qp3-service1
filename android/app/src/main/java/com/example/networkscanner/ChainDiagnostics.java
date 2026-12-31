@@ -6,11 +6,14 @@ import javax.net.ssl.SSLException;
     interface Reporter {
         void log(String text);
         boolean active();
+        // 96234: fired once after the three Discord Итог probes;
+        // default no-op for other reporters.
+        default void onDiscordProbes(boolean pageOk, boolean gatewayOk, boolean imageOk) { }
         }
     static void start(Reporter r) {
         Thread worker = new Thread(() -> {
             if (!r.active()) return; // One request at a time to avoid six tests competing for slow cellular DNS.
-            String direct = directControl(); if (r.active()) r.log("После VPN · прямая проверка приложения вне туннеля: " + direct + "; приложения через VPN не проверены"); test(r, "Проверочный интернет", "https://www.gstatic.com/generate_204", 204, false, 0); test(r, "YouTube страница", "https://www.youtube.com/", 200, true, 128); videoTest(r); test(r, "Discord страница", "https://discord.com/", 200, true, 128); test(r, "Discord Gateway API", "https://discord.com/api/v10/gateway", 200, true, 128); test(r, "Discord изображение", "https://media.discordapp.net/stickers/1216467563744198836.gif", 200, true, 65536); for (String host : new String[] {
+            String direct = directControl(); if (r.active()) r.log("После VPN · прямая проверка приложения вне туннеля: " + direct + "; приложения через VPN не проверены"); test(r, "Проверочный интернет", "https://www.gstatic.com/generate_204", 204, false, 0); test(r, "YouTube страница", "https://www.youtube.com/", 200, true, 128); videoTest(r); boolean pageOk = test(r, "Discord страница", "https://discord.com/", 200, true, 128); boolean gwOk = test(r, "Discord Gateway API", "https://discord.com/api/v10/gateway", 200, true, 128); boolean imgOk = test(r, "Discord изображение", "https://media.discordapp.net/stickers/1216467563744198836.gif", 200, true, 65536); if (r.active()) r.onDiscordProbes(pageOk, gwOk, imgOk); for (String host : new String[] {
                 "www.youtube.com", "discord.com" }) {
                 if (!r.active()) return; String result; try {
                     java.util.List < InetAddress > list = PreviewAuto.dns(host); result = list.isEmpty() ? "нет IPv4-ответа" : "получено записей: " + list.size(); } catch (java.net.SocketTimeoutException e) {
@@ -21,10 +24,15 @@ import javax.net.ssl.SSLException;
         worker.setDaemon(true);
         worker.start();
         }
-    static void test(Reporter r, String label, String url, int expected, boolean body, int minBody) {
-        if (!r.active()) return;
+    static boolean test(Reporter r, String label, String url, int expected, boolean body, int minBody) {
+        if (!r.active()) return false;
         String result = check(url, expected, body, 19992, minBody);
+        boolean ok = passed(result);
         if (r.active()) r.log("Итог Xray→ByeDPI · " + label + ": " + result + "; не проверка приложения или голоса");
+        return ok;
+        }
+    static boolean passed(String result) {
+        return (result.startsWith("HTTP 200") || result.startsWith("HTTP 206")) && !result.contains("недостаточно данных") && !result.contains("пустое тело");
         }
     static void videoTest(Reporter r) {
         if (!r.active()) return;

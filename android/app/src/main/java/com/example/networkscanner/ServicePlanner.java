@@ -47,6 +47,15 @@ import java.util.*;
     // follow gatewayVariant (pre-96156 behaviour).
     static volatile int discordRestVariant = -1;
     static volatile int discordMediaVariant = -1;
+    // 96234: adaptive revival. -1 = pinned built-in form (96233
+    // emissions); >=0 = candidate method index into
+    // DiscordMediaAuto.flags (shared table 0..12), installed by
+    // the conditional Discord walk in VpnTunnelService when the
+    // Итог probes for that component fail. last* remember the
+    // youtube/discord ints of the most recent build() so the
+    // walk can reinstall the same plan with new Discord shapes.
+    static volatile int gatewayMethod = -1, restMethod = -1, mediaMethod = -1;
+    static volatile int lastYoutube = 1, lastDiscord = 1;
     // googlevideo desync shape, A/B-tested on the device at
     // startup (96098): 0=segment hostfake delta1 (default,
     // 96105: fakedsplit broke googlevideo even on Wi-Fi - TLS
@@ -212,8 +221,15 @@ import java.util.*;
         Collections.addAll(out, flags);
         Collections.addAll(out, "--auto", "n");
         }
+    static void addShapedGroup(ArrayList < String > out, String[] hosts, String comment, String[] flags, String rcvbuf) {
+        ArrayList < String > all = new ArrayList < > (Arrays.asList(flags));
+        all.add("--rcvbuf");
+        all.add(rcvbuf);
+        addGroupRaw(out, hosts, "--comment", comment, all.toArray(new String[0]));
+        }
     public static ArrayList < String > build(String engine, int port, int youtube, int discord) {
         if (engine == null || engine.isEmpty() || port < 1 || port > 65535 || youtube < - 1 || youtube >= METHODS.length || discord < - 1 || discord >= METHODS.length) throw new IllegalArgumentException();
+        lastYoutube = youtube; lastDiscord = discord;
         ArrayList < String > out = new ArrayList < > (Arrays.asList(engine, "--ip", "127.0.0.1", "--port", Integer.toString(port)));
         // Discord voice UDP fakes come
         // FIRST (96096): the engine's UDP group pick takes the
@@ -319,7 +335,8 @@ import java.util.*;
         // chat history do not load" on 256:131072 (media cut at
         // recv=2536B, discord.com after ~31KB), while the gateway
         // trickle held with zero cut lines.
-        addGroupRaw(out, DISCORD_GATEWAY, "--comment", "gw-disoob-trickle", "-q1+s", "-s25+s", "-o5+s", "--rcvbuf", "256:256");
+        if (gatewayMethod < 0) addGroupRaw(out, DISCORD_GATEWAY, "--comment", "gw-disoob-trickle", "-q1+s", "-s25+s", "-o5+s", "--rcvbuf", "256:256");
+        else addShapedGroup(out, DISCORD_GATEWAY, "gw-disoob-trickle", DiscordMediaAuto.flags(gatewayMethod), "256:256");
         // 96219: MEDIA group emitted BEFORE REST - cdn.discordapp.com
         // (attachment CDN) also suffix-matches REST's discordapp.com;
         // first match wins, so the explicit media entry must come first.
@@ -346,7 +363,8 @@ import java.util.*;
         // hello follows untouched. Last untried mechanism for
         // content classes after hostfake froze at flight scale
         // across every class in the 96232 journal.
-        addGroupRaw(out, DISCORD_MEDIA, "--comment", "discord-media-fakedsplit", "--fake", "0+ne", "--fake-offset", "0", "--fake-sni", "www.google.com", "--fake-tls-mod", "hostfake", "-S", "--ttl", "4", "--autottl", "2:3-12", "--rcvbuf", "256:1024");
+        if (mediaMethod < 0) addGroupRaw(out, DISCORD_MEDIA, "--comment", "discord-media-fakedsplit", "--fake", "0+ne", "--fake-offset", "0", "--fake-sni", "www.google.com", "--fake-tls-mod", "hostfake", "-S", "--ttl", "4", "--autottl", "2:3-12", "--rcvbuf", "256:1024");
+        else addShapedGroup(out, DISCORD_MEDIA, "discord-media-fakedsplit", DiscordMediaAuto.flags(mediaMethod), "256:1024");
         // 96217: REST rest=2048 (effective window ~4KB) - 256:256
         // starved bootstrap (96216 "dead" verdict), 256:131072
         // bursts after 2049B and the DPI cuts (~2.5KB media).
@@ -358,7 +376,8 @@ import java.util.*;
         // successfully on this device). rcvbuf 256:2048 kept.
         // 96233: REST follows media to fakedsplit (see above);
         // rcvbuf 256:2048 kept, gateway untouched.
-        addGroupRaw(out, DISCORD_REST, "--comment", "discord-rest-fakedsplit", "--fake", "0+ne", "--fake-offset", "0", "--fake-sni", "www.google.com", "--fake-tls-mod", "hostfake", "-S", "--ttl", "4", "--autottl", "2:3-12", "--rcvbuf", "256:2048");
+        if (restMethod < 0) addGroupRaw(out, DISCORD_REST, "--comment", "discord-rest-fakedsplit", "--fake", "0+ne", "--fake-offset", "0", "--fake-sni", "www.google.com", "--fake-tls-mod", "hostfake", "-S", "--ttl", "4", "--autottl", "2:3-12", "--rcvbuf", "256:2048");
+        else addShapedGroup(out, DISCORD_REST, "discord-rest-fakedsplit", DiscordMediaAuto.flags(restMethod), "256:2048");
         // 96154 ROLLBACK TEST: no dedicated googlevideo group.
         // The original simple planner (d9507b4) carried
         // googlevideo.com inside YOUTUBE under the page-selected

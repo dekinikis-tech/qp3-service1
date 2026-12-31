@@ -748,6 +748,96 @@ import hev.htproxy.TProxyService;
             return false;
             }
         }
+    // 96234: conditional per-component Discord selection (the
+    // 0.69 architecture, lean form). Runs ONLY when a Discord
+    // Итог probe failed; the pinned plan stays untouched on
+    // good sessions (zero startup cost). Each Auto.select runs
+    // its own probe engines on aux ports (20400+/20500+/20600+)
+    // with IP-pinned sustained checks (128KiB media/CDN twice,
+    // 32KiB REST page, WS hello+heartbeat) and never touches
+    // the live bypass; winners are installed with ONE restart.
+    // Media and CDN share one method in the plan (lean v1: the
+    // media select also resolved CDN IPs; old separate CDN
+    // selection is not restored). Probe IPs from Choice are not
+    // pinned in the plan (shapes only), as in the pinned era.
+    private void walkDiscord(final boolean pageOk, final boolean gwOk, final boolean imageOk, final int gen) {
+        if (stopping || current != this || gen != sessionStartId) return;
+        final String engine = new File(getApplicationInfo().nativeLibraryDir, "libscoutfast.so").getAbsolutePath();
+        PreviewAuto.Reporter rep = new PreviewAuto.Reporter() {
+            public void log(String m) {
+                if (!stopping && current == VpnTunnelService.this && gen == sessionStartId) audit("подбор Discord: " + m);
+                }
+            public boolean cancelled() {
+                return stopping || current != VpnTunnelService.this || gen != sessionStartId;
+                }
+            };
+        boolean changed = false;
+        try {
+            if (!gwOk && !rep.cancelled()) {
+                GatewayAuto.Choice c = GatewayAuto.select(engine, rep);
+                if (c != null) {
+                    ServicePlanner.gatewayMethod = c.method;
+                    changed = true;
+                    audit("подбор Discord: Gateway способ " + (c.method + 1) + " (форма из таблицы DiscordMediaAuto.flags)");
+                    }
+                }
+            if (!pageOk && !rep.cancelled()) {
+                DiscordRestAuto.Choice c = DiscordRestAuto.select(engine, rep);
+                if (c != null) {
+                    ServicePlanner.restMethod = c.method;
+                    changed = true;
+                    audit("подбор Discord: REST/API способ " + (c.method + 1));
+                    }
+                }
+            if (!imageOk && !rep.cancelled()) {
+                DiscordMediaAuto.Choice c = DiscordMediaAuto.select(engine, rep);
+                if (c != null) {
+                    ServicePlanner.mediaMethod = c.method;
+                    changed = true;
+                    audit("подбор Discord: медиа/CDN способ " + (c.method + 1));
+                    }
+                }
+            } catch (Exception e) {
+            if (!rep.cancelled()) audit("подбор Discord: ошибка подбора (" + e.getClass().getSimpleName() + "); прежний план сохранён");
+            return;
+            }
+        if (!changed) {
+            audit("подбор Discord: проходящего способа не нашлось; прежний план сохранён");
+            return;
+            }
+        if (rep.cancelled()) return;
+        try {
+            applyPlan(engine, ServicePlanner.lastYoutube, ServicePlanner.lastDiscord);
+            audit("подбор Discord: применён план (gw=" + (ServicePlanner.gatewayMethod < 0 ? "прежний" : Integer.toString(ServicePlanner.gatewayMethod + 1)) + ", rest=" + (ServicePlanner.restMethod < 0 ? "прежний" : Integer.toString(ServicePlanner.restMethod + 1)) + ", media=" + (ServicePlanner.mediaMethod < 0 ? "прежний" : Integer.toString(ServicePlanner.mediaMethod + 1)) + ")");
+            audit("После подбора · Discord страница: " + ChainDiagnostics.check("https://discord.com/", 200, true, 19992, 128));
+            audit("После подбора · Discord изображение: " + ChainDiagnostics.check("https://media.discordapp.net/stickers/1216467563744198836.gif", 200, true, 19992, 65536));
+            } catch (Exception e) {
+            audit("подбор Discord: установка плана не удалась (" + e.getMessage() + "); туннель может потребовать переподключения");
+            }
+        }
+    private void applyPlan(String engine, int youtube, int discord) throws Exception {
+        synchronized (lock) {
+            checkStopped();
+            if (bypass != null) {
+                // Confirm the old engine is gone before rebinding
+                // port 19993 (restartCombined pattern).
+                ProcessTermination.stop(bypass, 2000);
+                }
+            bypass = startDpi(ServicePlanner.build(engine, 19993, youtube, discord));
+            }
+        long deadline = SystemClock.elapsedRealtime() + 4000;
+        while (SystemClock.elapsedRealtime() < deadline) {
+            checkStopped();
+            if (bypass == null || !bypass.isAlive()) break;
+            try (Socket s = new Socket()) {
+                s.connect(new InetSocketAddress("127.0.0.1", 19993), 200);
+                return;
+                } catch (IOException e) {
+                Thread.sleep(80);
+                }
+            }
+        throw new IOException("Движок обхода не запустился");
+        }
     private boolean[] verifyAdaptiveFinal(ServiceSelector.Selection preliminary) throws Exception {
         final String engine = new File(getApplicationInfo().nativeLibraryDir, "libscoutfast.so").getAbsolutePath();
         // Global startup budget (96092): in hostile carrier windows
@@ -1485,6 +1575,11 @@ import hev.htproxy.TProxyService;
                         return !stopping && current == VpnTunnelService.this && gen == sessionStartId; }
                     public void log(String text) {
                         if (active()) audit(text); }
+                    public void onDiscordProbes(boolean pageOk, boolean gwOk, boolean imageOk) {
+                        if ((pageOk && gwOk && imageOk) || stopping || current != VpnTunnelService.this || gen != sessionStartId) return;
+                        audit("подбор Discord: итоговая проба не пройдена (страница=" + pageOk + ", gateway=" + gwOk + ", медиа=" + imageOk + "); запускаю подбор по компонентам");
+                        new Thread(() -> walkDiscord(pageOk, gwOk, imageOk, gen), "scout-discord-walk").start();
+                        }
                     });
                 }
             if (dpiMode && dpiDiscordFix) {
