@@ -172,6 +172,8 @@ public class MainActivity extends Activity {
         emergency = action("Подключить", 0xff9cb4ff, 0xff162238);
         vpnCard.addView(emergency, space(14));
         emergency.setOnClickListener(v -> requestEmergency());
+        Switch discordRelay = toggle(vpnCard, "Discord через релей (Wi-Fi)", prefs.getBoolean("discord_relay", false));
+        discordRelay.setOnCheckedChangeListener((btn, on) -> prefs.edit().putBoolean("discord_relay", on).apply());
         vpnStop = action("Отключить VPN", 0xff303c59, 0xffecf2ff);
         vpnCard.addView(vpnStop, space(8));
         vpnStop.setOnClickListener(v -> stopOwnVpn());
@@ -1995,7 +1997,7 @@ public class MainActivity extends Activity {
                 } else {
                 Toast.makeText(this, "Подключаю релей Cloudflare для Discord (первый раз)…", Toast.LENGTH_SHORT).show();
                 finishEmergency(cfg, null, null);
-                if (RELAY_ENABLED) new Thread(() -> registerWarpBackground(cfg, gen), "warp-reg").start();
+                if (relayWanted()) new Thread(() -> registerWarpBackground(cfg, gen), "warp-reg").start();
                 }
             } catch (Exception e) {
             vpnRequestPending = false;
@@ -2011,6 +2013,14 @@ public class MainActivity extends Activity {
     // engine-only Discord (discriminator B/B2) is being tested. Off
     // also skips the background WARP registration entirely.
     static boolean RELAY_ENABLED = false;
+    // 96242: per-device relay switch (default off). RELAY_ENABLED
+    // stays the compile-time master; the switch reuses the whole
+    // intact 96167 relay block (MASQUE usque outbound + Discord
+    // domain rule + sniffing routeOnly) for Wi-Fi tests, where
+    // the carrier blackhole in 96202 does not apply.
+    boolean relayWanted() {
+        return RELAY_ENABLED || prefs.getBoolean("discord_relay", false);
+        }
     // MASQUE relay via the bundled usque client: the wireguard data
     // plane to Cloudflare is dead on this carrier (96189 journal: tun
     // connect timeouts, handshake never completes), while MASQUE over
@@ -2053,12 +2063,17 @@ public class MainActivity extends Activity {
         // routing rule is added: Discord goes through the engine
         // (single clean r6 group) like everything else. The relay
         // block below is kept intact for re-enabling.
-        journal("WARP: релей выключен (тест движка B2), Discord через движок");
-        boolean masque = RELAY_ENABLED;
+        boolean masque = relayWanted();
+        if (!masque) journal("WARP: релей выключен, Discord через движок");
         if (masque) {
-            boolean relayMasque = applyMasqueOutbound(cfg);
-            if (!relayMasque) {
+            boolean warpReady = applyMasqueOutbound(cfg);
+            if (!warpReady && a != null) {
             cfg.getJSONArray("outbounds").put(new JSONObject(WarpAccount.buildOutboundJson(a)));
+            warpReady = true;
+            }
+            if (!warpReady) {
+            journal("WARP: релей недоступен (нет MASQUE-конфига и WARP-аккаунта), Discord через движок");
+            return false;
             }
         JSONArray rules = cfg.getJSONObject("routing").getJSONArray("rules");
         JSONArray domains = new JSONArray();
@@ -2088,9 +2103,9 @@ public class MainActivity extends Activity {
             File f = new File(getCacheDir(), "vpn-config.json");
             boolean masque = false;
             if (warp != null) {
-                try { masque = applyWarp(cfg, warp); if (!masque) { warp = null; if (RELAY_ENABLED) warpErr = "тест движка B2 (релей выключен)"; } } catch (Exception e) { warp = null; warpErr = e.toString(); }
+                try { masque = applyWarp(cfg, warp); if (!masque) { warp = null; if (warpErr == null) warpErr = "релей не применился"; } } catch (Exception e) { warp = null; warpErr = e.toString(); }
                 }
-            journal(warp != null ? "WARP: релей Discord включён (Cloudflare); YouTube прежним путём" : warpErr != null ? "WARP: релей недоступен (" + warpErr + "), Discord через движок" : RELAY_ENABLED ? "WARP: регистрация релея в фоне, Discord пока через движок" : "WARP: релей выключен, Discord через движок");
+            journal(warp != null ? "WARP: релей Discord включён (Cloudflare); YouTube прежним путём" : warpErr != null ? "WARP: релей недоступен (" + warpErr + "), Discord через движок" : relayWanted() ? "WARP: регистрация релея в фоне, Discord пока через движок" : "WARP: релей выключен, Discord через движок");
             try(FileOutputStream out = new FileOutputStream(f)) {
                 out.write(cfg.toString().getBytes(StandardCharsets.UTF_8));
                 out.getFD().sync();
@@ -2179,7 +2194,7 @@ public class MainActivity extends Activity {
         try {
             JSONObject prepared = new JSONObject(cfg.toString());
             masque = applyWarp(prepared, warp);
-            if (!masque) { journal("WARP: релей выключен (тест движка B2), остаюсь на движке"); return; }
+            if (!masque) { journal("WARP: релей не применился, остаюсь на движке"); return; }
             preparedText = prepared.toString();
             } catch (Exception e) {
             journal("WARP: не смог собрать конфиг релея (" + safeError(e) + "), остаюсь на движке");

@@ -1215,6 +1215,34 @@ single-attempt (desktop only, ~21с вместо ~63с за проверку);
 - Вердикты: Discord живёт в приложении (статус/чат/медиа устойчиво) → виноваты race/сиблинги, лестницу пересобираем поверх r6. Умирает с тем же downstream-срезом → DPI downstream/«честной» пересборки, формы ClientHello бесполезны; следующий кандидат — r6+rcvbuf одной группой.
 - Пробу в тесте не смотреть: Java-пробы Discord ранее расходились с поведением приложения (96089/96096); вердикт — только приложение + BYEDPI-DEBUG (calls группы discord-r6-clean, recv в close-while-waiting).
 
+## 96242 - Discord via MASQUE relay: pref switch re-enables intact 96167 block
+
+- 96241 verdict: destination-IP blocking; shapes exhausted.
+  User chose: build Discord-via-relay routing now, test on
+  Wi-Fi in one build (no manual-bridge pre-check).
+- New main-screen switch "Discord через релей (Wi-Fi)"
+  (pref discord_relay, default OFF - mobile sessions keep
+  byte-identical engine behavior). relayWanted() =
+  RELAY_ENABLED || pref, consulted at every former
+  RELAY_ENABLED read (registration gate, applyWarp,
+  finishEmergency). applyWarp's WG fallback now also
+  requires a non-null account; if neither MASQUE config
+  nor account exists it returns false before inserting
+  the warp rule.
+- Flow when ON: cached WARP account -> MASQUE usque
+  outbound (SOCKS 19994) + Discord domain rule -> warp +
+  sniffing routeOnly in the same session; no cached
+  account -> background registration (direct, then through
+  the engine) -> upgradeToWarp restart applies the relay
+  (existing 96167 path). Service rotation (variants,
+  give-up lock) unchanged. TCP only: voice UDP to Discord
+  IPs does not match the domain rule and stays on the
+  engine path.
+- Expected on the carrier: still dead (endpoint
+  blackholed, 96202). Expected on Wi-Fi: MASQUE handshake
+  may pass where the carrier blocks; Discord TCP then
+  flows Discord-domain -> warp -> Cloudflare egress.
+
 ## 96241 - 96240 mobile journal: falsifier fired, shape space exhausted
 
 - Full mobile walk completed (04:24): all three selects
