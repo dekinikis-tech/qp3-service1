@@ -1215,6 +1215,26 @@ single-attempt (desktop only, ~21с вместо ~63с за проверку);
 - Вердикты: Discord живёт в приложении (статус/чат/медиа устойчиво) → виноваты race/сиблинги, лестницу пересобираем поверх r6. Умирает с тем же downstream-срезом → DPI downstream/«честной» пересборки, формы ClientHello бесполезны; следующий кандидат — r6+rcvbuf одной группой.
 - Пробу в тесте не смотреть: Java-пробы Discord ранее расходились с поведением приложения (96089/96096); вердикт — только приложение + BYEDPI-DEBUG (calls группы discord-r6-clean, recv в close-while-waiting).
 
+## 96230 - voice UDP fake 1 -> 0 (calls are the real blocker, not images)
+
+- User reframing: the actual failure is Discord voice calls
+  never connecting; images were a proxy symptom. Journal
+  evidence (96227): gateway held, REST delivered an 81KB flow,
+  voice group g0 engaged (UDP desync x18), discovery packets
+  reached :19295 (XRAY-ACCESS udp x4) - but no call completes.
+- Fake-count tuning is falsified on device: calls failed on
+  fake=6 (96217 "invalid route") and on fake=1 (96218+).
+  Remaining candidates: (a) a fake datagram ahead of the
+  first real packet breaks discovery/DTLS session binding on
+  the voice server; (b) the carrier throttles the well-known
+  Discord voice port ranges regardless of shape.
+- Discriminator build: both voice UDP groups now relay with
+  fake count 0 (untouched UDP; groups are UDP-only so the
+  proven TCP paths cannot regress). If a call attempt still
+  fails, the follow-up journal (discovery retries, port
+  ranges, UDP counts) separates (a) from (b); (b) would mean
+  voice needs a non-blackholed UDP exit, not another shape.
+
 ## 96228 - media: disoob -> clean hostfake (96227 journal: frozen at flight end)
 
 - 96227 journal read: startup 4864ms. REST is actually healthy

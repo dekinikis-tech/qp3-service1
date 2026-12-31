@@ -226,8 +226,18 @@ import java.util.*;
         // 96218: voice UDP fake count 6 -> 1 (96217 RTC verdict
         // "invalid route": discovery may be confused by a burst
         // of fakes ahead of the real packet; community form is 1).
-        out.add("-Ku"); out.add("-V"); out.add("19294-19344"); out.add("-a"); out.add("1"); out.add("--auto"); out.add("n");
-        out.add("-Ku"); out.add("-V"); out.add("50000-60000"); out.add("-a"); out.add("1"); out.add("--auto"); out.add("n");
+        // 96230: fake 1 -> 0. User verdict: calls never connect
+        // (96217 on fake=6, 96218+ on fake=1) while the 19294
+        // group engages (96227 journal: UDP desync g0x18,
+        // discovery to :19295). Count tuning is falsified as the
+        // fix; remaining candidates are a fake datagram ahead of
+        // discovery/DTLS breaking server session binding, or a
+        // carrier port-range throttle. Discriminator: relay
+        // voice UDP untouched (UDP-only groups, TCP unaffected).
+        // If calls still fail with discovery retries in the
+        // journal, it is the port-range wall, not the shape.
+        out.add("-Ku"); out.add("-V"); out.add("19294-19344"); out.add("-a"); out.add("0"); out.add("--auto"); out.add("n");
+        out.add("-Ku"); out.add("-V"); out.add("50000-60000"); out.add("-a"); out.add("0"); out.add("--auto"); out.add("n");
         // 96154 ROLLBACK TEST: the 96116 QUIC fake-Initial group
         // (-Kq -a 10 --quic-rand) is retired - QUIC/443 now
         // relays plain, as before 96116. The group engaged on
