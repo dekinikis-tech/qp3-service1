@@ -215,7 +215,7 @@ public class ServicePlannerTest {
         assertTrue(media.contains("--fake-sni www.google.com"));
         assertTrue(media.contains("--rcvbuf 256:1024"));
         assertFalse(gw.contains("--fake"));
-        assertFalse(rest.contains("--fake"));
+        assertTrue(rest.contains("--fake-offset 0+h"));
         assertFalse(gw.contains("--tlsrec"));
         assertFalse(rest.contains("--tlsrec"));
         assertFalse(gw.contains("--auto-mode"));
