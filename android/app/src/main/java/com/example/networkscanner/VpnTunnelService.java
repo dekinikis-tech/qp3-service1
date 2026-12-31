@@ -859,7 +859,7 @@ import hev.htproxy.TProxyService;
         return e.getClass().getSimpleName() + first;
         }
     private static String auxControl(String engine) {
-        Process p = null;
+        java.lang.Process p = null;
         try {
             java.util.ArrayList < String > cmd = new java.util.ArrayList < > (java.util.Arrays.asList(engine, "--ip", "127.0.0.1", "--port", "20900"));
             cmd.addAll(java.util.Arrays.asList(PreviewAuto.flags(0)));
@@ -908,7 +908,7 @@ import hev.htproxy.TProxyService;
             }
         }
     private static String sniSwap(String engine) {
-        Process p = null;
+        java.lang.Process p = null;
         try {
             java.util.ArrayList < String > cmd = new java.util.ArrayList < > (java.util.Arrays.asList(engine, "--ip", "127.0.0.1", "--port", "20901"));
             cmd.addAll(java.util.Arrays.asList(PreviewAuto.flags(0)));
