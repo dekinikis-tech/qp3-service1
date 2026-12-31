@@ -1215,6 +1215,30 @@ single-attempt (desktop only, ~21с вместо ~63с за проверку);
 - Вердикты: Discord живёт в приложении (статус/чат/медиа устойчиво) → виноваты race/сиблинги, лестницу пересобираем поверх r6. Умирает с тем же downstream-срезом → DPI downstream/«честной» пересборки, формы ClientHello бесполезны; следующий кандидат — r6+rcvbuf одной группой.
 - Пробу в тесте не смотреть: Java-пробы Discord ранее расходились с поведением приложения (96089/96096); вердикт — только приложение + BYEDPI-DEBUG (calls группы discord-r6-clean, recv в close-while-waiting).
 
+## 96238 - walk diagnostics: aux control probe + SNI/IP discriminator
+
+- 96237 journal (Wi-Fi session 04:01): walk fired correctly
+  (all three Итог probes TLS-error -> per-component selects,
+  graceful no-winner exit, pinned plan kept). But NO shape
+  passed anywhere: Gateway select empty in ~18s, REST empty
+  in ~5s, media empty after full budget. Gateway app flows
+  still cut at recv=2401/2666B. Same picture as mobile.
+- Two readings remain: (a) the aux probe pipeline itself is
+  broken in this build (engines die on spawn, output goes to
+  /dev/null - invisible), or (b) the block keys on the
+  destination IP ranges (162.159.128-139.x), where no shaping
+  can help. 96238 separates them: auxControl runs the same
+  spawn/SOCKS/padded-TLS/HTTP recipe against example.com;
+  sniSwap completes (or not) a TLS handshake to a real
+  Discord IP carrying a foreign SNI=example.com. Handshake
+  OK or clean TLS alert -> hello reached the server (block
+  is SNI/flight-based; shape hunt continues legitimately).
+  Timeout/freeze -> IP-keyed block; shape space is closed
+  and only egress change remains.
+- Mobile walk session still pending (03:31 session was the
+  96233 pinned build). One mobile run of 96238 closes the
+  falsifier either way.
+
 ## 96234 - adaptive revival: conditional per-component Discord selection
 
 - User report: in the 0.69-era engine Discord worked for a

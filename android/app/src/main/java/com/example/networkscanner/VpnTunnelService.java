@@ -7,6 +7,7 @@ import java.io.*;
 import java.net.*;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.TimeUnit;
+import javax.net.ssl.*;
 import hev.htproxy.TProxyService;
 /** Experimental VPN: Xray SOCKS inbound + HEV tun2socks. */ public final class VpnTunnelService extends VpnService {
     public static final String START = "com.example.networkscanner.VPN_START", STOP = "com.example.networkscanner.VPN_STOP";
@@ -771,6 +772,10 @@ import hev.htproxy.TProxyService;
                 return stopping || current != VpnTunnelService.this || gen != sessionStartId;
                 }
             };
+        if (!rep.cancelled()) {
+            audit("подбор Discord: контроль aux-движка (example.com): " + auxControl(engine));
+            if (!rep.cancelled()) audit("подбор Discord: дискриминатор SNI/IP (TLS к Discord-IP с чужим SNI): " + sniSwap(engine));
+            }
         boolean changed = false;
         try {
             if (!gwOk && !rep.cancelled()) {
@@ -837,6 +842,122 @@ import hev.htproxy.TProxyService;
                 }
             }
         throw new IOException("Движок обхода не запустился");
+        }
+    // 96238 diagnostics (96237 Wi-Fi journal: walk fired correctly
+    // but all 13 shapes failed every component). auxControl
+    // proves the probe-engine pipeline itself (spawn, SOCKS,
+    // padded TLS, HTTP) against a neutral host. sniSwap
+    // separates SNI-keyed cuts from destination-IP-keyed cuts:
+    // a completed handshake (or a clean TLS alert) to a Discord
+    // IP carrying a foreign SNI means the hello reached the
+    // server; a timeout/freeze there means IP-keyed blocking,
+    // where no shaping can help and only egress change remains.
+    private static String auxError(Exception e) {
+        String m = e.getMessage();
+        String first = m == null ? "" : ": " + m.split("\n")[0];
+        if (first.length() > 120) first = first.substring(0, 120);
+        return e.getClass().getSimpleName() + first;
+        }
+    private static String auxControl(String engine) {
+        Process p = null;
+        try {
+            java.util.ArrayList < String > cmd = new java.util.ArrayList < > (java.util.Arrays.asList(engine, "--ip", "127.0.0.1", "--port", "20900"));
+            cmd.addAll(java.util.Arrays.asList(PreviewAuto.flags(0)));
+            p = new ProcessBuilder(cmd).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.to(new File("/dev/null"))).start();
+            java.util.List < InetAddress > ips = PreviewAuto.dns("example.com");
+            if (ips.isEmpty()) return "DNS пуст";
+            InetAddress ip = ips.get(0);
+            for (int i = 0; i < 20 && p.isAlive(); i ++) {
+                try (Socket s = PreviewAuto.socks(20900)) {
+                    s.setSoTimeout(8000);
+                    ByteArrayOutputStream req = new ByteArrayOutputStream();
+                    req.write(new byte[] {
+                        5, 1, 0, 1 });
+                    req.write(ip.getAddress());
+                    req.write(new byte[] {
+                        0, (byte) 187 });
+                    s.getOutputStream().write(req.toByteArray());
+                    byte[] h = PreviewAuto.read(s.getInputStream(), 4);
+                    if (h[ 1] != 0) return "CONNECT отказал";
+                    int size = h[ 3] == 1 ? 4 : h[ 3] == 4 ? 16 : - 1;
+                    if (size < 0) return "адрес CONNECT";
+                    PreviewAuto.read(s.getInputStream(), size + 2);
+                    SSLSocketFactory f = (SSLSocketFactory) SSLSocketFactory.getDefault();
+                    try (SSLSocket tls = (SSLSocket) f.createSocket(PreviewAuto.padded(s), "example.com", 443, false)) {
+                        tls.setSoTimeout(8000);
+                        SSLParameters pars = tls.getSSLParameters();
+                        pars.setEndpointIdentificationAlgorithm("HTTPS");
+                        tls.setSSLParameters(pars);
+                        tls.startHandshake();
+                        tls.getOutputStream().write("GET / HTTP/1.1\r\nHost: example.com\r\nConnection: close\r\n\r\n".getBytes(StandardCharsets.US_ASCII));
+                        byte[] head = PreviewAuto.read(tls.getInputStream(), 15);
+                        String text = new String(head, StandardCharsets.US_ASCII);
+                        return text.startsWith("HTTP/1.1 200") ? "OK (" + text.trim() + ")" : "ответ: " + text.trim();
+                        }
+                    } catch (IOException e) {
+                    Thread.sleep(150);
+                    }
+                }
+            return p.isAlive() ? "aux-движок не принял соединение" : "aux-движок завершился при старте";
+            } catch (Exception e) {
+            return "ошибка " + auxError(e);
+            } finally {
+            if (p != null) try {
+                ProcessTermination.stop(p, 300); } catch (Exception ignored) {
+                }
+            }
+        }
+    private static String sniSwap(String engine) {
+        Process p = null;
+        try {
+            java.util.ArrayList < String > cmd = new java.util.ArrayList < > (java.util.Arrays.asList(engine, "--ip", "127.0.0.1", "--port", "20901"));
+            cmd.addAll(java.util.Arrays.asList(PreviewAuto.flags(0)));
+            p = new ProcessBuilder(cmd).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.to(new File("/dev/null"))).start();
+            java.util.List < InetAddress > ips = PreviewAuto.dns("discord.com");
+            if (ips.isEmpty()) return "DNS Discord пуст";
+            InetAddress ip = ips.get(0);
+            for (int i = 0; i < 20 && p.isAlive(); i ++) {
+                Socket s;
+                try {
+                    s = PreviewAuto.socks(20901);
+                    } catch (IOException socksFailure) {
+                    Thread.sleep(150);
+                    continue;
+                    }
+                try (Socket sock = s) {
+                    sock.setSoTimeout(8000);
+                    ByteArrayOutputStream req = new ByteArrayOutputStream();
+                    req.write(new byte[] {
+                        5, 1, 0, 1 });
+                    req.write(ip.getAddress());
+                    req.write(new byte[] {
+                        0, (byte) 187 });
+                    sock.getOutputStream().write(req.toByteArray());
+                    byte[] h = PreviewAuto.read(sock.getInputStream(), 4);
+                    if (h[ 1] != 0) return "CONNECT к Discord-IP отказал";
+                    int size = h[ 3] == 1 ? 4 : h[ 3] == 4 ? 16 : - 1;
+                    if (size < 0) return "адрес CONNECT";
+                    PreviewAuto.read(sock.getInputStream(), size + 2);
+                    SSLSocketFactory f = (SSLSocketFactory) SSLSocketFactory.getDefault();
+                    try (SSLSocket tls = (SSLSocket) f.createSocket(PreviewAuto.padded(sock), "example.com", 443, false)) {
+                        tls.setSoTimeout(8000);
+                        try {
+                            tls.startHandshake();
+                            return "handshake завершён к " + ip.getHostAddress() + " (" + tls.getSession().getPeerPrincipal() + ")";
+                            } catch (Exception handshakeFailure) {
+                            return "handshake к " + ip.getHostAddress() + ": " + auxError(handshakeFailure);
+                            }
+                        }
+                    }
+                }
+            return p.isAlive() ? "aux-движок не принял соединение" : "aux-движок завершился при старте";
+            } catch (Exception e) {
+            return "ошибка " + auxError(e);
+            } finally {
+            if (p != null) try {
+                ProcessTermination.stop(p, 300); } catch (Exception ignored) {
+                }
+            }
         }
     private boolean[] verifyAdaptiveFinal(ServiceSelector.Selection preliminary) throws Exception {
         final String engine = new File(getApplicationInfo().nativeLibraryDir, "libscoutfast.so").getAbsolutePath();
