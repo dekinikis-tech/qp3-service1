@@ -340,7 +340,13 @@ import java.util.*;
         // media. Media switches to clean hostfake (decoy SNI
         // www.google.com, delta-2 autottl, the shape with recorded
         // Discord success at 96096); rcvbuf 256:1024 stays.
-        addGroupRaw(out, DISCORD_MEDIA, "--comment", "discord-media-hostfake", "--split", "0+h", "--fake", "0+he", "--fake-offset", "0+h", "--ttl", "3", "--fake-sni", "www.google.com", "--fake-tls-mod", "orig", "--autottl", "2:3-12", "--rcvbuf", "256:1024");
+        // 96233: fakedsplit (zapret ALT3 analogue): one fake
+        // packet spans the whole ClientHello buffer (decoy SNI),
+        // -S MD5 makes the server drop it at any TTL; the real
+        // hello follows untouched. Last untried mechanism for
+        // content classes after hostfake froze at flight scale
+        // across every class in the 96232 journal.
+        addGroupRaw(out, DISCORD_MEDIA, "--comment", "discord-media-fakedsplit", "--fake", "0+ne", "--fake-offset", "0", "--fake-sni", "www.google.com", "--fake-tls-mod", "hostfake", "-S", "--ttl", "4", "--autottl", "2:3-12", "--rcvbuf", "256:1024");
         // 96217: REST rest=2048 (effective window ~4KB) - 256:256
         // starved bootstrap (96216 "dead" verdict), 256:131072
         // bursts after 2049B and the DPI cuts (~2.5KB media).
@@ -350,7 +356,9 @@ import java.util.*;
         // recv=1152B - same flight-end freeze as media, while
         // youtubei already runs this exact hostfake shape
         // successfully on this device). rcvbuf 256:2048 kept.
-        addGroupRaw(out, DISCORD_REST, "--comment", "discord-rest-hostfake", "--split", "0+h", "--fake", "0+he", "--fake-offset", "0+h", "--ttl", "3", "--fake-sni", "www.google.com", "--fake-tls-mod", "orig", "--autottl", "2:3-12", "--rcvbuf", "256:2048");
+        // 96233: REST follows media to fakedsplit (see above);
+        // rcvbuf 256:2048 kept, gateway untouched.
+        addGroupRaw(out, DISCORD_REST, "--comment", "discord-rest-fakedsplit", "--fake", "0+ne", "--fake-offset", "0", "--fake-sni", "www.google.com", "--fake-tls-mod", "hostfake", "-S", "--ttl", "4", "--autottl", "2:3-12", "--rcvbuf", "256:2048");
         // 96154 ROLLBACK TEST: no dedicated googlevideo group.
         // The original simple planner (d9507b4) carried
         // googlevideo.com inside YOUTUBE under the page-selected

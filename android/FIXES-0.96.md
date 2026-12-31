@@ -1215,6 +1215,34 @@ single-attempt (desktop only, ~21с вместо ~63с за проверку);
 - Вердикты: Discord живёт в приложении (статус/чат/медиа устойчиво) → виноваты race/сиблинги, лестницу пересобираем поверх r6. Умирает с тем же downstream-срезом → DPI downstream/«честной» пересборки, формы ClientHello бесполезны; следующий кандидат — r6+rcvbuf одной группой.
 - Пробу в тесте не смотреть: Java-пробы Discord ранее расходились с поведением приложения (96089/96096); вердикт — только приложение + BYEDPI-DEBUG (calls группы discord-r6-clean, recv в close-while-waiting).
 
+## 96233 - media+REST: hostfake -> fakedsplit (96232 journal: freezes persist)
+
+- 96232 journal read (03:21 session, ~4 min, real app traffic):
+  hostfake saved neither class. Freezes at flight scale on
+  every Discord class - media.discordapp.net recv=947,
+  cdn.discordapp.com recv=517/475, discord.media recv=943,
+  discord.com recv=517..1514 on most flows (one REST flow
+  slipped through at 81258B), gateway flows also closed at
+  recv=937/2666 that session. Page/Gateway/image probes all
+  timed out. Session variance now DECISIVELY exceeds shape
+  effects: the 02:52 session (disoob REST) delivered 81KB
+  and green probes; the 03:11 (disoob) and 03:21 (hostfake)
+  sessions froze everything. Single-session verdicts are
+  unreliable on this carrier; DPI outcome varies by session
+  (TSPU cluster routing / time-of-day rules).
+- Last untried mechanism for content classes: fakedsplit
+  (zapret ALT3): a single fake packet spans the whole
+  ClientHello buffer with decoy SNI, -S adds a TCP MD5 option
+  so the server drops the fake at any TTL, real hello follows
+  untouched. Applied to media (rcvbuf 256:1024) and REST
+  (256:2048); gateway keeps the proven disoob trickle.
+- Falsifier: if content classes still freeze at flight scale
+  under fakedsplit across two sessions at different times,
+  the byedpi shape space on this carrier is exhausted for
+  Discord content. Remaining levers are outside shapes:
+  another operator/SIM or Wi-Fi (different TSPU), or a
+  non-blackholed UDP/TCP exit relay.
+
 ## 96231 - REST: disoob -> clean hostfake delta-2 (voice is downstream of TCP)
 
 - User correction: voice calls cannot even be attempted while
