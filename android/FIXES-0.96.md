@@ -1215,6 +1215,37 @@ single-attempt (desktop only, ~21с вместо ~63с за проверку);
 - Вердикты: Discord живёт в приложении (статус/чат/медиа устойчиво) → виноваты race/сиблинги, лестницу пересобираем поверх r6. Умирает с тем же downstream-срезом → DPI downstream/«честной» пересборки, формы ClientHello бесполезны; следующий кандидат — r6+rcvbuf одной группой.
 - Пробу в тесте не смотреть: Java-пробы Discord ранее расходились с поведением приложения (96089/96096); вердикт — только приложение + BYEDPI-DEBUG (calls группы discord-r6-clean, recv в close-while-waiting).
 
+## 96241 - 96240 mobile journal: falsifier fired, shape space exhausted
+
+- Full mobile walk completed (04:24): all three selects
+  empty (media ran its full budget this time). Together
+  with the 96237 Wi-Fi walk: no shape from the 0..12 table
+  passes sustained checks for any Discord component on
+  either network, at different times of day.
+- Discriminator valid this time: CONNECT to a Discord IP
+  succeeded through the aux engine, a padded ClientHello
+  with foreign SNI=example.com was sent, then the
+  connection was torn down mid-handshake (SSL read error -
+  EOF/RST style, no fatal alert, no timeout). The cut does
+  not key on the SNI string; it keys on the destination /
+  flight regardless of shape: destination-IP-based
+  blocking class, where desync shaping cannot help.
+- auxControl (example.com) inconclusive ("aux-движок не
+  принял соединение"): the control helper tried only the
+  first resolved IP and retried the whole exchange; the
+  discriminator itself proves the spawn/SOCKS/CONNECT/
+  padded-TLS pipeline works end-to-end, so the control
+  adds no doubt to the selects' empty results.
+- Verdict per the 96233 falsifier: byedpi shape space is
+  exhausted for Discord on this carrier/ISP. The only
+  remaining lever is egress change. MASQUE endpoint
+  162.159.198.2 is blackholed on the carrier (96204
+  give-up lock) and was never device-tested on Wi-Fi.
+  Pinned plan + conditional walk stay in place at zero
+  startup cost; if carrier rules loosen again (the 0.69
+  "worked for a day" pattern), the walk will detect and
+  install a passing shape by itself.
+
 ## 96240 - fix aux diagnostics port byte (96239 mobile journal)
 
 - 96239 mobile walk: Gateway and REST selects completed -
