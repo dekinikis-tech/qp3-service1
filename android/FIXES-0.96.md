@@ -1215,6 +1215,20 @@ single-attempt (desktop only, ~21с вместо ~63с за проверку);
 - Вердикты: Discord живёт в приложении (статус/чат/медиа устойчиво) → виноваты race/сиблинги, лестницу пересобираем поверх r6. Умирает с тем же downstream-срезом → DPI downstream/«честной» пересборки, формы ClientHello бесполезны; следующий кандидат — r6+rcvbuf одной группой.
 - Пробу в тесте не смотреть: Java-пробы Discord ранее расходились с поведением приложения (96089/96096); вердикт — только приложение + BYEDPI-DEBUG (calls группы discord-r6-clean, recv в close-while-waiting).
 
+## 96240 - fix aux diagnostics port byte (96239 mobile journal)
+
+- 96239 mobile walk: Gateway and REST selects completed -
+  every shape failed on mobile too (media select was cut by
+  a manual disconnect at ~55s, walk cancelled cleanly).
+- But both 96238 diagnostic lines read "CONNECT отказал":
+  my bug - the SOCKS request wrote port bytes {0,187}
+  (port 187) instead of {1,187} (443), so the aux engines
+  honestly refused example.com:187 and the Discord-IP:187.
+  The discriminator never measured anything. Fixed in both
+  helpers; post-stop audit line guarded with rep.cancelled().
+- Rerun on mobile with the walk allowed to finish
+  (~2-3 min) for valid control + SNI/IP readings.
+
 ## 96238 - walk diagnostics: aux control probe + SNI/IP discriminator
 
 - 96237 journal (Wi-Fi session 04:01): walk fired correctly

@@ -807,7 +807,7 @@ import hev.htproxy.TProxyService;
             return;
             }
         if (!changed) {
-            audit("подбор Discord: проходящего способа не нашлось; прежний план сохранён");
+            if (!rep.cancelled()) audit("подбор Discord: проходящего способа не нашлось; прежний план сохранён");
             return;
             }
         if (rep.cancelled()) return;
@@ -875,7 +875,7 @@ import hev.htproxy.TProxyService;
                         5, 1, 0, 1 });
                     req.write(ip.getAddress());
                     req.write(new byte[] {
-                        0, (byte) 187 });
+                        1, (byte) 187 });
                     s.getOutputStream().write(req.toByteArray());
                     byte[] h = PreviewAuto.read(s.getInputStream(), 4);
                     if (h[ 1] != 0) return "CONNECT отказал";
@@ -931,7 +931,7 @@ import hev.htproxy.TProxyService;
                         5, 1, 0, 1 });
                     req.write(ip.getAddress());
                     req.write(new byte[] {
-                        0, (byte) 187 });
+                        1, (byte) 187 });
                     sock.getOutputStream().write(req.toByteArray());
                     byte[] h = PreviewAuto.read(sock.getInputStream(), 4);
                     if (h[ 1] != 0) return "CONNECT к Discord-IP отказал";
