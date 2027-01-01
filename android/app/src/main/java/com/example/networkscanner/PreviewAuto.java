@@ -100,7 +100,7 @@ import javax.net.ssl.*;
             String needle = new File(enginePath).getName();
             File[] entries = new File("/proc").listFiles();
             if (entries == null) return 0;
-            long self = ProcessHandle.current().pid();
+            long self = android.os.Process.myPid();
             for (File e : entries) {
                 String name = e.getName();
                 if (!name.matches("[0-9]+")) continue;
@@ -117,7 +117,7 @@ import javax.net.ssl.*;
                     int port = Integer.parseInt(parts[0]);
                     boolean isMain = cmd.contains("--host-cache");
                     if (isMain ? !(reapMainIfDead && port == 19993) : port < 20000) continue;
-                    ProcessHandle.of(pid).ifPresent(h -> h.destroy());
+                    android.os.Process.killProcess((int) pid);
                     killed++;
                     } catch (Exception ignored) {
                     }
