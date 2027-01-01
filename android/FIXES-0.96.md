@@ -1215,6 +1215,35 @@ single-attempt (desktop only, ~21с вместо ~63с за проверку);
 - Вердикты: Discord живёт в приложении (статус/чат/медиа устойчиво) → виноваты race/сиблинги, лестницу пересобираем поверх r6. Умирает с тем же downstream-срезом → DPI downstream/«честной» пересборки, формы ClientHello бесполезны; следующий кандидат — r6+rcvbuf одной группой.
 - Пробу в тесте не смотреть: Java-пробы Discord ранее расходились с поведением приложения (96089/96096); вердикт — только приложение + BYEDPI-DEBUG (calls группы discord-r6-clean, recv в close-while-waiting).
 
+## 96250 - MASQUE outer flow shaped by byedpi (heavy cascade group)
+
+- 96249 journal: probes on fresh H2 tunnels (idx0/idx1,
+  keepalive 15s, always-reconnect, target port 443)
+  still blocked the full 25s - inner data plane dead
+  from the first second (96246 +11s, 96248 +126s,
+  96249 x2). The session was cut at 92s before
+  lock/health, but the decisive fresh-tunnel
+  inner-connect failure already happened twice.
+- Routing refinement: usque is a subprocess of the
+  VPN app with no UID exclusion and no socket
+  protection, so its outer connection to
+  162.159.198.2:443 traverses TUN -> Xray -> byedpi,
+  where SNI www.cloudflare.com fell into the catch-all
+  (--tlsrec 1+s light split). Handshake passes, data
+  phase dies - consistent with a TLS-classification
+  (JA3/flow) kill after a reassemblable hello.
+- 96250: dedicated byedpi group "masque-outer" for
+  www.cloudflare.com + cloudflareaccess.com carrying
+  the heavy METHODS[7] cascade, emitted before the
+  catch-all. cp.cloudflare.com (chain diagnostics)
+  unaffected; YouTube/Discord/TG groups unchanged.
+- Decisive test: probeMasque confirming on a fresh
+  tunnel means the data plane transits - then Discord
+  via relay on mobile is an in-app check. If probes
+  still time out with the cascade applied, the
+  carrier kills MASQUE regardless of shaping and the
+  relay direction closes for good.
+
 ## 96249 - MASQUE data plane: keepalive + always-reconnect, probe on 443, post-lock health respawn
 
 - 96248 journal (mobile): rotation/lock fixed (proven

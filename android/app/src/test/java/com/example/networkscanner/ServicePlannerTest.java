@@ -384,4 +384,20 @@ public class ServicePlannerTest {
             ServicePlanner.gatewayMethod = -1;
             }
         }
+
+    @Test public void masqueOuterGroupShapedBeforeCatchAll() {
+        // 96250: usque outer flow (www.cloudflare.com /
+        // cloudflareaccess.com) gets the heavy cascade instead
+        // of the light catch-all record split - journals
+        // 96246-96249 show the MASQUE data phase dying under
+        // the catch-all tlsrec.
+        ArrayList<String> tokens = build();
+        String seg = segment(tokens, "www.cloudflare.com");
+        assertTrue(seg.contains("cloudflareaccess.com"));
+        assertTrue(seg.contains("-d35+s"));
+        assertFalse(seg.contains("--tlsrec"));
+        int mo = indexOfToken(tokens, "masque-outer");
+        assertTrue(mo > tokens.indexOf("--ipset"));
+        assertTrue(mo < indexOfToken(tokens, "catchall"));
+        }
 }

@@ -474,6 +474,19 @@ import java.util.*;
         // the flow killed mid-handshake (96082 kws2 evidence).
         // Mirrors the DpiRules catch-all; TLS only, other protocols
         // unaffected, earlier groups still win.
+        // 96250: MASQUE outer flow (usque to the WARP endpoint,
+        // SNI www.cloudflare.com / cloudflareaccess.com) rides the
+        // heavy cascade instead of the light catch-all record
+        // split. Journals 96246-96249: the H2 handshake completes
+        // and the tunnel establishes, but inner Connect-IP data
+        // never transits (inner connects time out from the first
+        // second, keepalives and probe port 443 included) - the
+        // carrier appears to kill the flow at the data phase by
+        // TLS classification. A multisplit/disorder hello it
+        // cannot reassemble or fingerprint is the remaining
+        // relay lever. Earlier groups still win for their hosts;
+        // cp.cloudflare.com (chain diagnostics) does not match.
+        addShapedGroup(out, new String[] { "www.cloudflare.com", "cloudflareaccess.com" }, "masque-outer", METHODS[7]);
         out.add("--tlsrec");
         out.add("1+s");
         out.add("--comment");
