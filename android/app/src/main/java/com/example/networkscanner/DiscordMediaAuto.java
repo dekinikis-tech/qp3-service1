@@ -194,11 +194,7 @@ import javax.net.ssl.*;
             } finally {
             for (Future < Choice > f : jobs) f.cancel(true);
             pool.shutdownNow();
-            for (Process p : procs) {
-                try {
-                    ProcessTermination.stop(p, 300); } catch (Exception ignored) {
-                }
-                }
+            for (Process p : procs) PreviewAuto.auxStop(p);
             }
         }
     static boolean verifySaved(String bin, int method, String ip) {
@@ -244,10 +240,21 @@ import javax.net.ssl.*;
         ExecutorService pool = Executors.newFixedThreadPool(6);
         ExecutorCompletionService < Choice > done = new ExecutorCompletionService < > (pool);
         try {
+            final int auxBase = PreviewAuto.auxPortBlock();
             for (int m : METHODS) {
-                ArrayList < String > cmd = new ArrayList < > (Arrays.asList(bin, "--ip", "127.0.0.1", "--port", Integer.toString(20600 + m)));
+                ArrayList < String > cmd = new ArrayList < > (Arrays.asList(bin, "--ip", "127.0.0.1", "--port", Integer.toString(auxBase + m)));
                 cmd.addAll(Arrays.asList(flags(m)));
-                procs.add(new ProcessBuilder(cmd).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.to(new File("/dev/null"))).start());
+                procs.add(PreviewAuto.auxStart(cmd));
+                }
+            { // 96253: verify aux engines actually rose (a silent bind failure used to burn the full 75s)
+                java.util.List < Integer > auxPorts = new ArrayList < > ();
+                for (int m : METHODS) auxPorts.add(auxBase + m);
+                int auxUp = PreviewAuto.awaitAuxCount(procs, auxPorts, 3000);
+                if (auxUp < procs.size()) r.log("Discord медиа: aux-движки поднялись не все: " + auxUp + "/" + procs.size());
+                if (auxUp == 0) {
+                    r.log("Discord медиа: aux-движки не поднялись; прежний режим сохранён");
+                    return null;
+                    }
                 }
             List < Integer > order = new ArrayList < > ();
             for (int m : METHODS) if (m != 5) order.add(m);
@@ -257,7 +264,7 @@ import javax.net.ssl.*;
                 final InetAddress ip = ips.get((k + round) % ips.size());
                 jobs.add(done.submit(() -> {
                     try {
-                        checkTwice(20600 + method, ip, HOST); return new Choice(method, ip.getHostAddress()); } catch (Exception e) {
+                        checkTwice(auxBase + method, ip, HOST); return new Choice(method, ip.getHostAddress()); } catch (Exception e) {
                         return null; }
                     }));
                 }
@@ -287,11 +294,7 @@ import javax.net.ssl.*;
             } finally {
             for (Future < Choice > f : jobs) f.cancel(true);
             pool.shutdownNow();
-            for (Process p : procs) {
-                try {
-                    ProcessTermination.stop(p, 300); } catch (Exception ignored) {
-                }
-                }
+            for (Process p : procs) PreviewAuto.auxStop(p);
             }
         }
     }

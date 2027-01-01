@@ -537,6 +537,14 @@ import hev.htproxy.TProxyService;
             masqueUdpProbed = false;
             active = true;
             current = this;
+            // 96253: reap aux orphans from a previous session whose
+            // app process died mid-walk (their finally blocks never
+            // ran; fixed aux ports stayed held and silently
+            // poisoned every later walk - the 96248+ media
+            // regression). A stale main engine on 19993 is reaped
+            // only when our own bypass reference is already dead.
+            int reapedAux = PreviewAuto.reapStaleAux(new File(getApplicationInfo().nativeLibraryDir, "libscoutfast.so").getAbsolutePath(), bypass == null || !bypass.isAlive());
+            if (reapedAux > 0) audit("подбор: убрано осиротевших aux-процессов движка: " + reapedAux);
             stopping = false;
             state = "Подключение…";
             detail = dpiMode ? "Запускаю локальный обход DPI" : "Проверяю сервер";
@@ -1032,14 +1040,15 @@ import hev.htproxy.TProxyService;
     private static String auxControl(String engine) {
         java.lang.Process p = null;
         try {
-            java.util.ArrayList < String > cmd = new java.util.ArrayList < > (java.util.Arrays.asList(engine, "--ip", "127.0.0.1", "--port", "20900"));
+            final int auxPort = PreviewAuto.auxPort();
+            java.util.ArrayList < String > cmd = new java.util.ArrayList < > (java.util.Arrays.asList(engine, "--ip", "127.0.0.1", "--port", Integer.toString(auxPort)));
             cmd.addAll(java.util.Arrays.asList(PreviewAuto.flags(0)));
-            p = new ProcessBuilder(cmd).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.to(new File("/dev/null"))).start();
-            java.util.List < InetAddress > ips = PreviewAuto.dns("example.com");
+            p = PreviewAuto.auxStart(cmd);
+            java.util.List < InetAddress > ips = PreviewAuto.dns("www.google.com");
             if (ips.isEmpty()) return "DNS пуст";
             InetAddress ip = ips.get(0);
             for (int i = 0; i < 20 && p.isAlive(); i ++) {
-                try (Socket s = PreviewAuto.socks(20900)) {
+                try (Socket s = PreviewAuto.socks(auxPort)) {
                     s.setSoTimeout(8000);
                     ByteArrayOutputStream req = new ByteArrayOutputStream();
                     req.write(new byte[] {
@@ -1054,16 +1063,16 @@ import hev.htproxy.TProxyService;
                     if (size < 0) return "адрес CONNECT";
                     PreviewAuto.read(s.getInputStream(), size + 2);
                     SSLSocketFactory f = (SSLSocketFactory) SSLSocketFactory.getDefault();
-                    try (SSLSocket tls = (SSLSocket) f.createSocket(PreviewAuto.padded(s), "example.com", 443, false)) {
+                    try (SSLSocket tls = (SSLSocket) f.createSocket(PreviewAuto.padded(s), "www.google.com", 443, false)) {
                         tls.setSoTimeout(8000);
                         SSLParameters pars = tls.getSSLParameters();
                         pars.setEndpointIdentificationAlgorithm("HTTPS");
                         tls.setSSLParameters(pars);
                         tls.startHandshake();
-                        tls.getOutputStream().write("GET / HTTP/1.1\r\nHost: example.com\r\nConnection: close\r\n\r\n".getBytes(StandardCharsets.US_ASCII));
+                        tls.getOutputStream().write("GET / HTTP/1.1\r\nHost: www.google.com\r\nConnection: close\r\n\r\n".getBytes(StandardCharsets.US_ASCII));
                         byte[] head = PreviewAuto.read(tls.getInputStream(), 15);
                         String text = new String(head, StandardCharsets.US_ASCII);
-                        return text.startsWith("HTTP/1.1 200") ? "OK (" + text.trim() + ")" : "ответ: " + text.trim();
+                        return (text.startsWith("HTTP/1.1 2") || text.startsWith("HTTP/1.1 3")) ? "OK (" + text.trim() + ")" : "ответ: " + text.trim();
                         }
                     } catch (IOException e) {
                     Thread.sleep(150);
@@ -1073,24 +1082,23 @@ import hev.htproxy.TProxyService;
             } catch (Exception e) {
             return "ошибка " + auxError(e);
             } finally {
-            if (p != null) try {
-                ProcessTermination.stop(p, 300); } catch (Exception ignored) {
-                }
+            PreviewAuto.auxStop(p);
             }
         }
     private static String sniSwap(String engine) {
         java.lang.Process p = null;
         try {
-            java.util.ArrayList < String > cmd = new java.util.ArrayList < > (java.util.Arrays.asList(engine, "--ip", "127.0.0.1", "--port", "20901"));
+            final int auxPort = PreviewAuto.auxPort();
+            java.util.ArrayList < String > cmd = new java.util.ArrayList < > (java.util.Arrays.asList(engine, "--ip", "127.0.0.1", "--port", Integer.toString(auxPort)));
             cmd.addAll(java.util.Arrays.asList(PreviewAuto.flags(0)));
-            p = new ProcessBuilder(cmd).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.to(new File("/dev/null"))).start();
+            p = PreviewAuto.auxStart(cmd);
             java.util.List < InetAddress > ips = PreviewAuto.dns("discord.com");
             if (ips.isEmpty()) return "DNS Discord пуст";
             InetAddress ip = ips.get(0);
             for (int i = 0; i < 20 && p.isAlive(); i ++) {
                 Socket s;
                 try {
-                    s = PreviewAuto.socks(20901);
+                    s = PreviewAuto.socks(auxPort);
                     } catch (IOException socksFailure) {
                     Thread.sleep(150);
                     continue;
@@ -1125,9 +1133,7 @@ import hev.htproxy.TProxyService;
             } catch (Exception e) {
             return "ошибка " + auxError(e);
             } finally {
-            if (p != null) try {
-                ProcessTermination.stop(p, 300); } catch (Exception ignored) {
-                }
+            PreviewAuto.auxStop(p);
             }
         }
     private boolean[] verifyAdaptiveFinal(ServiceSelector.Selection preliminary) throws Exception {
@@ -2112,6 +2118,10 @@ import hev.htproxy.TProxyService;
                             }
                         core = null; }
                     stopMasqueProc();
+                    // 96253: aux processes live in walk-thread locals;
+                    // kill the registry wholesale so a stopped
+                    // session never orphans them.
+                    PreviewAuto.killAllAux();
                     if (bypass != null) {
                         try {
                             ProcessTermination.stop(bypass, 1000); } catch (Exception ignored) {

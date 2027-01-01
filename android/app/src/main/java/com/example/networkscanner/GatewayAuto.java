@@ -154,16 +154,27 @@ import javax.net.ssl.*;
         ExecutorService pool = Executors.newFixedThreadPool(12);
         ExecutorCompletionService < Choice > done = new ExecutorCompletionService < > (pool);
         try {
+            final int auxBase = PreviewAuto.auxPortBlock();
             for (int m : METHODS) {
-                ArrayList < String > cmd = new ArrayList < > (Arrays.asList(bin, "--ip", "127.0.0.1", "--port", Integer.toString(20400 + m)));
+                ArrayList < String > cmd = new ArrayList < > (Arrays.asList(bin, "--ip", "127.0.0.1", "--port", Integer.toString(auxBase + m)));
                 cmd.addAll(Arrays.asList(DiscordMediaAuto.flags(m)));
-                procs.add(new ProcessBuilder(cmd).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.to(new File("/dev/null"))).start());
+                procs.add(PreviewAuto.auxStart(cmd));
+                }
+            { // 96253: verify aux engines actually rose (a silent bind failure used to burn the full 45s)
+                java.util.List < Integer > auxPorts = new ArrayList < > ();
+                for (int m : METHODS) auxPorts.add(auxBase + m);
+                int auxUp = PreviewAuto.awaitAuxCount(procs, auxPorts, 3000);
+                if (auxUp < procs.size()) r.log("Discord Gateway: aux-движки поднялись не все: " + auxUp + "/" + procs.size());
+                if (auxUp == 0) {
+                    r.log("Discord Gateway: aux-движки не поднялись; сохранён прежний режим");
+                    return null;
+                    }
                 }
             for (int i = 0; i < Math.min(4, ips.size()); i ++) for (int m : METHODS) {
                 final InetAddress ip = ips.get(i);
                 jobs.add(done.submit(() -> {
                     try {
-                        checkTwice(20400 + m, ip); return new Choice(m, ip.getHostAddress()); } catch (Exception e) {
+                        checkTwice(auxBase + m, ip); return new Choice(m, ip.getHostAddress()); } catch (Exception e) {
                         return null; }
                     }));
                 }
@@ -191,11 +202,7 @@ import javax.net.ssl.*;
             } finally {
             for (Future < Choice > f : jobs) f.cancel(true);
             pool.shutdownNow();
-            for (Process p : procs) {
-                try {
-                    ProcessTermination.stop(p, 300); } catch (Exception ignored) {
-                }
-                }
+            for (Process p : procs) PreviewAuto.auxStop(p);
             }
         }
     }

@@ -22,6 +22,110 @@ import javax.net.ssl.*;
     static String[] flags(int n) {
         return METHODS[ n];
         }
+    // 96253: aux process registry + allocated ports. Aux ports
+    // used to be FIXED per select (20400+/20500+/20600+/20900):
+    // an aux process orphaned by an abruptly killed app process
+    // (its finally block never runs) holds the port forever -
+    // the next session's aux fails to bind silently (output to
+    // /dev/null) and probes hit the stale orphan or nothing.
+    // That is the leading explanation for the media-aux
+    // regression from 96248 on (wins in 96243-96247, then dead
+    // in every session). Defenses: allocated port blocks that
+    // never repeat within a process lifetime, a registry the
+    // service shutdown can kill wholesale, and a /proc reap of
+    // stale aux at session start (cross-process-death orphans).
+    private static final java.util.concurrent.atomic.AtomicInteger AUX_PORT = new java.util.concurrent.atomic.AtomicInteger(21000);
+    static int auxPort() {
+        return AUX_PORT.getAndIncrement();
+        }
+    static int auxPortBlock() {
+        return AUX_PORT.getAndAdd(64);
+        }
+    static final java.util.Set < Process > AUX_PROCS = Collections.synchronizedSet(new java.util.HashSet < Process > ());
+    static Process auxStart(java.util.List < String > cmd) throws Exception {
+        Process p = new ProcessBuilder(cmd).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.to(new File("/dev/null"))).start();
+        AUX_PROCS.add(p);
+        return p;
+        }
+    static void auxStop(Process p) {
+        if (p == null) return;
+        AUX_PROCS.remove(p);
+        try {
+            ProcessTermination.stop(p, 300); } catch (Exception ignored) {
+            }
+        }
+    static void killAllAux() {
+        java.util.List < Process > copy;
+        synchronized (AUX_PROCS) {
+            copy = new ArrayList < > (AUX_PROCS);
+            AUX_PROCS.clear();
+            }
+        for (Process p : copy) try {
+            ProcessTermination.stop(p, 300); } catch (Exception ignored) {
+            }
+        }
+    // Sweep-wait until aux ports accept or their processes die;
+    // returns how many are up. A failed bind (orphan on the port)
+    // used to be invisible - every probe then timed out and the
+    // journal could not distinguish engine-dead from DPI-dead.
+    static int awaitAuxCount(java.util.List < Process > procs, java.util.List < Integer > ports, long timeoutMs) {
+        java.util.Set < Integer > up = new java.util.HashSet < > ();
+        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs);
+        while (System.nanoTime() < deadline && up.size() < procs.size()) {
+            boolean anyAlive = false;
+            for (int i = 0; i < procs.size(); i ++) {
+                if (up.contains(i)) continue;
+                if (!procs.get(i).isAlive()) continue;
+                anyAlive = true;
+                try (Socket s = new Socket()) {
+                    s.connect(new InetSocketAddress("127.0.0.1", ports.get(i)), 150);
+                    up.add(i);
+                    } catch (Exception ignored) {
+                    }
+                }
+            if (!anyAlive) break;
+            try { Thread.sleep(60); } catch (InterruptedException e) { Thread.currentThread().interrupt(); break; }
+            }
+        return up.size();
+        }
+    // Kill aux byedpi orphans from a previous session whose app
+    // process died mid-walk (same-UID /proc scan). Aux cmdlines
+    // carry --port >= 20000 and never --host-cache (only the main
+    // planner engine has that); a stale main engine is reaped
+    // only when the caller knows our own bypass is dead.
+    // Returns kill count.
+    static int reapStaleAux(String enginePath, boolean reapMainIfDead) {
+        int killed = 0;
+        try {
+            String needle = new File(enginePath).getName();
+            File[] entries = new File("/proc").listFiles();
+            if (entries == null) return 0;
+            long self = ProcessHandle.current().pid();
+            for (File e : entries) {
+                String name = e.getName();
+                if (!name.matches("[0-9]+")) continue;
+                long pid;
+                try { pid = Long.parseLong(name); } catch (Exception ex) { continue; }
+                if (pid == self) continue;
+                try {
+                    String cmd = new String(java.nio.file.Files.readAllBytes(new File(e, "cmdline").toPath()), StandardCharsets.UTF_8).replace('\0', ' ');
+                    if (!cmd.contains(needle)) continue;
+                    int pi = cmd.indexOf("--port");
+                    if (pi < 0) continue;
+                    String[] parts = cmd.substring(pi + 6).trim().split("\\s+");
+                    if (parts.length == 0) continue;
+                    int port = Integer.parseInt(parts[0]);
+                    boolean isMain = cmd.contains("--host-cache");
+                    if (isMain ? !(reapMainIfDead && port == 19993) : port < 20000) continue;
+                    ProcessHandle.of(pid).ifPresent(h -> h.destroy());
+                    killed++;
+                    } catch (Exception ignored) {
+                    }
+                }
+            } catch (Exception ignored) {
+            }
+        return killed;
+        }
     // Local relay that pads the first TLS ClientHello flight to 517
     // bytes (the size of the Discord app's Cronet hello on device,
     // ByeDPI debug "n=517") by inserting a TLS padding extension.
@@ -363,10 +467,10 @@ import javax.net.ssl.*;
         return probe(bin, index, ips, null);
         }
     static String probe(String bin, int index, List < InetAddress > ips, ProbeGroup group) throws Exception {
-        int port = 20200 + index;
+        int port = auxPort();
         ArrayList < String > cmd = new ArrayList < > (Arrays.asList(bin, "--ip", "127.0.0.1", "--port", Integer.toString(port)));
         cmd.addAll(Arrays.asList(METHODS[ index]));
-        Process proc = group == null ? new ProcessBuilder(cmd).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.to(new File("/dev/null"))).start() : group.start(cmd);
+        Process proc = group == null ? auxStart(cmd) : group.start(cmd);
         try {
             StringBuilder failures = new StringBuilder();
             for (int i = 0; i < Math.min(2, ips.size()); i ++) {
@@ -380,10 +484,12 @@ import javax.net.ssl.*;
                 }
             throw new IOException(failures.toString());
             } finally {
-            try {
-                ProcessTermination.stop(proc, 1000); } catch (Exception ignored) {
-            }
-            if (group != null) group.remove(proc);
+            if (group != null) {
+                try {
+                    ProcessTermination.stop(proc, 1000); } catch (Exception ignored) {
+                }
+                group.remove(proc);
+                } else auxStop(proc);
             }
         }
     static String selectImageIp(Reporter r) {

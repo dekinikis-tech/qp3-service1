@@ -1215,6 +1215,81 @@ single-attempt (desktop only, ~21с вместо ~63с за проверку);
 - Вердикты: Discord живёт в приложении (статус/чат/медиа устойчиво) → виноваты race/сиблинги, лестницу пересобираем поверх r6. Умирает с тем же downstream-срезом → DPI downstream/«честной» пересборки, формы ClientHello бесполезны; следующий кандидат — r6+rcvbuf одной группой.
 - Пробу в тесте не смотреть: Java-пробы Discord ранее расходились с поведением приложения (96089/96096); вердикт — только приложение + BYEDPI-DEBUG (calls группы discord-r6-clean, recv в close-while-waiting).
 
+## 96253 - aux lifecycle fix: allocated ports, process registry, session-start reap, bind verification
+
+- Regression addressed: media aux wins (flags(12),
+  96243/96245/96246/96247) stopped reproducing from
+  96248 on, and auxControl has failed in every journal
+  since its introduction. Leading mechanism: aux
+  processes spawn on FIXED ports (20400+/20500+/20600+/
+  20900); a walk whose app process dies abruptly
+  (LMK under walk memory peak - the main byedpi also
+  died mid-walk in the 96249/96251 journals) orphans
+  its aux set holding those ports forever. Later
+  sessions' aux fails to bind silently (output to
+  /dev/null) and probes hit stale orphans or nothing.
+  Carrier variance cannot be excluded, but the
+  sticky-across-sessions pattern fits orphans.
+- Fixes: (1) aux ports allocated from a shared
+  sequential allocator (21000+, blocks of 64 per
+  select; single ports for diagnostics and
+  PreviewAuto.probe) - no fixed port can be held
+  hostage within a process lifetime; (2) every aux
+  spawn registers in PreviewAuto.AUX_PROCS and
+  service shutdown kills the registry wholesale;
+  (3) session start reaps stale aux via a same-UID
+  /proc scan (aux cmdlines carry --port >= 20000 and
+  never --host-cache; a stale main engine on 19993
+  is reaped only when our bypass reference is dead);
+  (4) selects verify aux ports accept connections
+  before submitting jobs (fail-fast with an audit
+  line instead of 75s of doomed probes);
+  (5) auxControl diagnostic moves to an allocated
+  port and a www.google.com target (example.com
+  failed in every journal, including winning ones -
+  broken diagnostic, not broken aux).
+- Dead code left untouched: verifySaved/selectCdn
+  have no callers (fixed ports there are < 21000 and
+  covered by the reap range if ever revived).
+- Relay verdict (96252) stands unchanged; this build
+  touches only the aux/walk layer + diagnostics.
+  YouTube baseline untouched.
+
+## 96252 - relay direction closed: MASQUE outer never reaches byedpi (own-UID direct path)
+
+- 96251 journal (mobile, 4m19s): g10(masque-outer)=0
+  again. The endpoint ipset group also never matched
+  while usque connects to 162.159.198.2 successfully
+  dozens of times. Combined with 96250 (g9 --hosts
+  group = 0 calls), the conclusion is structural:
+  usque's outer connection never traverses byedpi.
+  usque is a subprocess of the VPN app (same UID, no
+  socket protection possible); the TUN/TProxy layer
+  relays own-UID flows direct (that is also why the
+  TG DC ipset group g8=0 - own-process traffic never
+  reaches the shaper). No Java-side lever exists:
+  usque dials the endpoint itself, Go bypasses libc
+  interception, no upstream-proxy option.
+- MASQUE verdict on this carrier, complete: H2
+  handshake + tunnel establishment pass reliably
+  (96246-96251, re-establish ~1s), inner data plane
+  dead from the first second across both SNIs, probe
+  ports 80/443, keepalive on/off (96249). l4-socks
+  is H3-only (UDP carrier-dead). WireGuard UDP dead.
+  The relay direction is CLOSED for this carrier;
+  shaping cannot be applied (traffic never reaches
+  the shaper). Relay code stays: on DPI-free
+  networks (Wi-Fi etc.) tunnel+data work and the
+  switch remains available, default OFF.
+- Engine Discord status at closure: REST/gateway
+  dead across 21+ shapes (SNI kill signatures:
+  TLS error, recv=937 stall at ServerHello flight);
+  media aux wins (flags(12)) stopped reproducing
+  after ~04:28 Jan 1 (96248+) - unexplained
+  (carrier variance vs aux lifecycle under walk;
+  main-engine restarts observed mid-walk).
+  YouTube baseline (96154/96155) untouched.
+
 ## 96251 - masque-outer --hosts group replaced by endpoint ipset group (96250 shaping test was void)
 
 - 96250 journal (mobile, 4m16s session): rotation,
