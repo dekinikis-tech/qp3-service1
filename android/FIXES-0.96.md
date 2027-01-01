@@ -1215,6 +1215,29 @@ single-attempt (desktop only, ~21с вместо ~63с за проверку);
 - Вердикты: Discord живёт в приложении (статус/чат/медиа устойчиво) → виноваты race/сиблинги, лестницу пересобираем поверх r6. Умирает с тем же downstream-срезом → DPI downstream/«честной» пересборки, формы ClientHello бесполезны; следующий кандидат — r6+rcvbuf одной группой.
 - Пробу в тесте не смотреть: Java-пробы Discord ранее расходились с поведением приложения (96089/96096); вердикт — только приложение + BYEDPI-DEBUG (calls группы discord-r6-clean, recv в close-while-waiting).
 
+## 96249 - MASQUE data plane: keepalive + always-reconnect, probe on 443, post-lock health respawn
+
+- 96248 journal (mobile): rotation/lock fixed (proven
+  H2 .2 variant first, connected 1s after lock spawn),
+  but inner SOCKS connects through the tunnel then timed
+  out (Discord media IPs, usque "operation timed out")
+  with no usque reconnect logged - the outer H2 flow
+  silently dies while usque believes the tunnel is up
+  (idle/CGNAT kill), or inner data never transits.
+  l4-socks checked in usque v5.0.0 source: HTTP/3-only
+  (QUIC), unusable with carrier-dead UDP.
+- Spawn adds --keepalive-period 15s (warm outer flow)
+  and --always-reconnect (eager re-establishment).
+- Probe target port 80 -> 443 (a WARP egress port-80
+  block would false-negative the probe; Discord is
+  443-only). probeMasque(timeout) overload added.
+- Post-lock health probe every ~20s (10s timeout):
+  failure respawns usque on the same variant; 3
+  consecutive failures unlock back to rotation.
+  Decisive test: if fresh-tunnel inner connects still
+  time out on this carrier, the MASQUE data plane is
+  carrier-blocked and the relay direction closes.
+
 ## 96248 - rotation: proven H2 variant first, IPv6 skip, early probe
 
 - 96247 journal (mobile): rotation burned ~3 min on

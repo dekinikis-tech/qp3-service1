@@ -100,6 +100,7 @@ import hev.htproxy.TProxyService;
     private volatile long masqueStartedAt = 0;
     private volatile long masqueLastProbeAt = 0;
     private volatile boolean masqueLocked = false;
+    private volatile int masqueHealthFails = 0;
     private volatile java.util.ArrayList < String > lastDpiCmd;
     private volatile int engineRestarts;
     private org.flowseal.tgwsproxy.proxy.ScoutBridge telegramBridge;
@@ -532,6 +533,7 @@ import hev.htproxy.TProxyService;
             masqueMode = intent.getBooleanExtra("masque", false);
             masqueVariant = 0;
             masqueLocked = false;
+            masqueHealthFails = 0;
             masqueUdpProbed = false;
             active = true;
             current = this;
@@ -661,17 +663,24 @@ import hev.htproxy.TProxyService;
     // during establishment and rotation killed usque mid-connect.
     // The probe's own CONNECT is the activity that triggers
     // on-demand establishment, so the wait must cover it.
+    // 96249: probe target port 80 -> 443 (93.184.216.34:443) -
+    // a WARP egress port-80 block would false-negative every
+    // probe; Discord is 443-only anyway. The probeMasque(timeout)
+    // overload serves the post-lock health checks (monitor).
     private boolean probeMasque() {
+        return probeMasque(25000);
+        }
+    private boolean probeMasque(int soTimeoutMs) {
         try (java.net.Socket s = new java.net.Socket()) {
             s.connect(new java.net.InetSocketAddress("127.0.0.1", 19994), 3000);
-            s.setSoTimeout(25000);
+            s.setSoTimeout(soTimeoutMs);
             java.io.OutputStream out = s.getOutputStream();
             java.io.InputStream in = s.getInputStream();
             out.write(new byte[]{5, 1, 0});
             out.flush();
             if (in.read() != 5) return false;
             in.read();
-            out.write(new byte[]{5, 1, 0, 1, 93, (byte) 184, (byte) 216, 34, 0, 80});
+            out.write(new byte[]{5, 1, 0, 1, 93, (byte) 184, (byte) 216, 34, 1, (byte) 187});
             out.flush();
             return in.read() == 5 && in.read() == 0;
             } catch (Exception e) {
@@ -755,6 +764,17 @@ import hev.htproxy.TProxyService;
             restoreMasqueEndpointH2();
             java.util.ArrayList<String> cmd = new java.util.ArrayList<>(java.util.Arrays.asList(exe.getAbsolutePath(), "-c", cfg.getAbsolutePath(), "socks", "-b", "127.0.0.1", "-p", "19994"));
             cmd.addAll(java.util.Arrays.asList(MASQUE_VARIANT_ARGS[masqueVariant % MASQUE_VARIANT_ARGS.length]));
+            // 96249: tunnel keepalives + eager reconnect. The 96248
+            // journal: the H2 tunnel established (1s after lock
+            // spawn) but inner SOCKS connects timed out ~2 min
+            // later with no usque reconnect logged - the outer flow
+            // silently dies idle while usque believes it is up.
+            // A 15s keepalive keeps the outer TCP flow warm;
+            // always-reconnect re-establishes eagerly instead of
+            // waiting for outbound activity.
+            cmd.add("--keepalive-period");
+            cmd.add("15s");
+            cmd.add("--always-reconnect");
             masqueProc = new ProcessBuilder(cmd)
                 .redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.appendTo(ulog())).start();
             masqueStartedAt = System.currentTimeMillis();
@@ -1961,6 +1981,28 @@ import hev.htproxy.TProxyService;
                                     }
                                 } else {
                                 audit("MASQUE (usque): проба SOCKS не прошла (вариант " + MASQUE_VARIANT_NAMES[masqueVariant % MASQUE_VARIANT_NAMES.length] + "), повторяю в рамках бюджета");
+                                }
+                            }
+                        } else {
+                        // 96249: locked-variant health monitoring.
+                        // A silently dead outer flow (96248 journal)
+                        // must not leave a zombie tunnel: probe every
+                        // ~20s; failure respawns usque on the same
+                        // variant; 3 consecutive failures unlock back
+                        // to rotation.
+                        long healthNowMs = System.currentTimeMillis();
+                        if (healthNowMs - masqueStartedAt > 15000 && healthNowMs - masqueLastProbeAt > 20000) {
+                            masqueLastProbeAt = healthNowMs;
+                            if (probeMasque(10000)) {
+                                masqueHealthFails = 0;
+                                } else if (++masqueHealthFails >= 3) {
+                                masqueHealthFails = 0;
+                                masqueLocked = false;
+                                audit("MASQUE (usque): health-проба провалена 3 раза подряд, снимаю lock (" + MASQUE_VARIANT_NAMES[masqueVariant % MASQUE_VARIANT_NAMES.length] + "), возвращаю ротации");
+                                } else {
+                                audit("MASQUE (usque): health-проба через SOCKS провалена (вариант " + MASQUE_VARIANT_NAMES[masqueVariant % MASQUE_VARIANT_NAMES.length] + "), перезапускаю usque");
+                                stopMasqueProc();
+                                startMasque();
                                 }
                             }
                         }
