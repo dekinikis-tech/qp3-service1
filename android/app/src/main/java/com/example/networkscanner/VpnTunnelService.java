@@ -61,23 +61,39 @@ import hev.htproxy.TProxyService;
     // (no ML-KEM keyshare): the stock binary's QUIC Initial
     // exceeds the mobile path MTU and dies locally with
     // sendmsg EMSGSIZE before any carrier involvement
-    // (96243 journal usque.log). Lock target below is index 4.
+    // (96243 journal usque.log). Lock target was index 4.
+    // 96248: rotation reordered by journal evidence. Only
+    // H2 IPv4 (.2) ever connected on the mobile carrier
+    // (96246: 3x Connected); IPv6 variants burn a full probe
+    // budget each on a phone with no routable IPv6, H3 dies
+    // to carrier-dead UDP, and the endpoint-.1 hook variant
+    // fails deterministically (.1 presents a different
+    // pinned TLS key - 3/3 x509 failures in the 96247
+    // journal). .1 is dropped; the lock target is now
+    // index 0 and rotation starts there, so the proven
+    // variant is probed within seconds of session start.
+    // IPv6 variants are skipped when the active network has
+    // no non-link-local IPv6. Probe gate moved spawn+20s ->
+    // spawn+3s with a ~28s per-variant budget (see monitor):
+    // the probe's own CONNECT triggers establishment, and a
+    // dead variant previously cost 20s wait + 25s probe.
     private static final String[][] MASQUE_VARIANT_ARGS = {
-        {"--ipv6"},
-        {"--http2", "--ipv6", "-s", "www.cloudflare.com"},
-        {"-s", "www.cloudflare.com"},
-        {"--http2", "-s", "www.cloudflare.com"},
         {"--http2", "-s", "www.cloudflare.com"},
         {"--http2", "-s", "cloudflareaccess.com"},
+        {"--http2", "--ipv6", "-s", "www.cloudflare.com"},
+        {"--ipv6"},
+        {"-s", "www.cloudflare.com"},
         {"-s", "cloudflareaccess.com"},
         };
     private static final String[] MASQUE_VARIANT_NAMES = {
-        "H3 IPv6", "H2 IPv6, SNI www.cloudflare.com",
-        "H3 IPv4, SNI www.cloudflare.com",
-        "H2 IPv4, endpoint 162.159.198.1, SNI www.cloudflare.com",
         "H2 IPv4, SNI www.cloudflare.com",
-        "H2 IPv4, SNI cloudflareaccess.com", "H3 IPv4, SNI cloudflareaccess.com",
+        "H2 IPv4, SNI cloudflareaccess.com",
+        "H2 IPv6, SNI www.cloudflare.com", "H3 IPv6",
+        "H3 IPv4, SNI www.cloudflare.com",
+        "H3 IPv4, SNI cloudflareaccess.com",
         };
+    // 96248: fallback lock after a full unsuccessful cycle.
+    private static final int MASQUE_LOCK_VARIANT = 0;
     private volatile int masqueVariant = 0;
     private String masqueEndpointBackup = null;
     private volatile boolean masqueUdpProbed = false;
@@ -609,6 +625,32 @@ import hev.htproxy.TProxyService;
             masqueProc = null;
             }
         }
+    // 96248: true when a MASQUE table variant targets the IPv6
+    // endpoint (--ipv6 in its args).
+    private boolean isIpv6Variant(int idx) {
+        for (String a : MASQUE_VARIANT_ARGS[idx]) if ("--ipv6".equals(a)) return true;
+        return false;
+        }
+    // 96248: routable IPv6 on a non-VPN network (any non-link-local
+    // Inet6Address in link addresses - same test as the startup
+    // network diagnostic). Without it usque --ipv6 dials fail
+    // instantly with "network is unreachable", burning a full
+    // probe budget per variant for nothing.
+    private boolean hasRoutableIpv6() {
+        try {
+            android.net.ConnectivityManager cm = (android.net.ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
+            if (cm == null) return false;
+            for (android.net.Network net : cm.getAllNetworks()) {
+                android.net.NetworkCapabilities nc = cm.getNetworkCapabilities(net);
+                if (nc != null && nc.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN)) continue;
+                android.net.LinkProperties lp = cm.getLinkProperties(net);
+                if (lp != null) for (android.net.LinkAddress la : lp.getLinkAddresses())
+                    if (la.getAddress() instanceof java.net.Inet6Address && !la.getAddress().isLinkLocalAddress()) return true;
+                }
+            } catch (Exception ignored) {
+            }
+        return false;
+        }
     // One SOCKS5 CONNECT through usque to a neutral host (93.184.216.34
     // is example.com): proves the MASQUE tunnel itself is up. usque
     // queues connections while establishing, so a blackholed dial
@@ -705,10 +747,12 @@ import hev.htproxy.TProxyService;
                 masqueUdpProbed = true;
                 audit("MASQUE (usque): UDP 162.159.198.1:443 " + udpProbe("162.159.198.1", 443) + "; 162.159.198.2:443 " + udpProbe("162.159.198.2", 443));
                 }
-            if (masqueVariant % MASQUE_VARIANT_ARGS.length == 3) {
-                audit("MASQUE (usque): TCP 162.159.198.1:443 " + tcpProbe("162.159.198.1", 443, 2500) + "; 162.159.198.2:443 " + tcpProbe("162.159.198.2", 443, 2500));
-                rewriteMasqueEndpointH2("162.159.198.1");
-                } else restoreMasqueEndpointH2();
+            // 96248: endpoint-.1 hook variant dropped (.1 presents
+            // a different pinned TLS key; every attempt fails
+            // x509). Keep the registered endpoint_h2_v4 in force
+            // and clear any stale rewrite an older build/session
+            // may have left in the cached config.
+            restoreMasqueEndpointH2();
             java.util.ArrayList<String> cmd = new java.util.ArrayList<>(java.util.Arrays.asList(exe.getAbsolutePath(), "-c", cfg.getAbsolutePath(), "socks", "-b", "127.0.0.1", "-p", "19994"));
             cmd.addAll(java.util.Arrays.asList(MASQUE_VARIANT_ARGS[masqueVariant % MASQUE_VARIANT_ARGS.length]));
             masqueProc = new ProcessBuilder(cmd)
@@ -1885,22 +1929,38 @@ import hev.htproxy.TProxyService;
                         startMasque();
                         } else if (!masqueLocked) {
                         long nowMs = System.currentTimeMillis();
-                        if (nowMs - masqueStartedAt > 20000 && nowMs - masqueLastProbeAt > 15000) {
+                        // 96248: probe from spawn+3s (was +20s) - the
+                        // probe CONNECT itself triggers establishment.
+                        // ~28s budget per variant: a full-timeout probe
+                        // failure rotates at once, a fast failure
+                        // (SOCKS refused while usque starts) retries.
+                        if (nowMs - masqueStartedAt > 3000 && nowMs - masqueLastProbeAt > 12000) {
                             masqueLastProbeAt = nowMs;
+                            long probeStartMs = System.currentTimeMillis();
                             if (probeMasque()) {
                                 masqueLocked = true;
                                 audit("MASQUE (usque): вариант подтверждён пробой через SOCKS: " + MASQUE_VARIANT_NAMES[masqueVariant % MASQUE_VARIANT_NAMES.length]);
-                                } else if (masqueVariant % MASQUE_VARIANT_ARGS.length >= MASQUE_VARIANT_ARGS.length - 1) {
-                                masqueLocked = true;
-                                masqueVariant = 4;
-                                audit("MASQUE (usque): ни один вариант не подтвердился на этой сети; фиксирую H2 IPv4 (SNI www.cloudflare.com), перебор прекращён — usque продолжит попытки сам");
-                                stopMasqueProc();
-                                startMasque();
+                                } else if (System.currentTimeMillis() - masqueStartedAt > 28000 || System.currentTimeMillis() - probeStartMs > 15000) {
+                                if (masqueVariant % MASQUE_VARIANT_ARGS.length >= MASQUE_VARIANT_ARGS.length - 1) {
+                                    masqueLocked = true;
+                                    masqueVariant = MASQUE_LOCK_VARIANT;
+                                    audit("MASQUE (usque): ни один вариант не подтвердился на этой сети; фиксирую H2 IPv4 (SNI www.cloudflare.com), перебор прекращён — usque продолжит попытки сам");
+                                    stopMasqueProc();
+                                    startMasque();
+                                    } else {
+                                    audit("MASQUE (usque): вариант не подключился (" + MASQUE_VARIANT_NAMES[masqueVariant % MASQUE_VARIANT_NAMES.length] + "), пробую следующий");
+                                    masqueVariant++;
+                                    while (masqueVariant % MASQUE_VARIANT_ARGS.length < MASQUE_VARIANT_ARGS.length - 1
+                                            && isIpv6Variant(masqueVariant % MASQUE_VARIANT_ARGS.length)
+                                            && !hasRoutableIpv6()) {
+                                        audit("MASQUE (usque): пропускаю IPv6-вариант без маршрутизируемого IPv6: " + MASQUE_VARIANT_NAMES[masqueVariant % MASQUE_VARIANT_NAMES.length]);
+                                        masqueVariant++;
+                                        }
+                                    stopMasqueProc();
+                                    startMasque();
+                                    }
                                 } else {
-                                audit("MASQUE (usque): вариант не подключился за 20с (" + MASQUE_VARIANT_NAMES[masqueVariant % MASQUE_VARIANT_NAMES.length] + "), пробую следующий");
-                                masqueVariant++;
-                                stopMasqueProc();
-                                startMasque();
+                                audit("MASQUE (usque): проба SOCKS не прошла (вариант " + MASQUE_VARIANT_NAMES[masqueVariant % MASQUE_VARIANT_NAMES.length] + "), повторяю в рамках бюджета");
                                 }
                             }
                         }

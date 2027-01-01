@@ -1215,6 +1215,25 @@ single-attempt (desktop only, ~21с вместо ~63с за проверку);
 - Вердикты: Discord живёт в приложении (статус/чат/медиа устойчиво) → виноваты race/сиблинги, лестницу пересобираем поверх r6. Умирает с тем же downstream-срезом → DPI downstream/«честной» пересборки, формы ClientHello бесполезны; следующий кандидат — r6+rcvbuf одной группой.
 - Пробу в тесте не смотреть: Java-пробы Discord ранее расходились с поведением приложения (96089/96096); вердикт — только приложение + BYEDPI-DEBUG (calls группы discord-r6-clean, recv в close-while-waiting).
 
+## 96248 - rotation: proven H2 variant first, IPv6 skip, early probe
+
+- 96247 journal (mobile): rotation burned ~3 min on
+  H3v6/H2v6/H3v4/endpoint-.1 (45s each: 20s probe gate +
+  25s probe) before reaching the proven H2 IPv4 .2
+  variant; the user disconnected 3s into its spawn.
+  Endpoint .1 fails deterministically (x509 pinned-key
+  mismatch 3/3) - dropped from the table, cached config
+  endpoint restored at spawn.
+- New order: H2 IPv4 www (.2) first and lock target,
+  then H2 IPv4 cloudflareaccess, then IPv6 H2/H3
+  (skipped at advance time when the active network has
+  no non-link-local IPv6), then H3 IPv4 variants.
+- Probe gate spawn+20s -> spawn+3s, ~28s per-variant
+  budget: full-timeout probe failure rotates at once,
+  fast failure (SOCKS refused while usque starts)
+  retries the same variant. Dead variant now costs
+  ~28s and the proven one is tried within seconds.
+
 ## 96247 - MASQUE H2 tunnel connects on mobile; probe patience fix
 
 - 96246 journal (mobile, relay ON): usque.log shows
