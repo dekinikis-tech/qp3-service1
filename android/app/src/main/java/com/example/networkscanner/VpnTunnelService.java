@@ -544,7 +544,7 @@ import hev.htproxy.TProxyService;
             // regression). A stale main engine on 19993 is reaped
             // only when our own bypass reference is already dead.
             int reapedAux = PreviewAuto.reapStaleAux(new File(getApplicationInfo().nativeLibraryDir, "libscoutfast.so").getAbsolutePath(), bypass == null || !bypass.isAlive());
-            if (reapedAux > 0) audit("подбор: убрано осиротевших aux-процессов движка: " + reapedAux);
+            audit("подбор: убрано осиротевших aux-процессов движка: " + reapedAux);
             stopping = false;
             state = "Подключение…";
             detail = dpiMode ? "Запускаю локальный обход DPI" : "Проверяю сервер";
@@ -930,7 +930,7 @@ import hev.htproxy.TProxyService;
                 }
             };
         if (!rep.cancelled()) {
-            audit("подбор Discord: контроль aux-движка (example.com): " + auxControl(engine));
+            audit("подбор Discord: контроль aux-движка (www.google.com): " + auxControl(engine));
             if (!rep.cancelled()) audit("подбор Discord: дискриминатор SNI/IP (TLS к Discord-IP с чужим SNI): " + sniSwap(engine));
             }
         final boolean[] changed = { false };
@@ -1047,7 +1047,16 @@ import hev.htproxy.TProxyService;
             java.util.List < InetAddress > ips = PreviewAuto.dns("www.google.com");
             if (ips.isEmpty()) return "DNS пуст";
             InetAddress ip = ips.get(0);
+            // 96255: failure-stage tracking. 96253 journal: sniSwap
+            // with the identical spawn worked (SOCKS CONNECT + TLS
+            // handshake ran) while auxControl exhausted all 20
+            // attempts - so the aux binds and accepts; the failure
+            // is downstream (CONNECT/TLS/HTTP to the target) and
+            // the old blanket message hid the stage entirely.
+            String stage = "socks-connect";
+            Exception lastErr = null;
             for (int i = 0; i < 20 && p.isAlive(); i ++) {
+                stage = "socks-connect";
                 try (Socket s = PreviewAuto.socks(auxPort)) {
                     s.setSoTimeout(8000);
                     ByteArrayOutputStream req = new ByteArrayOutputStream();
@@ -1056,12 +1065,14 @@ import hev.htproxy.TProxyService;
                     req.write(ip.getAddress());
                     req.write(new byte[] {
                         1, (byte) 187 });
+                    stage = "CONNECT";
                     s.getOutputStream().write(req.toByteArray());
                     byte[] h = PreviewAuto.read(s.getInputStream(), 4);
                     if (h[ 1] != 0) return "CONNECT отказал";
                     int size = h[ 3] == 1 ? 4 : h[ 3] == 4 ? 16 : - 1;
                     if (size < 0) return "адрес CONNECT";
                     PreviewAuto.read(s.getInputStream(), size + 2);
+                    stage = "TLS";
                     SSLSocketFactory f = (SSLSocketFactory) SSLSocketFactory.getDefault();
                     try (SSLSocket tls = (SSLSocket) f.createSocket(PreviewAuto.padded(s), "www.google.com", 443, false)) {
                         tls.setSoTimeout(8000);
@@ -1070,15 +1081,17 @@ import hev.htproxy.TProxyService;
                         tls.setSSLParameters(pars);
                         tls.startHandshake();
                         tls.getOutputStream().write("GET / HTTP/1.1\r\nHost: www.google.com\r\nConnection: close\r\n\r\n".getBytes(StandardCharsets.US_ASCII));
+                        stage = "HTTP";
                         byte[] head = PreviewAuto.read(tls.getInputStream(), 15);
                         String text = new String(head, StandardCharsets.US_ASCII);
                         return (text.startsWith("HTTP/1.1 2") || text.startsWith("HTTP/1.1 3")) ? "OK (" + text.trim() + ")" : "ответ: " + text.trim();
                         }
                     } catch (IOException e) {
+                    lastErr = e;
                     Thread.sleep(150);
                     }
                 }
-            return p.isAlive() ? "aux-движок не принял соединение" : "aux-движок завершился при старте";
+            return p.isAlive() ? "aux-движок: все 20 попыток упали; последняя стадия=" + stage + ", ошибка: " + (lastErr == null ? "нет" : auxError(lastErr)) : "aux-движок завершился при старте";
             } catch (Exception e) {
             return "ошибка " + auxError(e);
             } finally {

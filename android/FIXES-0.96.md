@@ -1215,6 +1215,38 @@ single-attempt (desktop only, ~21с вместо ~63с за проверку);
 - Вердикты: Discord живёт в приложении (статус/чат/медиа устойчиво) → виноваты race/сиблинги, лестницу пересобираем поверх r6. Умирает с тем же downstream-срезом → DPI downstream/«честной» пересборки, формы ClientHello бесполезны; следующий кандидат — r6+rcvbuf одной группой.
 - Пробу в тесте не смотреть: Java-пробы Discord ранее расходились с поведением приложения (96089/96096); вердикт — только приложение + BYEDPI-DEBUG (calls группы discord-r6-clean, recv в close-while-waiting).
 
+## 96255 - diagnostics honesty: auxControl failure stage, reap always logged
+
+- 96253 journal (build 96253, mobile, relay switch ON):
+  auxControl failed all 20 attempts ("aux-движок не принял
+  соединение") while sniSwap - IDENTICAL spawn (flags(0),
+  allocated port, same 20x150ms budget) - completed SOCKS
+  CONNECT and reached TLS handshake (read error to a Discord
+  IP). Conclusion: the aux engine binds and accepts fine;
+  auxControl's failure is downstream (CONNECT/TLS/HTTP to the
+  target) and its blanket message hid the stage. The
+  diagnostic has likely been misleading since 96238.
+- Journal otherwise inconclusive for the media question: the
+  user disconnected at 18:14:20, ~44s into the media select,
+  after the main byedpi+Xray engines died mid-walk AGAIN
+  (18:14:10, monitor restarted both within seconds - same
+  pattern as 96249/96251). No select verdict, no
+  bind-verify audit line captured. Test protocol for the
+  next journal: relay OFF (closed direction; usque rotation
+  noise during the walk helps nothing), let the walk run its
+  full ~2-3 min before disconnecting.
+- Changes (diagnostics only; no planner shapes, no walk
+  logic, no MASQUE): auxControl tracks the failure stage
+  (socks-connect/CONNECT/TLS/HTTP) + last exception and
+  reports both; stale label "(example.com)" corrected to
+  the actual target; session-start reap count now always
+  logged (0 included) so "no orphans" is distinguishable
+  from "reap never ran".
+- Also noted: H2 MASQUE variants failed to connect within
+  budget this session (www + cloudflareaccess), H3 EMSGSIZE
+  as always. Relay direction stays closed (96252); this is
+  carrier variance on top, not new evidence either way.
+
 ## 96253 - aux lifecycle fix: allocated ports, process registry, session-start reap, bind verification
 
 - Regression addressed: media aux wins (flags(12),
