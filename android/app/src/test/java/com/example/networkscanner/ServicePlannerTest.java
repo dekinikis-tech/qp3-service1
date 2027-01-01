@@ -386,15 +386,15 @@ public class ServicePlannerTest {
         }
 
     @Test public void masqueOuterGroupShapedBeforeCatchAll() {
-        // 96250: usque outer flow (www.cloudflare.com /
-        // cloudflareaccess.com) gets the heavy cascade instead
-        // of the light catch-all record split - journals
-        // 96246-96249 show the MASQUE data phase dying under
-        // the catch-all tlsrec.
+        // 96251: usque dials the endpoint by IP literal, so the
+        // shaped group is an --ipset group for the endpoint IPs
+        // (the 96250 --hosts group got 0 calls - --hosts never
+        // matches IP-literal flows).
         ArrayList<String> tokens = build();
-        String seg = segment(tokens, "www.cloudflare.com");
-        assertTrue(seg.contains("cloudflareaccess.com"));
+        String seg = segment(tokens, "162.159.198.2");
+        assertTrue(seg.contains("162.159.198.1"));
         assertTrue(seg.contains("-d35+s"));
+        assertTrue(seg.contains("masque-outer"));
         assertFalse(seg.contains("--tlsrec"));
         int mo = indexOfToken(tokens, "masque-outer");
         assertTrue(mo > tokens.indexOf("--ipset"));

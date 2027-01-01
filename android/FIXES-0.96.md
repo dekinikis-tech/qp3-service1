@@ -1215,6 +1215,33 @@ single-attempt (desktop only, ~21с вместо ~63с за проверку);
 - Вердикты: Discord живёт в приложении (статус/чат/медиа устойчиво) → виноваты race/сиблинги, лестницу пересобираем поверх r6. Умирает с тем же downstream-срезом → DPI downstream/«честной» пересборки, формы ClientHello бесполезны; следующий кандидат — r6+rcvbuf одной группой.
 - Пробу в тесте не смотреть: Java-пробы Discord ранее расходились с поведением приложения (96089/96096); вердикт — только приложение + BYEDPI-DEBUG (calls группы discord-r6-clean, recv в close-while-waiting).
 
+## 96251 - masque-outer --hosts group replaced by endpoint ipset group (96250 shaping test was void)
+
+- 96250 journal (mobile, 4m16s session): rotation,
+  lock, health respawn/unlock cycle all fired
+  correctly; the tunnel re-established within 1s of
+  every respawn (queued activity) and every inner
+  probe still timed out. BUT the byedpi dump shows
+  g9(masque-outer)=0 calls - the cascade NEVER
+  engaged. usque dials the endpoint by IP literal
+  and --hosts groups never match IP-literal flows
+  (same mechanism as the TG DC ipset group). The
+  96250 shaping test was void, not failed.
+- 96251: --hosts masque-outer group replaced by an
+  --ipset group for 162.159.198.2 + 162.159.198.1
+  carrying the same METHODS[7] heavy cascade,
+  emitted after the TG ipset group (comment
+  "masque-outer" for dump diagnosability).
+- Decisive criterion unchanged: byedpi dump shows
+  masque-outer calls > 0 AND probeMasque confirms
+  => data plane transits => in-app Discord check.
+  If the cascade engages (calls > 0) and probes
+  still time out, the carrier kills MASQUE
+  regardless of shaping - relay closes for good.
+- Proven infrastructure from 96250: spawn-to-
+  Connected latency is ~1s with queued activity;
+  health respawn/unlock cycle works as designed.
+
 ## 96250 - MASQUE outer flow shaped by byedpi (heavy cascade group)
 
 - 96249 journal: probes on fresh H2 tunnels (idx0/idx1,

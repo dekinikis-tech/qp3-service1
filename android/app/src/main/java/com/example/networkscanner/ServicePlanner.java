@@ -439,6 +439,22 @@ import java.util.*;
         out.add("8");
         out.add("--auto");
         out.add("n");
+        // 96251: MASQUE endpoint ipset group. Replaces the 96250
+        // --hosts masque-outer group, which got ZERO calls in the
+        // 96250 journal: usque dials the endpoint by IP literal
+        // (config IPs), and --hosts groups never match IP-literal
+        // flows - the same reason the TG DC group above is ipset.
+        // The heavy cascade rides the outer ClientHello to
+        // 162.159.198.2/.1 so the carrier cannot reassemble or
+        // fingerprint it; under the light catch-all split the
+        // data phase died in every 96246-96250 session.
+        out.add("--ipset");
+        out.add(":162.159.198.2 162.159.198.1");
+        Collections.addAll(out, METHODS[7]);
+        out.add("--comment");
+        out.add("masque-outer");
+        out.add("--auto");
+        out.add("n");
         // App-specific endpoints get the strong disoob cascade (#9)
         // regardless of the page-selected method. The browser-proven
         // light YouTube method (#2) is only probe-evidenced for
@@ -474,19 +490,9 @@ import java.util.*;
         // the flow killed mid-handshake (96082 kws2 evidence).
         // Mirrors the DpiRules catch-all; TLS only, other protocols
         // unaffected, earlier groups still win.
-        // 96250: MASQUE outer flow (usque to the WARP endpoint,
-        // SNI www.cloudflare.com / cloudflareaccess.com) rides the
-        // heavy cascade instead of the light catch-all record
-        // split. Journals 96246-96249: the H2 handshake completes
-        // and the tunnel establishes, but inner Connect-IP data
-        // never transits (inner connects time out from the first
-        // second, keepalives and probe port 443 included) - the
-        // carrier appears to kill the flow at the data phase by
-        // TLS classification. A multisplit/disorder hello it
-        // cannot reassemble or fingerprint is the remaining
-        // relay lever. Earlier groups still win for their hosts;
-        // cp.cloudflare.com (chain diagnostics) does not match.
-        addShapedGroup(out, new String[] { "www.cloudflare.com", "cloudflareaccess.com" }, "masque-outer", METHODS[7]);
+        // (96250 masque-outer --hosts group replaced in 96251 by
+        // the endpoint ipset group above: usque dials by IP
+        // literal, --hosts never matches - it got 0 calls.)
         out.add("--tlsrec");
         out.add("1+s");
         out.add("--comment");
