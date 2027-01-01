@@ -1215,6 +1215,45 @@ single-attempt (desktop only, ~21с вместо ~63с за проверку);
 - Вердикты: Discord живёт в приложении (статус/чат/медиа устойчиво) → виноваты race/сиблинги, лестницу пересобираем поверх r6. Умирает с тем же downstream-срезом → DPI downstream/«честной» пересборки, формы ClientHello бесполезны; следующий кандидат — r6+rcvbuf одной группой.
 - Пробу в тесте не смотреть: Java-пробы Discord ранее расходились с поведением приложения (96089/96096); вердикт — только приложение + BYEDPI-DEBUG (calls группы discord-r6-clean, recv в close-while-waiting).
 
+## 96256 - usque spawn-storm fix; Jan 2 journal: media aux win reproduced cleanly
+
+- Journal (Jan 2, 02:43 session, relay switch ON): the first
+  COMPLETE walk since 96247. Media aux won flags(12) again
+  (02:44:51, 2x131072B, plan reinstalled media=12 at
+  02:44:53); no bind-verify audit lines (all allocated-port
+  aux bound); no mid-walk engine deaths this time; REST and
+  Gateway selects completed and failed honestly. The 96253
+  aux-lifecycle fix holds: no orphans (reap=0), no hostage
+  ports, selects bind reliably.
+- The final verdict is STILL relay-poisoned: post-walk probes
+  (3 attempts, all timeout) route discord domains via warp
+  to the dead-data-plane usque - the app logs its own warning
+  ("финальные пробы идут через warp... не отражают план
+  движка"). The decisive clean test remains pending: relay
+  OFF + completed walk (fires ~+20s, media win ~+40s) + user
+  opens Discord in-app. Standing caveat: aux win != app win
+  (96244 pin cut body at 1348B); if the clean in-app test
+  fails despite the aux win, the lead hypothesis becomes the
+  padded-hello difference (aux probes pad ClientHello to
+  517B in Java; the final chain sends the app's native hello).
+- Differential DPI is the operating reality, not operator
+  error: the same journal shows YouTube flowing through the
+  hostfake group (g6=55 calls, 200KB+ replies, googlevideo
+  milestones) while Discord (162.159.x Cloudflare ranges)
+  gets hard TLS cuts in the final chain. Per-service DPI
+  policy (light shaping tolerance for Google infra vs
+  aggressive cuts for Discord) is exactly what a week of
+  journals shows.
+- New bug fixed: usque spawn storm. startMasque() was
+  unsynchronized; session-start callers + the monitor thread
+  could both pass the isAlive guard before assignment,
+  losing the live handle. The monitor then respawned a
+  doomed usque every ~2.5s tick ("bind: address already in
+  use" x40/session, USQUE log 280-402 lines). Fix:
+  synchronized start/stop + /proc reap of untracked libusque
+  processes before each spawn (past the guard, any live
+  libusque is stale by definition).
+
 ## 96255 - diagnostics honesty: auxControl failure stage, reap always logged
 
 - 96253 journal (build 96253, mobile, relay switch ON):

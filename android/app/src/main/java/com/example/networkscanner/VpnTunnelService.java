@@ -627,7 +627,7 @@ import hev.htproxy.TProxyService;
             core = new ProcessBuilder(exe.getAbsolutePath(), "run", "-c", config().getAbsolutePath()).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.to(xlog())).start();
             }
         }
-    private void stopMasqueProc() {
+    private synchronized void stopMasqueProc() {
         if (masqueProc != null) {
             try {
                 ProcessTermination.stop(masqueProc, 1000); } catch (Exception ignored) {
@@ -750,10 +750,30 @@ import hev.htproxy.TProxyService;
             }
         masqueEndpointBackup = null;
         }
-    private void startMasque() {
+    private synchronized void startMasque() {
         if (!masqueMode) return;
         try {
             if (masqueProc != null && masqueProc.isAlive()) return;
+            // 96256: reap untracked libusque holders of 19994. The
+            // unsynchronized double-spawn race (session-start
+            // callers + monitor thread passing the isAlive guard
+            // before assignment) lost the live handle: the monitor
+            // then respawned a doomed usque every tick - dozens of
+            // "address already in use" deaths per session (Jan 2
+            // journal). Past the guard, any live libusque is by
+            // definition untracked/stale.
+            try {
+                File[] entries = new File("/proc").listFiles();
+                if (entries != null) for (File e : entries) {
+                    if (!e.getName().matches("[0-9]+")) continue;
+                    try {
+                        String cmdline = new String(java.nio.file.Files.readAllBytes(new File(e, "cmdline").toPath()), StandardCharsets.UTF_8);
+                        if (cmdline.contains("libusque.so")) android.os.Process.killProcess(Integer.parseInt(e.getName()));
+                        } catch (Exception ignored) {
+                        }
+                    }
+                } catch (Exception ignored) {
+                }
             File exe = new File(getApplicationInfo().nativeLibraryDir, "libusque.so");
             File cfg = new File(getCacheDir(), "usque-config.json");
             if (!exe.canExecute() || !cfg.isFile()) {
