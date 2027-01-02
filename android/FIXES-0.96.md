@@ -1215,6 +1215,42 @@ single-attempt (desktop only, ~21с вместо ~63с за проверку);
 - Вердикты: Discord живёт в приложении (статус/чат/медиа устойчиво) → виноваты race/сиблинги, лестницу пересобираем поверх r6. Умирает с тем же downstream-срезом → DPI downstream/«честной» пересборки, формы ClientHello бесполезны; следующий кандидат — r6+rcvbuf одной группой.
 - Пробу в тесте не смотреть: Java-пробы Discord ранее расходились с поведением приложения (96089/96096); вердикт — только приложение + BYEDPI-DEBUG (calls группы discord-r6-clean, recv в close-while-waiting).
 
+## 96262 - REST aux table lacked the rcvbuf family entirely; methods 21-24 added (probe-vs-app inversion documented)
+
+- Jan 2 03:55 journal (96261 build): the UNPADDED Conscrypt
+  chain probe PASSED the new disoob REST pin (page HTTP 200,
+  65536B; Gateway API 206) - while the user's Cronet browser
+  got ERR_CONNECTION_CLOSED on discord.com and the app lost
+  even its stable presence from the previous session. This
+  is the 96081 trap inverted: padHello exists because the
+  small/native Java hello passes methods the app's 517B
+  Cronet hello fails. Chain probes (HttpURLConnection, no
+  padding) cannot judge REST/media pins; the padded aux
+  selects are the app-faithful instrument. Presence loss
+  likely follows bootstrap REST RSTs (app-level), gateway
+  pin itself unchanged.
+- Root cause of REST aux "no winner" every session: the
+  select iterates DiscordMediaAuto.flags 0..20 - desync-only
+  forms, NO rcvbuf variants. Every REST/gateway success on
+  record carried an rcvbuf window (96208/96217 page,
+  96215 gateway trickle). Table poverty, not carrier
+  verdict: the pin family was never in the aux table.
+- Fix: methods 21-24 in the shared flags table = disoob
+  trickle (-q1+s -s25+s -o5+s) + rcvbuf 256:2048 (21, exact
+  pin mirror) / 256:256 (22) / 256:1024 (23) / 256:4096
+  (24); DiscordRestAuto.METHODS extended to 0..24. Media
+  select METHODS (0..12) unchanged; GatewayAuto untouched.
+  If aux validates 21 at app-hello fidelity, the install
+  path emits identical tokens via the planner.
+- Media this session: aux no-win again (variance persists;
+  g4 calls=3 from probes only). Media experiment queue
+  unchanged (grouped-vs-single engine delta), still gated
+  on REST/app bootstrap working.
+- Judge: REST aux log "способ 22..25" (methods 21-24) and
+  in-app messages/auth + browser discord.com (Cronet
+  oracle). Chain page probe staying green is necessary but
+  NOT sufficient evidence anymore.
+
 ## 96261 - REST pin reverted fakedsplit -> disoob trickle + rcvbuf 256:2048 (96217 form)
 
 - Jan 2 in-app verdict (first stable one): Discord shows

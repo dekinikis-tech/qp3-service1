@@ -43,6 +43,21 @@ import javax.net.ssl.*;
                 "--split", "1+s", "--oob", "1", "--disorder", "1", "--tlsrec", "1+s" };
             case 20 : return new String[] {
                 "--oob", "1", "--disorder", "3+s", "--tlsrec", "1+s" };
+            // 96262: disoob trickle + rcvbuf window ladder for the
+            // REST select (21 mirrors the current REST pin exactly).
+            // The shared table previously held desync-only forms;
+            // every REST-family success on record (96208/96217 page
+            // 65536B, 96215 gateway trickle) carried an rcvbuf
+            // window - the aux REST select could never validate
+            // the pin family because it was never in its table.
+            case 21 : return new String[] {
+                "-q1+s", "-s25+s", "-o5+s", "--rcvbuf", "256:2048" };
+            case 22 : return new String[] {
+                "-q1+s", "-s25+s", "-o5+s", "--rcvbuf", "256:256" };
+            case 23 : return new String[] {
+                "-q1+s", "-s25+s", "-o5+s", "--rcvbuf", "256:1024" };
+            case 24 : return new String[] {
+                "-q1+s", "-s25+s", "-o5+s", "--rcvbuf", "256:4096" };
             default : throw new IllegalArgumentException("method");
             }
         }

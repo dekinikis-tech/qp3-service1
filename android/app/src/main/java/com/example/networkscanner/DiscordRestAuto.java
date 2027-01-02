@@ -8,7 +8,8 @@ import javax.net.ssl.*;
 /** Unauthenticated Discord Get Gateway REST probe. Never uses account credentials. */ final class DiscordRestAuto {
     static final String HOST = "discord.com";
     static final int[] METHODS = {
-        0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20 };
+        0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20,
+        21, 22, 23, 24 };
     static final class Choice {
         final int method;
         final String ip;
