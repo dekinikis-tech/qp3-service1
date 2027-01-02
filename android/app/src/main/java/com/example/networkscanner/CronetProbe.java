@@ -83,6 +83,76 @@ final class CronetProbe {
             }
         }
 
+    // 96269: moving-flow variant. Pass = HTTP 200 headers seen
+    // and >= minBytes received (then cancel), without requiring
+    // the full body. Rationale (96271 journal): no wire form
+    // completes a full-body discord.com homepage load here
+    // (uniform timeouts with fresh engines), yet the app under
+    // the pin moved a 69908B flow - app bootstrap is many
+    // small/medium exchanges, and stall signatures die at
+    // recv<=4.6KB while living flows pass 16KB quickly.
+    static boolean loadMovingOk(Context ctx, String url, long timeoutMs, int minBytes) {
+        if (!available(ctx)) return false;
+        final CountDownLatch done = new CountDownLatch(1);
+        final AtomicBoolean statusOk = new AtomicBoolean(false);
+        final AtomicInteger bytes = new AtomicInteger(0);
+        final AtomicReference<UrlRequest> ref = new AtomicReference<UrlRequest>();
+        UrlRequest.Callback cb = new UrlRequest.Callback() {
+            @Override public void onRedirectReceived(UrlRequest req, UrlResponseInfo info, String newLocationUrl) {
+                req.followRedirect();
+                }
+            @Override public void onResponseStarted(UrlRequest req, UrlResponseInfo info) {
+                if (info.getHttpStatusCode() >= 200 && info.getHttpStatusCode() < 300) {
+                    statusOk.set(true);
+                    req.read(ByteBuffer.allocateDirect(32768));
+                    } else {
+                    req.cancel();
+                    }
+                }
+            @Override public void onReadCompleted(UrlRequest req, UrlResponseInfo info, ByteBuffer buffer) {
+                bytes.addAndGet(buffer.remaining());
+                if (bytes.get() >= minBytes) {
+                    req.cancel();
+                    done.countDown();
+                    return;
+                    }
+                buffer.clear();
+                req.read(buffer);
+                }
+            @Override public void onSucceeded(UrlRequest req, UrlResponseInfo info) {
+                done.countDown();
+                }
+            @Override public void onFailed(UrlRequest req, UrlResponseInfo info, CronetException error) {
+                done.countDown();
+                }
+            @Override public void onCanceled(UrlRequest req, UrlResponseInfo info) {
+                done.countDown();
+                }
+            };
+        try {
+            UrlRequest req = engine.newUrlRequestBuilder(url, cb, EXEC).setHttpMethod("GET").build();
+            ref.set(req);
+            req.start();
+            } catch (Exception e) {
+            return false;
+            }
+        boolean finished;
+        try {
+            finished = done.await(timeoutMs, TimeUnit.MILLISECONDS);
+            } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            finished = false;
+            }
+        if (!finished) {
+            try {
+                UrlRequest req = ref.get();
+                if (req != null) req.cancel();
+                } catch (Exception ignored) {
+                }
+            }
+        return statusOk.get() && bytes.get() >= minBytes;
+        }
+
     static boolean loadOk(Context ctx, String url, long timeoutMs, int minBytes) {
         if (!available(ctx)) return false;
         final CountDownLatch done = new CountDownLatch(1);

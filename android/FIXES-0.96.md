@@ -1215,6 +1215,48 @@ single-attempt (desktop only, ~21с вместо ~63с за проверку);
 - Вердикты: Discord живёт в приложении (статус/чат/медиа устойчиво) → виноваты race/сиблинги, лестницу пересобираем поверх r6. Умирает с тем же downstream-срезом → DPI downstream/«честной» пересборки, формы ClientHello бесполезны; следующий кандидат — r6+rcvbuf одной группой.
 - Пробу в тесте не смотреть: Java-пробы Discord ранее расходились с поведением приложения (96089/96096); вердикт — только приложение + BYEDPI-DEBUG (calls группы discord-r6-clean, recv в close-while-waiting).
 
+## 96269 - fresh-engine probes honest (period-3 gone) but full-body homepage criterion never passes; moving-flow criterion + ladder-once-per-transport gate
+
+- 96271 journal: with a fresh CronetEngine per candidate
+  every form fails at exactly the 15s timeout (REST
+  25/26/21/12, media 26/12/21/25/22, warmups too) - the
+  period-3 pool artifact is gone and verdicts are stable:
+  NO wire form completes a full-body https://discord.com/
+  load under Cronet-TCP on this carrier. Yet the app under
+  the pin moved a 69908B discord.com flow + 19 REST calls
+  in the 96269 session. The criterion was mismatched to
+  the app: the homepage is a heavyweight SSR body (cuts
+  land ~30KB+, dead-flow stall signatures at recv<=4.6KB),
+  while app bootstrap is many small-to-medium exchanges.
+  No engine deaths this session (96268 race fix holds;
+  ladders completed fully, dedupe verified in the log).
+  The 96268 voice routing remains untested: the session
+  stopped 28s after the ladders ended - per-startup churn
+  of ~2.5min before the app is usable is itself the defect
+  when the ladder outcome is the pin anyway.
+- 96269: REST ladder criterion becomes a moving-flow test
+  (Cronet-TCP, HTTP 200 + >=16384B received then cancel):
+  separates first-flight stalls (recv<=4.6KB: 3652/2158/963
+  signatures) from flows the DPI lets through, at app
+  exchange sizes. Media keeps the full-body GIF test
+  (bounded file; aux-proven flags(12) moves 128KB direct).
+  Ladders run ONCE per transport now (ladder_done_net pref
+  stamped on win or all-fail pin restore; later startups
+  on the same network skip with an audit line - pins and
+  winners act immediately). Warmup probes moving too.
+- Acceptance reprioritized, recorded deviation from the
+  Jan-2 site-first hypothesis: presence/REST already worked
+  in-app (96269 session) while the browser homepage never
+  loaded under any form/stack tried. The app is the target:
+  presence + messages + stickers + call audio in-app.
+  Browser discord.com stays a secondary signal (heaviest
+  exchange available; may stay red while the app works).
+  Judge for 96269: first start runs ladders once (~2min,
+  moving criterion may now pin a real winner); second
+  start skips them. Then call test: voice WS auth via the
+  96268 discord.media routing (g3 calls on attempts, stall
+  lines gone) and actual audio.
+
 ## 96268 - full audit of the 96269 journal: probe pool artifact, monitor/install race, voice-gateway routing (discord.media)
 
 - 96269 journal (user: presence connects, then the

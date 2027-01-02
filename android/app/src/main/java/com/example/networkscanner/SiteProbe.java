@@ -18,8 +18,21 @@ final class SiteProbe {
         CronetProbe.reset();
         }
 
+    private static String busted(String url) {
+        return url + (url.contains("?") ? "&" : "?") + "_scout=" + Long.toHexString(System.nanoTime());
+        }
+
+    static boolean loadMovingOk(Context ctx, String url, long timeoutMs, int minBytes) {
+        if (CronetProbe.available(ctx)) {
+            lastVia = "cronet-tcp";
+            return CronetProbe.loadMovingOk(ctx, busted(url), timeoutMs, minBytes);
+            }
+        lastVia = "webview(fallback)";
+        return WebViewProbe.loadOk(ctx, busted(url), timeoutMs);
+        }
+
     static boolean loadOk(Context ctx, String url, long timeoutMs, int minBytes) {
-        String bust = url + (url.contains("?") ? "&" : "?") + "_scout=" + Long.toHexString(System.nanoTime());
+        String bust = busted(url);
         if (CronetProbe.available(ctx)) {
             lastVia = "cronet-tcp";
             return CronetProbe.loadOk(ctx, bust, timeoutMs, minBytes);
