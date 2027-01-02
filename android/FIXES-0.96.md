@@ -1215,6 +1215,39 @@ single-attempt (desktop only, ~21с вместо ~63с за проверку);
 - Вердикты: Discord живёт в приложении (статус/чат/медиа устойчиво) → виноваты race/сиблинги, лестницу пересобираем поверх r6. Умирает с тем же downstream-срезом → DPI downstream/«честной» пересборки, формы ClientHello бесполезны; следующий кандидат — r6+rcvbuf одной группой.
 - Пробу в тесте не смотреть: Java-пробы Discord ранее расходились с поведением приложения (96089/96096); вердикт — только приложение + BYEDPI-DEBUG (calls группы discord-r6-clean, recv в close-while-waiting).
 
+## 96263 - pin A/B era: REST window 256 (gateway-identical), walk suspended, browser is the Cronet oracle
+
+- User hypothesis (validated by the 96262 journal): until
+  discord.com itself loads through the VPN (Cronet browser),
+  the app cannot bootstrap - REST/auth ride the same stack.
+  96262 session: padded aux REST WITH methods 21-24 (rcvbuf
+  family now in-table) still found no winner (04:07:08);
+  media aux also failed; engines died mid-walk again
+  (04:06:49). The unpadded chain page probe flipped
+  pass(65536B, 96261 session) -> timeout (96262) - pure
+  variance on a stack that does not predict Cronet anyway.
+- Conclusion: neither Conscrypt instrument (padded aux nor
+  chain probe) can judge pins for Cronet flows. The user's
+  browser (ERR_CONNECTION_CLOSED/pass) and the app are the
+  only Cronet oracles. Strategy switches to pin A/B ladder:
+  one variable per build, browser verdict (allow 2-3 loads,
+  verdicts fluctuate), then app messages/auth/presence.
+- 96263 changes: (1) REST pin rcvbuf 256:2048 -> 256:256 -
+  byte-identical shape to the gateway pin, whose window is
+  the one Cronet presence evidence supports. (2) Component
+  walk suspended at onDiscordProbes (code retained): its
+  Conscrypt-biased winners could clobber a Cronet-working
+  pin mid-session, and walk windows correlate with the
+  mid-walk engine deaths. Sessions now run pure pins.
+  (3) Test asserts updated (rest segment 256:256).
+- Ladder if 256:256 fails the browser: clean disoob WITHOUT
+  rcvbuf (96162 gateway form), then flags(12) oob+disorder+
+  tlsrec for REST. Media A/B (Cronet stalls ~1.2KB under
+  flags(12) in-chain) queues after REST passes, since app
+  media needs bootstrap first. Gateway pin untouched;
+  its Cronet pass (presence) is real but flaky across
+  sessions - watch, don't fix what passed twice.
+
 ## 96262 - REST aux table lacked the rcvbuf family entirely; methods 21-24 added (probe-vs-app inversion documented)
 
 - Jan 2 03:55 journal (96261 build): the UNPADDED Conscrypt

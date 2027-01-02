@@ -437,7 +437,20 @@ import java.util.*;
         // Revert REST to the 96217 form: disoob trickle tokens
         // (the family currently holding gateway presence) +
         // rcvbuf 256:2048. Gateway pin untouched (works).
-        if (restMethod < 0) addGroupRaw(out, DISCORD_REST, "--comment", "discord-rest-disoob", "-q1+s", "-s25+s", "-o5+s", "--rcvbuf", "256:2048");
+        // 96263: window 2048 -> 256 (gateway-identical trickle).
+        // 96262 session: padded aux REST WITH the rcvbuf family
+        // (methods 21-24) still found no winner, and the unpadded
+        // chain probe flipped pass(65536B)->timeout between
+        // sessions. Both Conscrypt instruments fail to predict
+        // Cronet (browser ERR_CONNECTION_CLOSED on discord.com
+        // while probes passed). The browser is the REST oracle
+        // now; A/B ladder by pin, one variable per build. First
+        // candidate: the 256:256 window - the exact window the
+        // gateway pin uses for the Cronet flows that DO pass
+        // (presence). Walk suspended in the same build (below in
+        // VpnTunnelService) so Conscrypt-biased installs cannot
+        // clobber a Cronet-working pin mid-session.
+        if (restMethod < 0) addGroupRaw(out, DISCORD_REST, "--comment", "discord-rest-disoob", "-q1+s", "-s25+s", "-o5+s", "--rcvbuf", "256:256");
         else addShapedGroup(out, DISCORD_REST, "discord-rest-disoob", DiscordMediaAuto.flags(restMethod));
         // 96154 ROLLBACK TEST: no dedicated googlevideo group.
         // The original simple planner (d9507b4) carried

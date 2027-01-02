@@ -1908,8 +1908,14 @@ import hev.htproxy.TProxyService;
                         if (active()) audit(text); }
                     public void onDiscordProbes(boolean pageOk, boolean gwOk, boolean imageOk) {
                         if ((pageOk && gwOk && imageOk) || stopping || current != VpnTunnelService.this || gen != sessionStartId) return;
-                        audit("подбор Discord: итоговая проба не пройдена (страница=" + pageOk + ", gateway=" + gwOk + ", медиа=" + imageOk + "); запускаю подбор по компонентам");
-                        new Thread(() -> walkDiscord(pageOk, gwOk, imageOk, gen), "scout-discord-walk").start();
+                        // 96263: component walk SUSPENDED during pin A/B.
+                        // Its selects are Conscrypt-based and cannot judge
+                        // Cronet flows (96262: padded aux REST failed even
+                        // with the rcvbuf family in-table, while the user's
+                        // Cronet browser is the real oracle); a spurious
+                        // install could clobber a Cronet-working pin, and
+                        // walk windows correlate with mid-walk engine deaths.
+                        audit("подбор Discord: итоговая проба не пройдена (страница=" + pageOk + ", gateway=" + gwOk + ", медиа=" + imageOk + "); подбор выключен (96263, A/B пинов) - работают закреплённые формы");
                         }
                     });
                 }
