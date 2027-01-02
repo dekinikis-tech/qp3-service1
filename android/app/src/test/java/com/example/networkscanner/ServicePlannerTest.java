@@ -100,20 +100,20 @@ public class ServicePlannerTest {
         String gw = null, rest = null, media = null;
         for (String s : ladder) {
             if (s.contains("gw-disoob-trickle")) gw = s;
-            if (s.contains("discord-rest-fakedsplit")) rest = s;
+            if (s.contains("discord-rest-disoob")) rest = s;
             if (s.contains("discord-media-oobtlsrec")) media = s;
         }
         assertNotNull("gateway-clean-disoob segment", gw);
         assertNotNull("disoob-rcvbuf segment", rest);
         assertNotNull("discord-media-oobtlsrec segment", media);
         assertFalse(gw.contains("--fake"));
-        assertTrue(rest.contains("--fake-sni www.google.com"));
+        assertFalse(rest.contains("--fake"));
         assertTrue(media.contains("--oob 1"));
         assertFalse(gw.contains("--autottl"));
-        assertTrue(rest.contains("--autottl 2:3-12"));
+        assertFalse(rest.contains("--autottl"));
         assertFalse(media.contains("--autottl"));
         assertTrue(gw.contains("-q1+s"));
-        assertFalse(rest.contains("-q1+s"));
+        assertTrue(rest.contains("-q1+s"));
         assertFalse(media.contains("-q1+s"));
         assertTrue(gw.contains("--rcvbuf 256:256"));
         assertTrue(rest.contains("--rcvbuf 256:2048"));
@@ -141,7 +141,7 @@ public class ServicePlannerTest {
         String gw = null, rest = null, media = null;
         for (String s : segs) {
             if (s.contains("gw-disoob-trickle")) gw = s;
-            if (s.contains("discord-rest-fakedsplit")) rest = s;
+            if (s.contains("discord-rest-disoob")) rest = s;
             if (s.contains("discord-media-oobtlsrec")) media = s;
         }
         assertNotNull("gateway-clean-disoob segment", gw);
@@ -151,9 +151,9 @@ public class ServicePlannerTest {
         assertTrue(gw.contains("-s25+s"));
         assertTrue(gw.contains("-o5+s"));
         assertTrue(gw.contains("--rcvbuf 256:256"));
-        assertTrue(rest.contains("--fake-sni www.google.com"));
-        assertTrue(rest.contains("--fake-offset 0"));
-        assertTrue(rest.contains("--autottl 2:3-12"));
+        assertFalse(rest.contains("--fake"));
+        assertTrue(rest.contains("-s25+s"));
+        assertFalse(rest.contains("--autottl"));
         assertTrue(rest.contains("--rcvbuf 256:2048"));
         assertFalse(rest.contains("--tlsrec"));
         assertFalse(rest.contains("-d1"));
@@ -199,7 +199,7 @@ public class ServicePlannerTest {
         String gw = null, rest = null, media = null;
         for (String seg : a) {
             if (seg.contains("gw-disoob-trickle")) gw = seg;
-            if (seg.contains("discord-rest-fakedsplit")) rest = seg;
+            if (seg.contains("discord-rest-disoob")) rest = seg;
             if (seg.contains("discord-media-oobtlsrec")) media = seg;
         }
         assertNotNull("gateway-clean-disoob segment present", gw);
@@ -209,14 +209,14 @@ public class ServicePlannerTest {
         assertTrue(gw.contains("-s25+s"));
         assertTrue(gw.contains("-o5+s"));
         assertTrue(gw.contains("--rcvbuf 256:256"));
-        assertFalse(rest.contains("-q1+s"));
+        assertTrue(rest.contains("-q1+s"));
         assertTrue(rest.contains("--rcvbuf 256:2048"));
-        assertTrue(rest.contains("--fake-sni www.google.com"));
+        assertFalse(rest.contains("--fake"));
         assertTrue(media.contains("--oob 1"));
         assertTrue(media.contains("--tlsrec 1+s"));
         assertFalse(media.contains("--rcvbuf"));
         assertFalse(gw.contains("--fake"));
-        assertTrue(rest.contains("--fake-offset 0"));
+        assertTrue(rest.contains("-s25+s"));
         assertFalse(gw.contains("--tlsrec"));
         assertFalse(rest.contains("--tlsrec"));
         assertFalse(gw.contains("--auto-mode"));
@@ -273,7 +273,7 @@ public class ServicePlannerTest {
         // cdn.discordapp.com suffix-matches REST discordapp.com) -
         // pin gw < media < rest token order mechanically.
         assertTrue(indexOfToken(tokens, "gw-disoob-trickle") < indexOfToken(tokens, "discord-media-oobtlsrec"));
-        assertTrue(indexOfToken(tokens, "discord-media-oobtlsrec") < indexOfToken(tokens, "discord-rest-fakedsplit"));
+        assertTrue(indexOfToken(tokens, "discord-media-oobtlsrec") < indexOfToken(tokens, "discord-rest-disoob"));
         // Ladder precedes Telegram groups, ipset and catch-all.
         int ladder = indexOfToken(tokens, "gateway.discord.gg");
         assertTrue(ladder < tokens.indexOf("--ipset"));

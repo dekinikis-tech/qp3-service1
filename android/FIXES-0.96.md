@@ -1215,6 +1215,37 @@ single-attempt (desktop only, ~21с вместо ~63с за проверку);
 - Вердикты: Discord живёт в приложении (статус/чат/медиа устойчиво) → виноваты race/сиблинги, лестницу пересобираем поверх r6. Умирает с тем же downstream-срезом → DPI downstream/«честной» пересборки, формы ClientHello бесполезны; следующий кандидат — r6+rcvbuf одной группой.
 - Пробу в тесте не смотреть: Java-пробы Discord ранее расходились с поведением приложения (96089/96096); вердикт — только приложение + BYEDPI-DEBUG (calls группы discord-r6-clean, recv в close-while-waiting).
 
+## 96261 - REST pin reverted fakedsplit -> disoob trickle + rcvbuf 256:2048 (96217 form)
+
+- Jan 2 in-app verdict (first stable one): Discord shows
+  ONLINE stably (previously random) - the gateway trickle pin
+  holds presence. But messages and media do not load, voice
+  calls answer "authentication", and discord.com itself is
+  unreachable through the VPN (user browser test). All three
+  symptoms are REST: history/token/auth ride api.discord.com,
+  which TLS-errors through the g5 fakedsplit pin in every
+  final-chain probe. Gateway pin NOT touched (it works).
+- Fakedsplit REST (96233) is falsified end-to-end: final
+  probes page="ошибка TLS", gateway API="ошибка TLS", user
+  site test dead. The REST aux select likewise finds no
+  winner (its table never proved a shape on this carrier),
+  so the pin defaults matter. Revert to the 96217 form that
+  delivered a full 65536B page: disoob trickle tokens
+  (-q1+s -s25+s -o5+s - the family currently holding gateway
+  presence) + rcvbuf 256:2048. Group renamed
+  discord-rest-disoob; planner + test asserts updated in
+  the same commit.
+- Media state from the same journal: app media flows stall
+  in-chain at recv=1056-1579B (cdn.discordapp.com via g4;
+  *.discord.media subdomains ride catchall - exact-match
+  fork, random subdomains unlistable). Media aux wins do
+  not reproduce in-chain even at app-hello fidelity; the
+  grouped-vs-single engine delta (terminator buffering?
+  Xray first-flight segmentation?) queues AFTER the REST
+  readout, since the app cannot bootstrap media until
+  REST/auth works. Judge this build: page probe passes,
+  discord.com loads in browser, app messages/auth load.
+
 ## 96260 - tls-pad removed: 517B is the app's natural Cronet hello; probe stall is a probe artifact, app verdict decides
 
 - Jan 2 03:32 journal (96259 build): pre-walk image probe

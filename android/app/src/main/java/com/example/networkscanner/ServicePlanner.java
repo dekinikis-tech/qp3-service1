@@ -429,8 +429,16 @@ import java.util.*;
         // successfully on this device). rcvbuf 256:2048 kept.
         // 96233: REST follows media to fakedsplit (see above);
         // rcvbuf 256:2048 kept, gateway untouched.
-        if (restMethod < 0) addGroupRaw(out, DISCORD_REST, "--comment", "discord-rest-fakedsplit", "--fake", "0+ne", "--fake-offset", "0", "--fake-sni", "www.google.com", "--fake-tls-mod", "hostfake", "-S", "--ttl", "4", "--autottl", "2:3-12", "--rcvbuf", "256:2048");
-        else addShapedGroup(out, DISCORD_REST, "discord-rest-fakedsplit", DiscordMediaAuto.flags(restMethod));
+        // 96261: fakedsplit REST falsified end-to-end (Jan 2
+        // in-app verdict: gateway presence now STABLE online via
+        // the trickle pin, but messages/media/auth dead and
+        // discord.com itself unreachable through the VPN - the
+        // page probe TLS-errors through g5 in every session).
+        // Revert REST to the 96217 form: disoob trickle tokens
+        // (the family currently holding gateway presence) +
+        // rcvbuf 256:2048. Gateway pin untouched (works).
+        if (restMethod < 0) addGroupRaw(out, DISCORD_REST, "--comment", "discord-rest-disoob", "-q1+s", "-s25+s", "-o5+s", "--rcvbuf", "256:2048");
+        else addShapedGroup(out, DISCORD_REST, "discord-rest-disoob", DiscordMediaAuto.flags(restMethod));
         // 96154 ROLLBACK TEST: no dedicated googlevideo group.
         // The original simple planner (d9507b4) carried
         // googlevideo.com inside YOUTUBE under the page-selected
