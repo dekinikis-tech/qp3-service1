@@ -1193,7 +1193,7 @@ import hev.htproxy.TProxyService;
         // install for the monitor watchdog, wait on a LOCAL
         // proc ref so a watchdog restart cannot hijack the wait.
         for (int attempt = 1; attempt <= 3; attempt++) {
-            Process proc;
+            java.lang.Process proc;
             synchronized (lock) {
                 checkStopped();
                 lastPlanInstallMs = SystemClock.elapsedRealtime();
