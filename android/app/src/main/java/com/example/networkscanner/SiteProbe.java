@@ -14,6 +14,10 @@ final class SiteProbe {
     private SiteProbe() {
     }
 
+    static void reset() {
+        CronetProbe.reset();
+        }
+
     static boolean loadOk(Context ctx, String url, long timeoutMs, int minBytes) {
         String bust = url + (url.contains("?") ? "&" : "?") + "_scout=" + Long.toHexString(System.nanoTime());
         if (CronetProbe.available(ctx)) {

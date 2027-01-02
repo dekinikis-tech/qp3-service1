@@ -29,6 +29,8 @@ import java.util.concurrent.atomic.AtomicReference;
 final class CronetProbe {
     private static CronetEngine engine;
     private static boolean unavailable;
+    private static int buildSeq;
+    private static File lastDir;
     private static final ExecutorService EXEC = Executors.newSingleThreadExecutor();
 
     private CronetProbe() {
@@ -39,7 +41,8 @@ final class CronetProbe {
         if (unavailable) return false;
         try {
             Context app = ctx.getApplicationContext();
-            File dir = new File(app.getFilesDir(), "cronet-probe");
+            File dir = new File(app.getFilesDir(), "cronet-probe-" + (++buildSeq));
+            lastDir = dir;
             dir.mkdirs();
             engine = new CronetEngine.Builder(app)
                 .enableQuic(false)
@@ -51,6 +54,32 @@ final class CronetProbe {
             } catch (Exception | LinkageError e) {
             unavailable = true;
             return false;
+            }
+        }
+
+    // 96268: fresh engine per judged candidate. One pooled
+    // engine across ladder installs reused connections opened
+    // under the PREVIOUS candidate's byedpi restart (dead
+    // sockets), producing the period-3 failure pattern
+    // (15s timeout / ~3.4s / ~8.3s repeating in both ladders
+    // and both 96269 sessions). Probe+confirmation within one
+    // candidate share the engine (no install between them).
+    static synchronized void reset() {
+        if (engine != null) {
+            try {
+                engine.shutdown();
+                } catch (Exception ignored) {
+                }
+            engine = null;
+            }
+        if (lastDir != null) {
+            try {
+                File[] files = lastDir.listFiles();
+                if (files != null) for (File f : files) f.delete();
+                lastDir.delete();
+                } catch (Exception ignored) {
+                }
+            lastDir = null;
             }
         }
 

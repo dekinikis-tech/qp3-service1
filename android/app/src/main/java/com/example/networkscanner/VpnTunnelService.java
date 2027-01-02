@@ -102,6 +102,11 @@ import hev.htproxy.TProxyService;
     private volatile boolean masqueLocked = false;
     private volatile int masqueHealthFails = 0;
     private volatile java.util.ArrayList < String > lastDpiCmd;
+    // 96268: last applyPlan install start; the monitor watchdog
+    // defers engine restarts briefly after an install (ladder
+    // installs own recovery - a watchdog double-start on port
+    // 19993 killed the tunnel mid-ladder in the 96269 journal).
+    private volatile long lastPlanInstallMs;
     private volatile int engineRestarts;
     private org.flowseal.tgwsproxy.proxy.ScoutBridge telegramBridge;
     private final java.util.concurrent.atomic.AtomicBoolean officialTestRunning = new java.util.concurrent.atomic.AtomicBoolean(false);
@@ -880,6 +885,11 @@ import hev.htproxy.TProxyService;
     // Xray config therefore stays on disk until shutdown.
     private boolean tryRestartBypass() {
         if (lastDpiCmd == null || stopping) return false;
+        if (bypass != null && bypass.isAlive()) return true;
+        // 96268: a plan install is in flight - applyPlan owns
+        // engine recovery (its callers reapply on failure);
+        // restarting here double-starts byedpi on 19993.
+        if (lastPlanInstallMs > 0 && SystemClock.elapsedRealtime() - lastPlanInstallMs < 8000) return true;
         if (++engineRestarts > 6) {
             audit("мониторинг: движок DPI не удаётся перезапустить после нескольких попыток; останавливаю туннель");
             return false;
@@ -888,6 +898,7 @@ import hev.htproxy.TProxyService;
             audit("мониторинг: движок DPI остановился, перезапускаю на месте (попытка " + engineRestarts + ")");
             synchronized (lock) {
                 checkStopped();
+                if (bypass != null && bypass.isAlive()) return true;
                 bypass = startDpi(new java.util.ArrayList < String > (lastDpiCmd));
                 }
             boolean ready = LocalEngine.await(bypass, 19993, 5000, () -> stopping);
@@ -967,6 +978,7 @@ import hev.htproxy.TProxyService;
     private void awaitSiteProbeWarmup(String url, int minBytes) {
         try {
             long t0 = System.currentTimeMillis();
+            SiteProbe.reset();
             boolean ok = SiteProbe.loadOk(getApplicationContext(), url, 10000, minBytes);
             audit("подбор Discord: прогрев пробы (" + SiteProbe.lastVia + ") - " + (ok ? "прошёл" : "не прошёл") + " (" + (System.currentTimeMillis() - t0) + " мс), результат не учитывается");
             } catch (Exception ignored) {
@@ -993,15 +1005,19 @@ import hev.htproxy.TProxyService;
             : new int[] { 12, 26, 21, 25, 22 };
         try {
             awaitSiteProbeWarmup("https://media.discordapp.net/stickers/1216467563744198836.gif", 1024);
+            final java.util.ArrayList<Integer> triedList = new java.util.ArrayList<>();
             boolean firstTrial = true;
             for (int cand : trial) {
                 if (stopping || current != this || gen != sessionStartId) return;
+                if (triedList.contains(cand)) continue;
+                triedList.add(cand);
                 if (!(firstTrial && cand == restored)) {
                     ServicePlanner.mediaMethod = cand;
                     applyPlan(engine, ServicePlanner.lastYoutube, ServicePlanner.lastDiscord);
                     Thread.sleep(1500);
                     }
                 firstTrial = false;
+                SiteProbe.reset();
                 long t0 = System.currentTimeMillis();
                 boolean ok = SiteProbe.loadOk(getApplicationContext(), "https://media.discordapp.net/stickers/1216467563744198836.gif", 15000, 1024);
                 long dt = System.currentTimeMillis() - t0;
@@ -1021,6 +1037,7 @@ import hev.htproxy.TProxyService;
                 }
             ServicePlanner.mediaMethod = -1;
             applyPlan(engine, ServicePlanner.lastYoutube, ServicePlanner.lastDiscord);
+            getSharedPreferences("adaptive_choice", MODE_PRIVATE).edit().remove("media_ladder_variant").remove("media_ladder_net").apply();
             audit("подбор Discord (медиа-лестница): ни один способ не прошёл пробу; возвращён пин");
             } catch (Exception e) {
             if (!stopping && current == this && gen == sessionStartId) audit("подбор Discord (медиа-лестница): ошибка (" + e.getClass().getSimpleName() + "); прежний режим может требовать переподключения");
@@ -1045,15 +1062,19 @@ import hev.htproxy.TProxyService;
         try {
             audit("подбор Discord (REST-лестница): установки плана перезапускают движок и рвут соединения приложений; проверяйте сайт и приложение после завершения лестниц");
             awaitSiteProbeWarmup("https://discord.com/", 8192);
+            final java.util.ArrayList<Integer> triedList = new java.util.ArrayList<>();
             boolean firstTrial = true;
             for (int cand : trial) {
                 if (stopping || current != this || gen != sessionStartId) return;
+                if (triedList.contains(cand)) continue;
+                triedList.add(cand);
                 if (!(firstTrial && cand == restored)) {
                     ServicePlanner.restMethod = cand;
                     applyPlan(engine, ServicePlanner.lastYoutube, ServicePlanner.lastDiscord);
                     Thread.sleep(1500);
                     }
                 firstTrial = false;
+                SiteProbe.reset();
                 long t0 = System.currentTimeMillis();
                 boolean ok = SiteProbe.loadOk(getApplicationContext(), "https://discord.com/", 15000, 8192);
                 long dt = System.currentTimeMillis() - t0;
@@ -1073,6 +1094,7 @@ import hev.htproxy.TProxyService;
                 }
             ServicePlanner.restMethod = -1;
             applyPlan(engine, ServicePlanner.lastYoutube, ServicePlanner.lastDiscord);
+            getSharedPreferences("adaptive_choice", MODE_PRIVATE).edit().remove("rest_ladder_variant").remove("rest_ladder_net").apply();
             audit("подбор Discord (REST-лестница): ни один способ не прошёл пробу; возвращён пин");
             } catch (Exception e) {
             if (!stopping && current == this && gen == sessionStartId) audit("подбор Discord (REST-лестница): ошибка (" + e.getClass().getSimpleName() + "); прежний режим может требовать переподключения");
@@ -1165,25 +1187,35 @@ import hev.htproxy.TProxyService;
             }
         }
     private void applyPlan(String engine, int youtube, int discord) throws Exception {
-        synchronized (lock) {
-            checkStopped();
-            if (bypass != null) {
-                // Confirm the old engine is gone before rebinding
-                // port 19993 (restartCombined pattern).
-                ProcessTermination.stop(bypass, 2000);
+        // 96268: retry the stop/start pair (rapid ladder installs
+        // can hit a still-closing listener): confirm the old
+        // engine gone before rebinding port 19993, stamp the
+        // install for the monitor watchdog, wait on a LOCAL
+        // proc ref so a watchdog restart cannot hijack the wait.
+        for (int attempt = 1; attempt <= 3; attempt++) {
+            Process proc;
+            synchronized (lock) {
+                checkStopped();
+                lastPlanInstallMs = SystemClock.elapsedRealtime();
+                if (bypass != null) {
+                    ProcessTermination.stop(bypass, 2000);
+                    }
+                bypass = startDpi(ServicePlanner.build(engine, 19993, youtube, discord));
+                proc = bypass;
+                lastPlanInstallMs = SystemClock.elapsedRealtime();
                 }
-            bypass = startDpi(ServicePlanner.build(engine, 19993, youtube, discord));
-            }
-        long deadline = SystemClock.elapsedRealtime() + 4000;
-        while (SystemClock.elapsedRealtime() < deadline) {
-            checkStopped();
-            if (bypass == null || !bypass.isAlive()) break;
-            try (Socket s = new Socket()) {
-                s.connect(new InetSocketAddress("127.0.0.1", 19993), 200);
-                return;
-                } catch (IOException e) {
-                Thread.sleep(80);
+            long deadline = SystemClock.elapsedRealtime() + 2500;
+            while (SystemClock.elapsedRealtime() < deadline) {
+                checkStopped();
+                if (proc == null || !proc.isAlive()) break;
+                try (Socket s = new Socket()) {
+                    s.connect(new InetSocketAddress("127.0.0.1", 19993), 200);
+                    return;
+                    } catch (IOException e) {
+                    Thread.sleep(80);
+                    }
                 }
+            if (attempt < 3) Thread.sleep(300);
             }
         throw new IOException("Движок обхода не запустился");
         }

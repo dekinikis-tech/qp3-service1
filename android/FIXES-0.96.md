@@ -1215,6 +1215,60 @@ single-attempt (desktop only, ~21с вместо ~63с за проверку);
 - Вердикты: Discord живёт в приложении (статус/чат/медиа устойчиво) → виноваты race/сиблинги, лестницу пересобираем поверх r6. Умирает с тем же downstream-срезом → DPI downstream/«честной» пересборки, формы ClientHello бесполезны; следующий кандидат — r6+rcvbuf одной группой.
 - Пробу в тесте не смотреть: Java-пробы Discord ранее расходились с поведением приложения (96089/96096); вердикт — только приложение + BYEDPI-DEBUG (calls группы discord-r6-clean, recv в close-while-waiting).
 
+## 96268 - full audit of the 96269 journal: probe pool artifact, monitor/install race, voice-gateway routing (discord.media)
+
+- 96269 journal (user: presence connects, then the
+  authentication stage fails - calls die at auth):
+  1. The presence/REST leg essentially works under the pin
+     after the ladders: g5(rest)=19 calls, one discord.com
+     flow recv=69908B, gateway engaged. The app connects;
+     the blockage is downstream of presence.
+  2. The voice leg never had a shaped group:
+     c-ams01-*.discord.media stalls at recv=1343B (x4) and
+     latency.discord.media at recv=517B sat in the catch-all
+     (tlsrec) - the voice WS Identify/auth exchange is cut
+     at the first flight, matching the stuck-at-authenticating
+     symptom. 96268 adds latency.discord.media (exact) and a
+     leading-dot ".discord.media" entry to DISCORD_GATEWAY
+     (disoob trickle + rcvbuf 256:256, the form carrying the
+     gateway WS). Random voice hostnames defeat exact entries;
+     if the fork matches exact-only, the dot entry is inert -
+     journal verdict: g3(gw) calls on call attempts and the
+     discord.media stall lines. An IP-based group is the
+     fallback, deliberately not shipped blind.
+  3. Cronet ladder verdicts were a subtler artifact: every
+     candidate failed with a repeating period-3 pattern
+     (15s timeout / ~3.4s / ~8.3s) identical across both
+     ladders and both sessions - one pooled CronetEngine
+     reused connections opened under the previous candidate's
+     byedpi install (dead sockets after each restart). 96268
+     resets the engine (shutdown + fresh build, rotating
+     storage dir) before every judged probe; probe and its
+     confirmation within one candidate still share the engine
+     (no install between them). Also fixed: the trial list
+     contained the restored candidate twice ([25,25,26,21,12]
+     produced two "способ 26" lines per journal) - candidates
+     are deduped now, and an all-fail ladder clears the
+     persisted winner prefs (96265 WebView-era false winners)
+     so the next startup does not privilege them.
+  4. Engine death mid-ladder (session 1, 05:13:16, tunnel
+     torn down): applyPlan releases the lock before its
+     port-ready wait; the monitor watchdog then saw the
+     just-stopped engine and "restarted" a second byedpi on
+     port 19993 WITHOUT stopping the ladder's fresh engine -
+     both died on bind, tunnel stopped. Fixes: applyPlan
+     stamps lastPlanInstallMs, retries stop/start+wait 3
+     times and waits on a local proc ref; tryRestartBypass
+     defers to a recent install (<8s - the ladder owns
+     recovery and reapplies on failure) and re-checks
+     liveness inside the lock before starting anything.
+     Never double-start again.
+- Judge: journal after a call attempt (discord.media stalls
+  gone, g3 calls up, voice UDP past discovery) + user verdict
+  on the call itself. Ladder lines via cronet-tcp with a
+  fresh engine per candidate finally read as form quality.
+  YouTube baseline untouched (96154+96155 forms unchanged).
+
 ## 96267 - WebView ladder judge falsified (passes bypassed TCP groups); Cronet TCP-only probe + warmup + confirmation
 
 - 96266 journal (user): browser discord.com ERR_CONNECTION_CLOSED

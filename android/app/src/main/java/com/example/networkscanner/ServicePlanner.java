@@ -237,7 +237,16 @@ import java.util.*;
     // completes the certificate reassembly -> cut (~5KB in 96213).
     // 96215: restore value 256 too - the window NEVER opens, the
     // whole ServerHello flight trickles below reassembly size.
-    static final String[] DISCORD_GATEWAY = { "gateway.discord.gg" };
+    // 96268: voice hosts join the gateway group. Random
+    // *.discord.media voice servers and latency.discord.media
+    // previously fell into the catch-all and stalled at
+    // recv=1343B/517B during call auth (96269 journal: presence
+    // up, voice Identify/auth exchange cut at the first
+    // flight). The leading-dot entry tests fork suffix matching
+    // - if the fork is exact-only it stays inert and the exact
+    // latency host still engages. Judge: g3 calls on call
+    // attempts + discord.media stall lines gone.
+    static final String[] DISCORD_GATEWAY = { "gateway.discord.gg", "latency.discord.media", ".discord.media" };
     // Flags + userspace-wssize rcvbuf appended (96112): the fork
     // validates the initial window b in [256, 1048576] and the
     // restore value <= 4194304 (handler disassembly, 96110).
