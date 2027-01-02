@@ -116,7 +116,7 @@ public class ServicePlannerTest {
         assertTrue(rest.contains("-q1+s"));
         assertFalse(media.contains("-q1+s"));
         assertTrue(gw.contains("--rcvbuf 256:256"));
-        assertTrue(rest.contains("--rcvbuf 256:256"));
+        assertFalse(rest.contains("--rcvbuf"));
         assertFalse(media.contains("--rcvbuf"));
         assertFalse(gw.contains("--tlsrec"));
         assertFalse(rest.contains("--tlsrec"));
@@ -154,7 +154,7 @@ public class ServicePlannerTest {
         assertFalse(rest.contains("--fake"));
         assertTrue(rest.contains("-s25+s"));
         assertFalse(rest.contains("--autottl"));
-        assertTrue(rest.contains("--rcvbuf 256:256"));
+        assertFalse(rest.contains("--rcvbuf"));
         assertFalse(rest.contains("--tlsrec"));
         assertFalse(rest.contains("-d1"));
         assertFalse(rest.contains("-d35+s"));
@@ -210,7 +210,7 @@ public class ServicePlannerTest {
         assertTrue(gw.contains("-o5+s"));
         assertTrue(gw.contains("--rcvbuf 256:256"));
         assertTrue(rest.contains("-q1+s"));
-        assertTrue(rest.contains("--rcvbuf 256:256"));
+        assertFalse(rest.contains("--rcvbuf"));
         assertFalse(rest.contains("--fake"));
         assertTrue(media.contains("--oob 1"));
         assertTrue(media.contains("--tlsrec 1+s"));
@@ -261,7 +261,7 @@ public class ServicePlannerTest {
                     // 96214: gateway host must NOT be in this list.
                     assertFalse(tokens.get(i + 1).contains("gateway.discord.gg"));
                     assertTrue(tokens.get(i + 1).contains("discord.com"));
-                    assertTrue(seg.contains("--rcvbuf 256:256"));
+                    assertFalse(seg.contains("--rcvbuf"));
                 }
             }
         }

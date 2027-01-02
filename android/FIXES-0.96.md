@@ -1215,6 +1215,28 @@ single-attempt (desktop only, ~21с вместо ~63с за проверку);
 - Вердикты: Discord живёт в приложении (статус/чат/медиа устойчиво) → виноваты race/сиблинги, лестницу пересобираем поверх r6. Умирает с тем же downstream-срезом → DPI downstream/«честной» пересборки, формы ClientHello бесполезны; следующий кандидат — r6+rcvbuf одной группой.
 - Пробу в тесте не смотреть: Java-пробы Discord ранее расходились с поведением приложения (96089/96096); вердикт — только приложение + BYEDPI-DEBUG (calls группы discord-r6-clean, recv в close-while-waiting).
 
+## 96264 - REST ladder step 2: clean disoob, no rcvbuf (256:256 starved pages)
+
+- 96263 session verdict (browser oracle): discord.com still
+  dead. Journal mechanism visible: discord.com flow stalls
+  at recv=2158B over 30s - the 256B receive window starves
+  page throughput (Dec 96216 starvation reproduced exactly;
+  gateway WS frames are tiny enough to survive it, pages
+  are not). Ladder step 1 falsified on throughput grounds,
+  independent of DPI. Side confirmation: with the walk
+  suspended, no mid-walk engine deaths occurred.
+- Step 2 (96264): REST pin = clean disoob trickle tokens
+  WITHOUT rcvbuf (-q1+s -s25+s -o5+s): the 96162 form, the
+  only Cronet-passing Discord shape on record (app online
+  on gateway host). Full receive window for pages; disoob
+  packetization only. Conscrypt evidence against it
+  (96230 freeze at 1152B) is from the December carrier and
+  the unpadded stack - browser decides.
+- Ladder if step 2 fails: rcvbuf 256:131072 variant
+  (96208 form, window opens after 2049B), then flags(12)
+  oob+disorder+tlsrec for REST. Media A/B still queued
+  behind a Cronet-passing REST (app bootstrap first).
+
 ## 96263 - pin A/B era: REST window 256 (gateway-identical), walk suspended, browser is the Cronet oracle
 
 - User hypothesis (validated by the 96262 journal): until

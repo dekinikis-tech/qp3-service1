@@ -450,7 +450,15 @@ import java.util.*;
         // (presence). Walk suspended in the same build (below in
         // VpnTunnelService) so Conscrypt-biased installs cannot
         // clobber a Cronet-working pin mid-session.
-        if (restMethod < 0) addGroupRaw(out, DISCORD_REST, "--comment", "discord-rest-disoob", "-q1+s", "-s25+s", "-o5+s", "--rcvbuf", "256:256");
+        // 96264: rcvbuf DROPPED for REST (ladder step 2). Step 1
+        // (256:256, 96263) starved the page: journal shows
+        // discord.com recv=2158B over a 30s hang - throughput
+        // death, same as Dec 96216. Gateway survives 256:256
+        // because WS frames are tiny; pages are not. Step 2 =
+        // clean disoob with NO rcvbuf: the 96162 form, the only
+        // Cronet-passing Discord evidence on record (app
+        // online). Browser discord.com remains the oracle.
+        if (restMethod < 0) addGroupRaw(out, DISCORD_REST, "--comment", "discord-rest-disoob", "-q1+s", "-s25+s", "-o5+s");
         else addShapedGroup(out, DISCORD_REST, "discord-rest-disoob", DiscordMediaAuto.flags(restMethod));
         // 96154 ROLLBACK TEST: no dedicated googlevideo group.
         // The original simple planner (d9507b4) carried
