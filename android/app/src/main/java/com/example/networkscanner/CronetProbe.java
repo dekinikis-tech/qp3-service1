@@ -21,7 +21,7 @@ import java.util.concurrent.atomic.AtomicReference;
 // stalled at recv=4597B - WebView verdicts were served over
 // QUIC/UDP (relayed plain through the catch-all) and/or HTTP
 // cache, never exercising the TCP desync group under test.
-// This probe disables QUIC (probe traffic must ride the TCP
+// This probe disables QUIC via enableQuic(false) (probe traffic must ride the TCP
 // group), disables the HTTP cache, follows redirects, and
 // requires HTTP 200 plus a full body (>= minBytes) read to
 // onSucceeded - the completion shape a Cronet browser/app flow
@@ -42,7 +42,7 @@ final class CronetProbe {
             File dir = new File(app.getFilesDir(), "cronet-probe");
             dir.mkdirs();
             engine = new CronetEngine.Builder(app)
-                .setQuicEnabled(false)
+                .enableQuic(false)
                 .enableHttp2(true)
                 .setStoragePath(dir.getAbsolutePath())
                 .enableHttpCache(CronetEngine.Builder.HTTP_CACHE_DISABLED, 0)
@@ -76,7 +76,7 @@ final class CronetProbe {
                 buffer.clear();
                 req.read(buffer);
                 }
-            @Override public void onSucceeded(UrlRequest req, UrlResponseInfo info, ByteBuffer buffer) {
+            @Override public void onSucceeded(UrlRequest req, UrlResponseInfo info) {
                 int status = info.getHttpStatusCode();
                 ok.set(status >= 200 && status < 300 && bytes.get() >= minBytes);
                 done.countDown();
@@ -89,7 +89,7 @@ final class CronetProbe {
                 }
             };
         try {
-            UrlRequest req = new UrlRequest.Builder(url, cb, EXEC).setHttpMethod("GET").build();
+            UrlRequest req = engine.newUrlRequestBuilder(url, cb, EXEC).setHttpMethod("GET").build();
             ref.set(req);
             req.start();
             } catch (Exception e) {

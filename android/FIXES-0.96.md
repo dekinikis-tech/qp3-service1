@@ -1238,7 +1238,7 @@ single-attempt (desktop only, ~21с вместо ~63с за проверку);
 - 96267: new CronetProbe (org.chromium.net:cronet-embedded
   119.6045.31; the androidx.cronet:18.0.1 coordinate guessed first
   does not exist - CI 404, corrected before any release) -
-  setQuicEnabled(false), HTTP cache disabled, default Cronet
+  enableQuic(false), HTTP cache disabled, default Cronet
   UA; pass = HTTP 200 + full body >= 8192B (site) / 1024B (GIF)
   read to onSucceeded, redirects followed. SiteProbe adds a
   per-attempt `_scout=` cache-buster and falls back to the
