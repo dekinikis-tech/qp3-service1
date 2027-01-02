@@ -6,6 +6,7 @@ import android.webkit.SslErrorHandler;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebView;
+import android.webkit.WebSettings;
 import android.webkit.WebViewClient;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -34,6 +35,10 @@ final class WebViewProbe {
                 ref.set(wv);
                 wv.getSettings().setJavaScriptEnabled(true);
                 wv.getSettings().setDomStorageEnabled(true);
+                // 96267: fallback-only judge now; never serve a
+                // cached page as a network pass.
+                wv.getSettings().setCacheMode(WebSettings.LOAD_NO_CACHE);
+                wv.clearCache(true);
                 wv.setWebViewClient(new WebViewClient() {
                     @Override public void onPageFinished(WebView view, String finishedUrl) {
                         ok.set(true);

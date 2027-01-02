@@ -1215,6 +1215,47 @@ single-attempt (desktop only, ~21с вместо ~63с за проверку);
 - Вердикты: Discord живёт в приложении (статус/чат/медиа устойчиво) → виноваты race/сиблинги, лестницу пересобираем поверх r6. Умирает с тем же downstream-срезом → DPI downstream/«честной» пересборки, формы ClientHello бесполезны; следующий кандидат — r6+rcvbuf одной группой.
 - Пробу в тесте не смотреть: Java-пробы Discord ранее расходились с поведением приложения (96089/96096); вердикт — только приложение + BYEDPI-DEBUG (calls группы discord-r6-clean, recv в close-while-waiting).
 
+## 96267 - WebView ladder judge falsified (passes bypassed TCP groups); Cronet TCP-only probe + warmup + confirmation
+
+- 96266 journal (user): browser discord.com ERR_CONNECTION_CLOSED
+  («неожиданно разорвал соединение»), app dead. Ladder log: REST
+  restored 26 timed out 25s, then clean 25 passed WebView in
+  4516ms; media 12 timed out 20s, then 26 passed the GIF in
+  9234ms. Mirror image of the 96265 session (clean first timeout,
+  26 second pass 4466ms): first judged candidate always dies at
+  exactly the probe timeout, second always passes ~4.5s - a
+  warmup/cache artifact, not form quality.
+- Decisive evidence in the final engine segment (the byedpi
+  debug log truncates on every install): the GIF probe
+  "passed" while g4(media) calls = 0 in the same segment, and
+  the browser under the pinned REST form stalled (g5=2 calls,
+  discord.com close-while-waiting recv=4597 wait=26896ms).
+  WebView verdicts never exercised the TCP desync groups -
+  QUIC/UDP (relayed plain) and/or HTTP cache served them.
+  Chromium-family was necessary but not sufficient: the probe
+  must ride TCP through the very group it judges, read a full
+  body, and bypass every cache.
+- 96267: new CronetProbe (androidx.cronet embedded 18.0.1) -
+  setQuicEnabled(false), HTTP cache disabled, default Cronet
+  UA; pass = HTTP 200 + full body >= 8192B (site) / 1024B (GIF)
+  read to onSucceeded, redirects followed. SiteProbe adds a
+  per-attempt `_scout=` cache-buster and falls back to the
+  hardened WebViewProbe (LOAD_NO_CACHE + clearCache) ONLY when
+  embedded Cronet cannot start at all - never after a Cronet
+  network failure (audit prints the transport). Ladders: warmup
+  probe under the current plan (result ignored) before judging,
+  settle 700->1500ms, restored candidate probed in place with
+  no reinstall restart, timeouts 25/20s -> 15s, and a winner
+  must pass a SECOND fresh probe before pinning. Audit warns
+  to test site/app only after the ladders finish (installs
+  restart the engine and tear live connections).
+- Judge: ladder lines via cronet-tcp + user browser/app test
+  AFTER both ladders complete (session should stay up several
+  minutes after). If cronet-tcp passes still fail in the real
+  browser, the next lever is QUIC-path reliability for
+  Chrome/Cronet (UDP relay), not more TCP forms. Gateway forms
+  remain untouched (96260 in-app presence evidence).
+
 ## 96266 - REST ladder first success (disoob + rcvbuf 256:131072 via WebView); media ladder added, chained after REST
 
 - 96265 session: the WebView REST ladder worked exactly as

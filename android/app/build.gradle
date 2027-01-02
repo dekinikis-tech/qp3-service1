@@ -89,6 +89,10 @@ dependencies {
     // The Kotlin bridge in org.flowseal.tgwsproxy.proxy uses okhttp3/okio only.
     implementation files("libs/okhttp.jar")
     implementation files("libs/okio.jar")
+    // 96267: embedded Cronet for TCP-only site probes in the Discord
+    // ladders (QUIC disabled so probes ride the TCP desync groups
+    // they judge; HTTP cache disabled).
+    implementation "androidx.cronet:cronet-embedded:18.0.1"
     testImplementation "junit:junit:4.13.2"
     testImplementation "org.json:json:20240303"
 }

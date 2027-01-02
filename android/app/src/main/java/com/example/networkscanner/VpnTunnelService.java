@@ -938,7 +938,9 @@ import hev.htproxy.TProxyService;
     // media select also resolved CDN IPs; old separate CDN
     // selection is not restored). Probe IPs from Choice are not
     // pinned in the plan (shapes only), as in the pinned era.
-    // 96265: REST ladder judged by WebView (Chromium stack) loads of
+    // 96265: REST ladder (96267 judge: Cronet TCP-only probes -
+    // WebView passes bypassed the TCP groups via QUIC/cache, see
+    // CronetProbe) loads of
     // https://discord.com/ through the live chain - the user's
     // browser is the same stack family, and Conscrypt probes of both
     // kinds (padded aux, unpadded chain) proved unfaithful for
@@ -953,11 +955,24 @@ import hev.htproxy.TProxyService;
     private void restLadder(final int gen, final boolean imageOk) {
         restLadderRun(gen);
         if (!imageOk && !stopping && current == this && gen == sessionStartId) {
-            audit("подбор Discord: запускаю медиа-лестницу (WebView-пробы, 96266)");
+            audit("подбор Discord: запускаю медиа-лестницу (Cronet-пробы, 96267)");
             new Thread(() -> mediaLadder(gen), "scout-media-ladder").start();
             }
         }
-    // 96266: media ladder, WebView-judged (see restLadder). Chained
+    // 96267: one throwaway probe under the currently installed
+    // plan (result ignored) so the first judged candidate does
+    // not take the cold-start hit. Both ladder sessions showed
+    // first-candidate timeouts at exactly the probe timeout and
+    // second-candidate passes in ~4.5s on opposite forms.
+    private void awaitSiteProbeWarmup(String url, int minBytes) {
+        try {
+            long t0 = System.currentTimeMillis();
+            boolean ok = SiteProbe.loadOk(getApplicationContext(), url, 10000, minBytes);
+            audit("подбор Discord: прогрев пробы (" + SiteProbe.lastVia + ") - " + (ok ? "прошёл" : "не прошёл") + " (" + (System.currentTimeMillis() - t0) + " мс), результат не учитывается");
+            } catch (Exception ignored) {
+            }
+        }
+    // 96266: media ladder (judge updated in 96267, see restLadder). Chained
     // after the REST ladder - installs must serialize because
     // applyPlan rebuilds the whole engine from statics. Probe URL
     // is the aux sticker GIF; WebView main-frame finish means the
@@ -977,15 +992,25 @@ import hev.htproxy.TProxyService;
             ? new int[] { restored, 12, 26, 21, 25, 22 }
             : new int[] { 12, 26, 21, 25, 22 };
         try {
+            awaitSiteProbeWarmup("https://media.discordapp.net/stickers/1216467563744198836.gif", 1024);
+            boolean firstTrial = true;
             for (int cand : trial) {
                 if (stopping || current != this || gen != sessionStartId) return;
-                ServicePlanner.mediaMethod = cand;
-                applyPlan(engine, ServicePlanner.lastYoutube, ServicePlanner.lastDiscord);
-                Thread.sleep(700);
+                if (!(firstTrial && cand == restored)) {
+                    ServicePlanner.mediaMethod = cand;
+                    applyPlan(engine, ServicePlanner.lastYoutube, ServicePlanner.lastDiscord);
+                    Thread.sleep(1500);
+                    }
+                firstTrial = false;
                 long t0 = System.currentTimeMillis();
-                boolean ok = WebViewProbe.loadOk(getApplicationContext(), "https://media.discordapp.net/stickers/1216467563744198836.gif", 20000);
+                boolean ok = SiteProbe.loadOk(getApplicationContext(), "https://media.discordapp.net/stickers/1216467563744198836.gif", 15000, 1024);
                 long dt = System.currentTimeMillis() - t0;
-                audit("подбор Discord (медиа-лестница): способ " + (cand + 1) + " - " + (ok ? "GIF загрузился через WebView" : "не прошёл") + " (" + dt + " мс)");
+                audit("подбор Discord (медиа-лестница): способ " + (cand + 1) + " - " + (ok ? "GIF загрузился (" + SiteProbe.lastVia + ")" : "не прошёл") + " (" + dt + " мс)");
+                if (ok) {
+                    boolean confirm = SiteProbe.loadOk(getApplicationContext(), "https://media.discordapp.net/stickers/1216467563744198836.gif", 15000, 1024);
+                    audit("подбор Discord (медиа-лестница): способ " + (cand + 1) + " - " + (confirm ? "подтверждён повторной пробой" : "повторная проба не прошла, способ отклонён"));
+                    if (!confirm) continue;
+                    }
                 if (ok) {
                     getSharedPreferences("adaptive_choice", MODE_PRIVATE).edit()
                         .putInt("media_ladder_variant", cand)
@@ -996,7 +1021,7 @@ import hev.htproxy.TProxyService;
                 }
             ServicePlanner.mediaMethod = -1;
             applyPlan(engine, ServicePlanner.lastYoutube, ServicePlanner.lastDiscord);
-            audit("подбор Discord (медиа-лестница): ни один способ не прошёл WebView-пробу; возвращён пин");
+            audit("подбор Discord (медиа-лестница): ни один способ не прошёл пробу; возвращён пин");
             } catch (Exception e) {
             if (!stopping && current == this && gen == sessionStartId) audit("подбор Discord (медиа-лестница): ошибка (" + e.getClass().getSimpleName() + "); прежний режим может требовать переподключения");
             try {
@@ -1018,15 +1043,26 @@ import hev.htproxy.TProxyService;
             ? new int[] { restored, 25, 26, 21, 12 }
             : new int[] { 25, 26, 21, 12 };
         try {
+            audit("подбор Discord (REST-лестница): установки плана перезапускают движок и рвут соединения приложений; проверяйте сайт и приложение после завершения лестниц");
+            awaitSiteProbeWarmup("https://discord.com/", 8192);
+            boolean firstTrial = true;
             for (int cand : trial) {
                 if (stopping || current != this || gen != sessionStartId) return;
-                ServicePlanner.restMethod = cand;
-                applyPlan(engine, ServicePlanner.lastYoutube, ServicePlanner.lastDiscord);
-                Thread.sleep(700);
+                if (!(firstTrial && cand == restored)) {
+                    ServicePlanner.restMethod = cand;
+                    applyPlan(engine, ServicePlanner.lastYoutube, ServicePlanner.lastDiscord);
+                    Thread.sleep(1500);
+                    }
+                firstTrial = false;
                 long t0 = System.currentTimeMillis();
-                boolean ok = WebViewProbe.loadOk(getApplicationContext(), "https://discord.com/", 25000);
+                boolean ok = SiteProbe.loadOk(getApplicationContext(), "https://discord.com/", 15000, 8192);
                 long dt = System.currentTimeMillis() - t0;
-                audit("подбор Discord (REST-лестница): способ " + (cand + 1) + " - " + (ok ? "discord.com загрузился через WebView" : "не прошёл") + " (" + dt + " мс)");
+                audit("подбор Discord (REST-лестница): способ " + (cand + 1) + " - " + (ok ? "discord.com загрузился (" + SiteProbe.lastVia + ")" : "не прошёл") + " (" + dt + " мс)");
+                if (ok) {
+                    boolean confirm = SiteProbe.loadOk(getApplicationContext(), "https://discord.com/", 15000, 8192);
+                    audit("подбор Discord (REST-лестница): способ " + (cand + 1) + " - " + (confirm ? "подтверждён повторной пробой" : "повторная проба не прошла, способ отклонён"));
+                    if (!confirm) continue;
+                    }
                 if (ok) {
                     getSharedPreferences("adaptive_choice", MODE_PRIVATE).edit()
                         .putInt("rest_ladder_variant", cand)
@@ -1037,7 +1073,7 @@ import hev.htproxy.TProxyService;
                 }
             ServicePlanner.restMethod = -1;
             applyPlan(engine, ServicePlanner.lastYoutube, ServicePlanner.lastDiscord);
-            audit("подбор Discord (REST-лестница): ни один способ не прошёл WebView-пробу; возвращён пин");
+            audit("подбор Discord (REST-лестница): ни один способ не прошёл пробу; возвращён пин");
             } catch (Exception e) {
             if (!stopping && current == this && gen == sessionStartId) audit("подбор Discord (REST-лестница): ошибка (" + e.getClass().getSimpleName() + "); прежний режим может требовать переподключения");
             try {
@@ -1301,7 +1337,7 @@ import hev.htproxy.TProxyService;
             // indices poisoned gateway routing in 96213); delete
             // the leftover file once, planner no longer writes it.
             new File(getFilesDir(), "hostcache.txt").delete();
-            audit("Discord: шлюз — disoob + rcvbuf 256:256, media — oob+disorder+tlsrec (96244, по живому подбору), REST — закреплённая форма, лестница 96265 по WebView-пробам; Java-подбор Discord пропущен");
+            audit("Discord: шлюз — disoob + rcvbuf 256:256, media — oob+disorder+tlsrec (96244, по живому подбору), REST — закреплённая форма, лестницы 96267 по Cronet-пробам; Java-подбор Discord пропущен");
             }
         final int[] tgVariant = { ServicePlanner.tgVariant };
         final int[] yiVariant = { ServicePlanner.youtubeiMethod };
@@ -2023,7 +2059,7 @@ import hev.htproxy.TProxyService;
                         if (active()) audit(text); }
                     public void onDiscordProbes(boolean pageOk, boolean gwOk, boolean imageOk) {
                         if ((pageOk && gwOk && imageOk) || stopping || current != VpnTunnelService.this || gen != sessionStartId) return;
-                        audit("подбор Discord: итоговая проба не пройдена (страница=" + pageOk + ", gateway=" + gwOk + ", медиа=" + imageOk + "); запускаю REST-лестницу (WebView-пробы chromium-стека, 96265)");
+                        audit("подбор Discord: итоговая проба не пройдена (страница=" + pageOk + ", gateway=" + gwOk + ", медиа=" + imageOk + "); запускаю REST-лестницу (Cronet TCP-пробы, 96267); сайт и приложение проверяйте после завершения лестниц");
                         new Thread(() -> restLadder(gen, imageOk), "scout-rest-ladder").start();
                         }
                     });
