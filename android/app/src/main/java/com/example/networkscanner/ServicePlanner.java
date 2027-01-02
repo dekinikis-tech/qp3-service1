@@ -402,34 +402,22 @@ import java.util.*;
         // rcvbuf). REST/gateway keep their pinned forms; the
         // widened family-2 hunt (flags 13..20) runs only via
         // the conditional walk.
-        // 96259: --tls-pad 517 on the media group, both branches.
-        // The 96258 journal proved the group now engages
-        // (g4 calls=4, first time ever) yet the final-chain image
-        // probe still stalls at recv=1177B with flags(12) applied,
-        // while aux probes pass 2x128KiB with the same flags.
-        // The remaining aux-vs-chain deltas were the Java
-        // padHello relay (ClientHello padded to 517B via RFC 7685
-        // padding extension) and the --auto terminator (parser
-        // notes say it only marks the NEXT group's candidacy -
-        // shaping-neutral for this group; ladder history 96166
-        // also shows post-ServerHello cuts are unreachable by
-        // triggers/race). strings on libscoutfast.so reveals the
-        // fork option "--tls-pad <bytes>" (RFC 7685) - the native
-        // twin of padHello. Semantics (target size vs added
-        // bytes) is not documented in the binary strings; 517
-        // mirrors padHello's target. Aux probes are ALWAYS
-        // padded, so any installed winner must carry tls-pad to
-        // reproduce probe conditions. REST/gateway pins untouched
-        // (their aux selects found no winner even padded).
-        if (mediaMethod < 0) {
-            addGroupRaw(out, DISCORD_MEDIA, "--comment", "discord-media-oobtlsrec", "--oob", "1", "--disorder", "1", "--tlsrec", "1+s", "--tls-pad", "517");
-            } else {
-            String[] mf = DiscordMediaAuto.flags(mediaMethod);
-            String[] ext = Arrays.copyOf(mf, mf.length + 2);
-            ext[mf.length] = "--tls-pad";
-            ext[mf.length + 1] = "517";
-            addShapedGroup(out, DISCORD_MEDIA, "discord-media-oobtlsrec", ext);
-            }
+        // 96260: --tls-pad REMOVED (was 96259). padHello archaeology
+        // (96081, PreviewAuto comment): 517B is the size of the
+        // Discord app's own Cronet ClientHello on device (byedpi
+        // debug "n=517"); padding was introduced so PROBES match
+        // the app's hello size (small Java hellos passed methods
+        // that then failed the app) - probe fidelity, not a DPI
+        // trick. So app traffic in the chain already sends a
+        // 517B hello unaided; the fork --tls-pad can only no-op
+        // (target semantics) or overshoot to ~1034B (amount
+        // semantics) on app flows. Empirically the 96259 build's
+        // pre-walk image probe (Conscrypt hello through the chain)
+        // stalled on the body exactly as without tls-pad. The
+        // probe stall is a probe-hello artifact; the judge is
+        // the app itself (aux wins AT app-hello fidelity).
+        if (mediaMethod < 0) addGroupRaw(out, DISCORD_MEDIA, "--comment", "discord-media-oobtlsrec", "--oob", "1", "--disorder", "1", "--tlsrec", "1+s");
+        else addShapedGroup(out, DISCORD_MEDIA, "discord-media-oobtlsrec", DiscordMediaAuto.flags(mediaMethod));
         // 96217: REST rest=2048 (effective window ~4KB) - 256:256
         // starved bootstrap (96216 "dead" verdict), 256:131072
         // bursts after 2049B and the DPI cuts (~2.5KB media).

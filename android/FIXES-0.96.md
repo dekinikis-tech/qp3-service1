@@ -1215,6 +1215,49 @@ single-attempt (desktop only, ~21с вместо ~63с за проверку);
 - Вердикты: Discord живёт в приложении (статус/чат/медиа устойчиво) → виноваты race/сиблинги, лестницу пересобираем поверх r6. Умирает с тем же downstream-срезом → DPI downstream/«честной» пересборки, формы ClientHello бесполезны; следующий кандидат — r6+rcvbuf одной группой.
 - Пробу в тесте не смотреть: Java-пробы Discord ранее расходились с поведением приложения (96089/96096); вердикт — только приложение + BYEDPI-DEBUG (calls группы discord-r6-clean, recv в close-while-waiting).
 
+## 96260 - tls-pad removed: 517B is the app's natural Cronet hello; probe stall is a probe artifact, app verdict decides
+
+- Jan 2 03:32 journal (96259 build): pre-walk image probe
+  with pinned flags(12)+--tls-pad 517 stalled on the body
+  exactly as without it (03:20 session recv=1177 stall).
+  Walk: engines died mid-walk AGAIN at 03:33:35 (9s into the
+  media select; monitor restarted both), media aux still won
+  flags(12) at 03:33:38, plan reinstalled - then the user
+  disconnected 2s later, before any post-walk probe. The
+  mid-walk engine deaths now correlate with select windows
+  in 96249/96251/96253/96258 journals but were absent in the
+  complete Jan 2 02:44 walk; still unexplained (LMK under
+  aux-spawn load remains the working guess).
+- padHello archaeology reverses the 96259 premise: git
+  96081 + PreviewAuto comment state 517B is the size of the
+  Discord app's Cronet ClientHello on device (byedpi debug
+  "n=517"), and padding was added so probes DON'T pass with
+  the much smaller Java hello where the app would fail
+  (probe-fidelity fix, same trap as youtubei 96072). It was
+  never a DPI-defeating trick. Consequences: (1) app traffic
+  already sends a 517B hello in the chain - final-chain tls-
+  pad is no-op (target semantics) or harmful overshoot
+  (amount semantics, undetermined from strings); (2) the
+  final-chain Conscrypt probe stalling says little about
+  the app - different hello size AND fingerprint; (3) aux
+  wins are measured AT app-hello fidelity, so they predict
+  app-media success better than the chain probe denies it.
+- Fix: --tls-pad removed from the media group (both
+  branches back to plain flags(12) / installed winner).
+  The 96257/96258 exact-FQDN engagement (g4>0) stands.
+- Remaining blockers for in-app Discord, in priority order:
+  (a) REST pin fakedsplit TLS-errors in the final chain and
+  the REST aux select finds no winner even padded; gateway
+  trickle pin stalls downstream (~2666B best case Jan 2) and
+  GatewayAuto finds no winner. Without (a) the app cannot
+  bootstrap to ever reach media. (b) voice untested.
+  Next judge: explicit in-app verdict on this build -
+  connect/chat, images, voice - before any further planner
+  surgery. If (a) stays dead, the December forms are the
+  A/B candidates (96162 clean disoob gateway had the app
+  online; 96217 REST 256:2048 page success) under the
+  suspected Jan 1 carrier DPI change.
+
 ## 96259 - media group engages (g4>0 first time) but final chain still stalls the body; fork --tls-pad added to reproduce aux conditions
 
 - Jan 2 03:20 journal (96258 swap build): engine healthy
