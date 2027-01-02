@@ -1215,6 +1215,39 @@ single-attempt (desktop only, ~21с вместо ~63с за проверку);
 - Вердикты: Discord живёт в приложении (статус/чат/медиа устойчиво) → виноваты race/сиблинги, лестницу пересобираем поверх r6. Умирает с тем же downstream-срезом → DPI downstream/«честной» пересборки, формы ClientHello бесполезны; следующий кандидат — r6+rcvbuf одной группой.
 - Пробу в тесте не смотреть: Java-пробы Discord ранее расходились с поведением приложения (96089/96096); вердикт — только приложение + BYEDPI-DEBUG (calls группы discord-r6-clean, recv в close-while-waiting).
 
+## 96266 - REST ladder first success (disoob + rcvbuf 256:131072 via WebView); media ladder added, chained after REST
+
+- 96265 session: the WebView REST ladder worked exactly as
+  designed. Baseline clean disoob (id 25, log "способ 26")
+  timed out the 25s WebView load; next candidate disoob
+  trickle + rcvbuf 256:131072 (id 26, log "способ 27")
+  loaded https://discord.com/ in 4466ms and was pinned.
+  Engine flow milestones then show sustained discord.com
+  volume (16KB x3, 65592B, 66075B, 262741B) with g5 calls
+  27 (vs 1-4 in all prior sessions). First Chromium-stack
+  REST breakthrough on this carrier. rcvbuf semantics fit:
+  window opens fully after 2049B (96208 form) - enough
+  throughput for pages, trickle segmentation of the first
+  server flight for the DPI.
+- Session lasted ~3.5 min with no engine deaths (walk
+  suspended; ladder installs are brief). Gateway g3 calls
+  resumed (8, host lines present) - presence unconfirmed by
+  user this time (no text verdict sent yet); media still
+  stalls in-chain (media.discordapp.net recv=1146,
+  cdn.discordapp.com recv=4268 stalls under g4 flags(12)).
+- 96266 adds mediaLadder, chained after restLadderRun in
+  the same trigger (serialized installs; applyPlan rebuilds
+  from statics). Candidates: restored winner first, then
+  flags(12) baseline (id 12), disoob+256:131072 (26, the
+  REST-winning family), +256:2048 (21), clean disoob (25),
+  +256:256 (22). Probe = sticker GIF via WebView (20s).
+  Winner persists via media_ladder_variant pref +
+  mediaMethod startup restore. Relay ON skips both ladders.
+- Judge: ladder log lines + user browser/app confirmation
+  for REST (site opens, messages/auth), media ladder lines
+  + sticker/avatar loads in-app. Gateway/voice after REST
+  bootstrap confirmed working.
+
 ## 96265 - WebView REST ladder: Chromium-stack auto-walk replaces manual pin A/B
 
 - User directive (adopted): discord.com itself is the target,
