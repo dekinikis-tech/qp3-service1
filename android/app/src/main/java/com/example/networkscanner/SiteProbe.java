@@ -27,6 +27,7 @@ import java.util.concurrent.TimeoutException;
 final class SiteProbe {
     static volatile String lastVia = "none";
     static volatile int lastBytes;
+    static volatile int lastStatus;
     private static final ExecutorService PROBE_EXEC = Executors.newCachedThreadPool(new ThreadFactory() {
         @Override public Thread newThread(Runnable r) {
             Thread t = new Thread(r, "scout-cronet-probe");
@@ -47,18 +48,22 @@ final class SiteProbe {
 
     private static boolean runCronet(Callable<Boolean> task, long timeoutMs) {
         lastBytes = 0;
+        lastStatus = 0;
         Future<Boolean> f = PROBE_EXEC.submit(task);
         try {
             Boolean r = f.get(timeoutMs + 3000, TimeUnit.MILLISECONDS);
             lastBytes = CronetProbe.lastBytes;
+            lastStatus = CronetProbe.lastStatus;
             return r != null && r.booleanValue();
             } catch (TimeoutException e) {
             f.cancel(true);
             lastBytes = CronetProbe.lastBytes;
+            lastStatus = CronetProbe.lastStatus;
             return false;
             } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             f.cancel(true);
+            lastStatus = CronetProbe.lastStatus;
             return false;
             } catch (Exception e) {
             return false;
@@ -73,6 +78,7 @@ final class SiteProbe {
             }
         lastVia = "webview(fallback)";
         lastBytes = 0;
+        lastStatus = 0;
         return WebViewProbe.loadOk(ctx, bust, timeoutMs);
         }
 
@@ -84,6 +90,7 @@ final class SiteProbe {
             }
         lastVia = "webview(fallback)";
         lastBytes = 0;
+        lastStatus = 0;
         return WebViewProbe.loadOk(ctx, bust, timeoutMs);
         }
     }

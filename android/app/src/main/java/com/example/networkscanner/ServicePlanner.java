@@ -219,7 +219,8 @@ import java.util.*;
         "discord.gg", "discord.com", "api.discord.com" };
     static final String[] DISCORD_MEDIA = {
         "media.discordapp.net", "cdn.discordapp.com",
-        "discordcdn.com", "discordcdn.net" };
+        "discordcdn.com", "discordcdn.net",
+        "latency.discord.media", ".discord.media" };
     // 96209 gateway split: 96162 in-app presence worked with the
     // gateway on CLEAN disoob (disorder 1+s split 25 OOB) and no
     // rcvbuf; 96208 put the gateway on disoob+rcvbuf and the app
@@ -237,16 +238,15 @@ import java.util.*;
     // completes the certificate reassembly -> cut (~5KB in 96213).
     // 96215: restore value 256 too - the window NEVER opens, the
     // whole ServerHello flight trickles below reassembly size.
-    // 96268: voice hosts join the gateway group. Random
-    // *.discord.media voice servers and latency.discord.media
-    // previously fell into the catch-all and stalled at
-    // recv=1343B/517B during call auth (96269 journal: presence
-    // up, voice Identify/auth exchange cut at the first
-    // flight). The leading-dot entry tests fork suffix matching
-    // - if the fork is exact-only it stays inert and the exact
-    // latency host still engages. Judge: g3 calls on call
-    // attempts + discord.media stall lines gone.
-    static final String[] DISCORD_GATEWAY = { "gateway.discord.gg", "latency.discord.media", ".discord.media" };
+    // 96272: voice hosts MOVED to DISCORD_MEDIA. Under the
+    // gateway trickle+256 form (96268) they engaged (96274
+    // journal: g3 calls on call attempts, suffix entry works)
+    // but voice WS still stalled at recv=1290-1363B and
+    // latency at 840B - the form does not save voice. The
+    // gateway token returns to its proven single-host shape;
+    // voice WS now rides the ladder-controlled media form.
+    // Judge: g4 calls + discord.media stall lines.
+    static final String[] DISCORD_GATEWAY = { "gateway.discord.gg" };
     // Flags + userspace-wssize rcvbuf appended (96112): the fork
     // validates the initial window b in [256, 1048576] and the
     // restore value <= 4194304 (handler disassembly, 96110).

@@ -1215,6 +1215,52 @@ single-attempt (desktop only, ~21с вместо ~63с за проверку);
 - Вердикты: Discord живёт в приложении (статус/чат/медиа устойчиво) → виноваты race/сиблинги, лестницу пересобираем поверх r6. Умирает с тем же downstream-срезом → DPI downstream/«честной» пересборки, формы ClientHello бесполезны; следующий кандидат — r6+rcvbuf одной группой.
 - Пробу в тесте не смотреть: Java-пробы Discord ранее расходились с поведением приложения (96089/96096); вердикт — только приложение + BYEDPI-DEBUG (calls группы discord-r6-clean, recv в close-while-waiting).
 
+## 96272 - probes read байт=0 under every form while app flows move 96KB: single-shot judging measures stochastic kills; retry-scored small-exchange ladders, voice hosts to media group, status diagnostics, gate stamps v2
+
+- 96274 journal: ladders reran with hard deadlines and byte
+  diagnostics - every Cronet probe (both warmups, REST x4
+  forms, media x6 forms) read байт=0 at exactly its
+  timeout: the probe TLS handshake never completes a
+  first flight in-chain under ANY wire form. In the same
+  session the app/browser moved a 96245B discord.com
+  flow, an 18163B/17626B milestones and gateway reached
+  16388B (REST group 21 calls) - fresh connections die
+  stochastically at the first flight and the app's own
+  retries eventually land flows that live. Single-shot-
+  per-form judging therefore measures luck, not form
+  quality (retro-explains the all-fail ladders since
+  96265). Voice is now visible thanks to 96271 journal
+  keeping: two call attempts stall c-ams*.discord.media
+  at recv=1290-1363B and latency.discord.media at 840B
+  under the gateway trickle+256 form joined in 96268
+  (g3=4 calls ~ gateway x2 + voice x2, so the leading-dot
+  suffix entry DOES engage - the form just does not save
+  voice WS). Media in-app still stalls at 517B
+  (media.discordapp.net x4, cdn.discordapp.com x3 under
+  pin flags(12)). Startup path healthy (Conscrypt page/
+  gateway probes pass in ~150ms); no engine deaths.
+- 96272: (a) REST ladder judges by retry-scored small
+  exchanges: GET https://api.discord.com/v9/gateway (the
+  app's own ~55B bootstrap call on the REST group) via
+  Cronet loadOk, 3 attempts per candidate, pass = >=1
+  success + confirming attempt; audits show попыток N/3.
+  (b) Media ladder: 2 moving attempts (>=16384B) per
+  candidate + confirmation (>=8192B), best-bytes audit.
+  (c) Voice hosts (latency.discord.media, .discord.media)
+  MOVE from DISCORD_GATEWAY to DISCORD_MEDIA: voice WS
+  rides the ladder-controlled media form instead of
+  trickle+256, gateway token restored to its proven
+  single-host shape. (d) статус= diagnostics (0 = TLS
+  never completed an HTTP response) on warmup/ladder/
+  confirm audits. (e) Gate stamps carry ":v2" - criteria
+  changed, both ladders rerun ONCE on next start, then
+  gate again (bounded by hard deadlines).
+- Judge: ladder lines (попыток/байт/статус per form -
+  finally comparable across forms), then app presence
+  duration + images + call attempt (discord.media lines
+  under the media form: stall recv sizes, g4 engagement).
+  YouTube baseline untouched.
+
 ## 96271 - verdicts: presence partial, media stalls, call never connects; separate REST/media gates, media moving criterion + candidate 24, voice journal visibility
 
 - 96273 journal + user verdicts (presence=partial,
