@@ -58,6 +58,14 @@ import javax.net.ssl.*;
                 "-q1+s", "-s25+s", "-o5+s", "--rcvbuf", "256:1024" };
             case 24 : return new String[] {
                 "-q1+s", "-s25+s", "-o5+s", "--rcvbuf", "256:4096" };
+            // 96265: WebView REST ladder candidates (see
+            // VpnTunnelService.restLadder). 25 = current pin
+            // (clean disoob, no rcvbuf); 26 = window opens fully
+            // after 2049B (96208 form).
+            case 25 : return new String[] {
+                "-q1+s", "-s25+s", "-o5+s" };
+            case 26 : return new String[] {
+                "-q1+s", "-s25+s", "-o5+s", "--rcvbuf", "256:131072" };
             default : throw new IllegalArgumentException("method");
             }
         }

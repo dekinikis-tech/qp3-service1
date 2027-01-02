@@ -938,6 +938,59 @@ import hev.htproxy.TProxyService;
     // media select also resolved CDN IPs; old separate CDN
     // selection is not restored). Probe IPs from Choice are not
     // pinned in the plan (shapes only), as in the pinned era.
+    // 96265: REST ladder judged by WebView (Chromium stack) loads of
+    // https://discord.com/ through the live chain - the user's
+    // browser is the same stack family, and Conscrypt probes of both
+    // kinds (padded aux, unpadded chain) proved unfaithful for
+    // Cronet verdicts (96261-96264). Each candidate installs via
+    // applyPlan (planner restMethod static), settles, then loads.
+    // First pass wins and persists (rest_ladder_variant pref +
+    // restMethod restored at startup). None pass -> pin restored.
+    // Media/gateway untouched here: site<->REST is the transferable
+    // leg (same hosts the app bootstraps on); media is its own
+    // ladder afterwards. Relay ON skips (chain probes via warp
+    // would judge usque, not the engine plan).
+    private void restLadder(final int gen) {
+        if (stopping || current != this || gen != sessionStartId) return;
+        if (masqueMode) {
+            audit("подбор Discord (REST-лестница): релей включён - пробы идут через warp, лестница пропущена");
+            return;
+            }
+        final String engine = new File(getApplicationInfo().nativeLibraryDir, "libscoutfast.so").getAbsolutePath();
+        final int restored = ServicePlanner.restMethod;
+        final int[] trial = restored >= 0
+            ? new int[] { restored, 25, 26, 21, 12 }
+            : new int[] { 25, 26, 21, 12 };
+        try {
+            for (int cand : trial) {
+                if (stopping || current != this || gen != sessionStartId) return;
+                ServicePlanner.restMethod = cand;
+                applyPlan(engine, ServicePlanner.lastYoutube, ServicePlanner.lastDiscord);
+                Thread.sleep(700);
+                long t0 = System.currentTimeMillis();
+                boolean ok = WebViewProbe.loadOk(getApplicationContext(), "https://discord.com/", 25000);
+                long dt = System.currentTimeMillis() - t0;
+                audit("подбор Discord (REST-лестница): способ " + (cand + 1) + " - " + (ok ? "discord.com загрузился через WebView" : "не прошёл") + " (" + dt + " мс)");
+                if (ok) {
+                    getSharedPreferences("adaptive_choice", MODE_PRIVATE).edit()
+                        .putInt("rest_ladder_variant", cand)
+                        .putString("rest_ladder_net", currentTransport()).apply();
+                    audit("подбор Discord (REST-лестница): способ " + (cand + 1) + " закреплён за REST");
+                    return;
+                    }
+                }
+            ServicePlanner.restMethod = -1;
+            applyPlan(engine, ServicePlanner.lastYoutube, ServicePlanner.lastDiscord);
+            audit("подбор Discord (REST-лестница): ни один способ не прошёл WebView-пробу; возвращён пин");
+            } catch (Exception e) {
+            if (!stopping && current == this && gen == sessionStartId) audit("подбор Discord (REST-лестница): ошибка (" + e.getClass().getSimpleName() + "); прежний режим может требовать переподключения");
+            try {
+                ServicePlanner.restMethod = restored;
+                applyPlan(engine, ServicePlanner.lastYoutube, ServicePlanner.lastDiscord);
+                } catch (Exception ignored) {
+                }
+            }
+        }
     private void walkDiscord(final boolean pageOk, final boolean gwOk, final boolean imageOk, final int gen) {
         if (stopping || current != this || gen != sessionStartId) return;
         final String engine = new File(getApplicationInfo().nativeLibraryDir, "libscoutfast.so").getAbsolutePath();
@@ -1192,7 +1245,7 @@ import hev.htproxy.TProxyService;
             // indices poisoned gateway routing in 96213); delete
             // the leftover file once, planner no longer writes it.
             new File(getFilesDir(), "hostcache.txt").delete();
-            audit("Discord: шлюз — disoob + rcvbuf 256:256, media — oob+disorder+tlsrec (96244, по живому подбору), REST — fakedsplit + rcvbuf 256:2048 (trickle); Java-подбор Discord пропущен");
+            audit("Discord: шлюз — disoob + rcvbuf 256:256, media — oob+disorder+tlsrec (96244, по живому подбору), REST — закреплённая форма, лестница 96265 по WebView-пробам; Java-подбор Discord пропущен");
             }
         final int[] tgVariant = { ServicePlanner.tgVariant };
         final int[] yiVariant = { ServicePlanner.youtubeiMethod };
@@ -1786,6 +1839,10 @@ import hev.htproxy.TProxyService;
                         ServicePlanner.gatewayVariant = savedGw >= 0 && savedGw <= 7 ? savedGw : 0;
                         int savedRest = currentTransport().equals(tgChoice.getString("gw_net", "")) ? tgChoice.getInt("rest_variant", -1) : -1;
                         ServicePlanner.discordRestVariant = savedRest >= 0 && savedRest <= 7 ? savedRest : -1;
+                        // 96265: WebView-ladder REST winner restore (own keys,
+                        // no legacy variant-index collision).
+                        int ladderRest = currentTransport().equals(tgChoice.getString("rest_ladder_net", "")) ? tgChoice.getInt("rest_ladder_variant", -1) : -1;
+                        if (ladderRest >= 0 && ladderRest <= 27) ServicePlanner.restMethod = ladderRest;
                         int savedMedia = currentTransport().equals(tgChoice.getString("gw_net", "")) ? tgChoice.getInt("media_variant", -1) : -1;
                         ServicePlanner.discordMediaVariant = savedMedia >= 0 && savedMedia <= 8 ? savedMedia : -1;
                         // 96164: pinned single-variant Discord is
@@ -1908,14 +1965,8 @@ import hev.htproxy.TProxyService;
                         if (active()) audit(text); }
                     public void onDiscordProbes(boolean pageOk, boolean gwOk, boolean imageOk) {
                         if ((pageOk && gwOk && imageOk) || stopping || current != VpnTunnelService.this || gen != sessionStartId) return;
-                        // 96263: component walk SUSPENDED during pin A/B.
-                        // Its selects are Conscrypt-based and cannot judge
-                        // Cronet flows (96262: padded aux REST failed even
-                        // with the rcvbuf family in-table, while the user's
-                        // Cronet browser is the real oracle); a spurious
-                        // install could clobber a Cronet-working pin, and
-                        // walk windows correlate with mid-walk engine deaths.
-                        audit("подбор Discord: итоговая проба не пройдена (страница=" + pageOk + ", gateway=" + gwOk + ", медиа=" + imageOk + "); подбор выключен (96263, A/B пинов) - работают закреплённые формы");
+                        audit("подбор Discord: итоговая проба не пройдена (страница=" + pageOk + ", gateway=" + gwOk + ", медиа=" + imageOk + "); запускаю REST-лестницу (WebView-пробы chromium-стека, 96265)");
+                        new Thread(() -> restLadder(gen), "scout-rest-ladder").start();
                         }
                     });
                 }

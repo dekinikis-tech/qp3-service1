@@ -1215,6 +1215,44 @@ single-attempt (desktop only, ~21с вместо ~63с за проверку);
 - Вердикты: Discord живёт в приложении (статус/чат/медиа устойчиво) → виноваты race/сиблинги, лестницу пересобираем поверх r6. Умирает с тем же downstream-срезом → DPI downstream/«честной» пересборки, формы ClientHello бесполезны; следующий кандидат — r6+rcvbuf одной группой.
 - Пробу в тесте не смотреть: Java-пробы Discord ранее расходились с поведением приложения (96089/96096); вердикт — только приложение + BYEDPI-DEBUG (calls группы discord-r6-clean, recv в close-while-waiting).
 
+## 96265 - WebView REST ladder: Chromium-stack auto-walk replaces manual pin A/B
+
+- User directive (adopted): discord.com itself is the target,
+  not carrier guessing - if the site breaks through, the
+  same REST shape carries the app (same Cronet/Chromium
+  stack, same bootstrap hosts). The missing instrument was
+  a Chromium-faithful prober inside the app: Conscrypt
+  probes (padded aux AND unpadded chain, 96261-96264) judge
+  a different TLS stack and repeatedly mispredicted Cronet
+  verdicts (browser ERR_CONNECTION_CLOSED where probes
+  passed 65536B; padded aux no-winner where Cronet gateway
+  presence worked).
+- New WebViewProbe: headless WebView (Chromium net stack)
+  loads a URL through the live TUN->Xray->engine chain;
+  success = main frame finished without main-frame
+  network/SSL error. New restLadder in VpnTunnelService
+  (replaces the suspended walk's trigger): candidates
+  [restored winner first if any, 25 clean disoob (pin),
+  26 disoob+rcvbuf256:131072, 21 disoob+rcvbuf256:2048,
+  12 flags(12)] - each installs via applyPlan, settles,
+  WebView-loads https://discord.com/ (25s budget). First
+  pass wins: restMethod static + rest_ladder_variant pref
+  (own keys, restored at startup, transport-scoped). None
+  pass -> pin restored. Relay ON skips (would judge usque).
+  Flags 25/26 added to DiscordMediaAuto table; media and
+  gateway selects untouched (walkDiscord code retained,
+  now unreferenced).
+- Caveats recorded honestly: WebView's Chromium stack is
+  the same family as Chrome/Cronet but not byte-identical
+  (hello fingerprint may differ in detail) - the journal
+  ladder lines + a single user browser/app confirmation
+  remain the verdict. Site<->REST transfer does NOT prove
+  media (separate group/shape/hosts): media gets its own
+  WebView ladder (sticker URL load) once REST passes.
+- Manual ladder steps 1-2 (96263 256:256 starved, 96264
+  clean disoob) are subsumed: 25 in the ladder is the
+  96264 pin, now judged automatically at Chromium fidelity.
+
 ## 96264 - REST ladder step 2: clean disoob, no rcvbuf (256:256 starved pages)
 
 - 96263 session verdict (browser oracle): discord.com still
