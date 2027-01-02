@@ -1215,6 +1215,46 @@ single-attempt (desktop only, ~21с вместо ~63с за проверку);
 - Вердикты: Discord живёт в приложении (статус/чат/медиа устойчиво) → виноваты race/сиблинги, лестницу пересобираем поверх r6. Умирает с тем же downstream-срезом → DPI downstream/«честной» пересборки, формы ClientHello бесполезны; следующий кандидат — r6+rcvbuf одной группой.
 - Пробу в тесте не смотреть: Java-пробы Discord ранее расходились с поведением приложения (96089/96096); вердикт — только приложение + BYEDPI-DEBUG (calls группы discord-r6-clean, recv в close-while-waiting).
 
+## 96259 - media group engages (g4>0 first time) but final chain still stalls the body; fork --tls-pad added to reproduce aux conditions
+
+- Jan 2 03:20 journal (96258 swap build): engine healthy
+  (YouTube green, startup 7.7s - the 03:11 poisoned session
+  does not recur). Media aux won flags(12) in 12s, plan
+  reinstalled media=12. BREAKTHROUGH: g4(discord-media-
+  oobtlsrec)=4 calls - first nonzero media-group count in
+  the exact-host era, mechanically proving the 96257/96258
+  FQDN fix engages the group (desync TCP 4x3).
+- But the final-chain image probe still fails: pre-walk and
+  all 3 post-walk attempts = body-read timeout; engine log
+  "host=media.discordapp.net, wait=15166ms, recv=1177" -
+  handshake + headers pass under flags(12), body stalls at
+  ~1.2KB. Further than every historical cut (517/960B), so
+  oob+disorder+tlsrec genuinely helps - yet aux (same flags,
+  2x128KiB twice) still differs from the chain.
+- Delta isolation: (1) aux probes run through the Java
+  padHello relay - ClientHello rebuilt to exactly 517B with
+  an RFC 7685 padding extension; the chain sends the native
+  hello. (2) aux has no --auto terminator - but fork parser
+  notes (96164 disassembly) say the terminator only marks
+  the NEXT group's trigger candidacy (shaping-neutral here),
+  and 96166 proved post-ServerHello cuts are unreachable by
+  race/trigger anyway. Prime suspect: padding.
+- strings(3) on libscoutfast.so: "--tls-pad <bytes>  Pad TLS
+  ClientHello with RFC 7685 padding extension" - the fork's
+  native twin of padHello, never used by any plan. Semantics
+  (pad-TO vs pad-BY) is not in the strings; 517 mirrors
+  padHello's target. Fix: --tls-pad 517 appended to the
+  media group in both emission branches (pin and installed
+  winner - probes are always padded, so installs must
+  reproduce them). REST/gateway pins untouched: their aux
+  selects found no winner even with padding, and their
+  final-chain shapes (fakedsplit TLS errors, gw trickle
+  downstream stall ~2666B) are separate problems.
+- Judge: image probe passes the body through the final
+  chain with g4 calls (tls-pad semantics confirmed at 517),
+  then in-app Discord media. If still stalling: pad amount
+  semantics (try ~200) or disassemble the tls-pad handler.
+
 ## 96258 - swap instead of append for exact FQDNs; the 96257 test session was engine-wide poisoned
 
 - Jan 2 03:11 session (first 96257 build, relay OFF): the
