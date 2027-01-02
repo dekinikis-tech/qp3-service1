@@ -189,11 +189,25 @@ import java.util.*;
     // trickle - media.discordapp.net stalled at recv=2336B and
     // discord.media at 1381B under 2048 while discord.com
     // delivered 76KB on the same group).
+    // 96257 CORRECTION to the 96209 note above: upstream suffix
+    // host_cmp does NOT hold in this fork. Journal counters:
+    // g4(media)=0 in every recent session while media.discordapp
+    // .net final-chain traffic demonstrably flows (image-probe
+    // body timeouts); g6(YOUTUBE)=0 in a session where the
+    // www.youtube.com probe passed (HTTP 302) - it rode the
+    // catchall. Exact-host groups always match (g3
+    // gateway.discord.gg, g5 discord.com). The fork --hosts
+    // matching is EXACT-host: bare "discordapp.net"/"discord.com"
+    // never covered their subdomains here, so media.discordapp
+    // .net and api.discord.com rode the tlsrec catchall all
+    // along and the 96244 media pin verdict measured the
+    // catchall, not the pin. Exact FQDNs added below; suffix
+    // entries kept (harmless under either semantics).
     static final String[] DISCORD_REST = {
-        "discord.gg", "discord.com", "discordapp.com" };
+        "discord.gg", "discord.com", "api.discord.com", "discordapp.com" };
     static final String[] DISCORD_MEDIA = {
-        "discordapp.net", "discord.media", "cdn.discordapp.com",
-        "discordcdn.com", "discordcdn.net" };
+        "discordapp.net", "media.discordapp.net", "discord.media",
+        "cdn.discordapp.com", "discordcdn.com", "discordcdn.net" };
     // 96209 gateway split: 96162 in-app presence worked with the
     // gateway on CLEAN disoob (disorder 1+s split 25 OOB) and no
     // rcvbuf; 96208 put the gateway on disoob+rcvbuf and the app

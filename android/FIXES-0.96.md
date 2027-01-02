@@ -1215,6 +1215,48 @@ single-attempt (desktop only, ~21с вместо ~63с за проверку);
 - Вердикты: Discord живёт в приложении (статус/чат/медиа устойчиво) → виноваты race/сиблинги, лестницу пересобираем поверх r6. Умирает с тем же downstream-срезом → DPI downstream/«честной» пересборки, формы ClientHello бесполезны; следующий кандидат — r6+rcvbuf одной группой.
 - Пробу в тесте не смотреть: Java-пробы Discord ранее расходились с поведением приложения (96089/96096); вердикт — только приложение + BYEDPI-DEBUG (calls группы discord-r6-clean, recv в close-while-waiting).
 
+## 96257 - fork --hosts matching is EXACT-host, not upstream suffix: media.discordapp.net + api.discord.com added to their groups
+
+- Trigger (Jan 2, 02:58 session, first clean relay-OFF test):
+  final probes page/gateway = TLS error, image = body-read
+  timeout; walk found no winner this time (media aux failed
+  51s; main engines died mid-walk again at 02:59:39,
+  coinciding with the REST-select failure - still unexplained,
+  correlates with walk failures in 96249/96251/96253 journals
+  but absent in the Jan 2 02:44 complete walk). App gateway
+  traffic got 2666B through g3 before a 37s stall - partial,
+  further than the 96215 cut at 1322B.
+- The decisive anomaly is in the group counters, present in
+  EVERY recent journal: g4(discord-media-oobtlsrec)=0 calls
+  while media.discordapp.net final-chain traffic demonstrably
+  flows (image probe connects and times out reading the
+  body; aux selects win on that exact SNI). Same session:
+  g6(YOUTUBE)=0 while the www.youtube.com probe passed with
+  HTTP 302 - it rode the catchall g11. Exact-host groups
+  always match: g3 gateway.discord.gg (app traffic, host
+  lines in debug), g5 discord.com = 40 calls.
+- Conclusion: this fork's --hosts matching is EXACT-host.
+  The 96209 "verified in source" suffix claim was verified
+  against UPSTREAM hufrea/byedpi (mpool.c host_cmp), not
+  against libscoutfast.so. Consequences reach back weeks:
+  bare "discordapp.net" never matched media.discordapp.net
+  and bare "discord.com" never matched api.discord.com in
+  the fork, so both rode the tlsrec catchall - the 96244
+  "media pin cuts body at 1348B" verdict measured the
+  CATCHALL, not flags(12). Aux wins never reproduced in the
+  final chain partly because the winning shape was never
+  applied to the traffic (aux has no --hosts; it shapes
+  everything it proxies).
+- Fix: exact FQDNs added - "media.discordapp.net" to
+  DISCORD_MEDIA, "api.discord.com" to DISCORD_REST. Suffix
+  entries kept (harmless under either semantics; media group
+  still emitted before REST). YOUTUBE/TG lists untouched:
+  YouTube works via the catchall today (96154 baseline must
+  not regress), TG_RELAY_HOSTS are already exact FQDNs.
+- Judge by next journal: g4 calls > 0 on media traffic is
+  the mechanical proof the group now engages; then the
+  in-app Discord check with the walk winner installed.
+
 ## 96256 - usque spawn-storm fix; Jan 2 journal: media aux win reproduced cleanly
 
 - Journal (Jan 2, 02:43 session, relay switch ON): the first
