@@ -1215,6 +1215,42 @@ single-attempt (desktop only, ~21с вместо ~63с за проверку);
 - Вердикты: Discord живёт в приложении (статус/чат/медиа устойчиво) → виноваты race/сиблинги, лестницу пересобираем поверх r6. Умирает с тем же downstream-срезом → DPI downstream/«честной» пересборки, формы ClientHello бесполезны; следующий кандидат — r6+rcvbuf одной группой.
 - Пробу в тесте не смотреть: Java-пробы Discord ранее расходились с поведением приложения (96089/96096); вердикт — только приложение + BYEDPI-DEBUG (calls группы discord-r6-clean, recv в close-while-waiting).
 
+## 96258 - swap instead of append for exact FQDNs; the 96257 test session was engine-wide poisoned
+
+- Jan 2 03:11 session (first 96257 build, relay OFF): the
+  whole grouped engine failed - preliminary www.youtube.com
+  TLS-handshake timeout, youtubei dead under all three
+  shapes, post-VPN gstatic probe TLS error, startup 64s (vs
+  8-12s healthy), all group counters ~0 (g11=3). Direct
+  control still 204. Ungrouped aux worked (auxControl passed
+  SOCKS+CONNECT, died at its usual TLS stage; media select
+  started dialing - 162.159.x x19-22 per IP in Xray access).
+  The main engine technically ran (a facebook conn proxied,
+  recv=215) and died once at 03:13:14 (monitor restarted it).
+  Session invalid for judging 96257 either way.
+- Two live hypotheses: (a) fork --hosts list length/count
+  limit (96257 MEDIA token = 6 hosts / ~99 chars vs 78
+  before; REST 3->4 hosts) silently corrupting group parsing
+  downstream (catch-all is last - its death would explain
+  even gstatic/youtube dying); (b) a hostile carrier DPI
+  window (all shaped TLS cut, direct allowed). The 96103
+  precedent proves the fork CAN reject a plan at parse -
+  but then the engine exits at spawn, which did not happen
+  here, favoring silent corruption or the window.
+- Fix 96258: swap additions instead of appending. Bare
+  suffix entries (dead under exact matching) removed:
+  DISCORD_MEDIA = media.discordapp.net, cdn.discordapp.com,
+  discordcdn.com, discordcdn.net (4 hosts / ~70 chars, below
+  the pre-96257 78); DISCORD_REST = discord.gg, discord.com,
+  api.discord.com (3 hosts / ~39 chars, as before). Exact
+  FQDN coverage preserved; token sizes at or below levels
+  the fork provably accepted for months. discord.media
+  dropped (rare host, rides catchall).
+- Judge next journal: preliminary YouTube checks green
+  (engine healthy, hypothesis (b) or fixed (a)) AND g4 > 0
+  calls on media.discordapp.net traffic (exact-host fix
+  engaging). Then in-app Discord with the flags(12) pin.
+
 ## 96257 - fork --hosts matching is EXACT-host, not upstream suffix: media.discordapp.net + api.discord.com added to their groups
 
 - Trigger (Jan 2, 02:58 session, first clean relay-OFF test):

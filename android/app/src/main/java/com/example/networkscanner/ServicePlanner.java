@@ -203,11 +203,23 @@ import java.util.*;
     // along and the 96244 media pin verdict measured the
     // catchall, not the pin. Exact FQDNs added below; suffix
     // entries kept (harmless under either semantics).
+    // 96258: swap, don't append. The first build with both
+    // additions (96257: MEDIA token 6 hosts / ~99 chars, REST
+    // 4 hosts) coincided with an engine-wide failure session
+    // (Jan 2 03:11: YouTube probes all dead too, startup 64s,
+    // every group ~0 calls while the engine technically ran
+    // and ungrouped aux worked). Hypotheses: fork --hosts list
+    // length/count limit silently corrupting later groups, or
+    // a hostile carrier window. Either way, hold token size at
+    // pre-96257 levels: bare suffix entries are dead weight
+    // under exact matching, so they make room for the exact
+    // FQDNs. Judge: YouTube probes green = engine healthy;
+    // g4 > 0 on media traffic = the group engages.
     static final String[] DISCORD_REST = {
-        "discord.gg", "discord.com", "api.discord.com", "discordapp.com" };
+        "discord.gg", "discord.com", "api.discord.com" };
     static final String[] DISCORD_MEDIA = {
-        "discordapp.net", "media.discordapp.net", "discord.media",
-        "cdn.discordapp.com", "discordcdn.com", "discordcdn.net" };
+        "media.discordapp.net", "cdn.discordapp.com",
+        "discordcdn.com", "discordcdn.net" };
     // 96209 gateway split: 96162 in-app presence worked with the
     // gateway on CLEAN disoob (disorder 1+s split 25 OOB) and no
     // rcvbuf; 96208 put the gateway on disoob+rcvbuf and the app
