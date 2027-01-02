@@ -9,6 +9,7 @@ import java.nio.ByteBuffer;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -21,80 +22,78 @@ import java.util.concurrent.atomic.AtomicReference;
 // stalled at recv=4597B - WebView verdicts were served over
 // QUIC/UDP (relayed plain through the catch-all) and/or HTTP
 // cache, never exercising the TCP desync group under test.
-// This probe disables QUIC via enableQuic(false) (probe traffic must ride the TCP
-// group), disables the HTTP cache, follows redirects, and
-// requires HTTP 200 plus a full body (>= minBytes) read to
-// onSucceeded - the completion shape a Cronet browser/app flow
-// needs. Embedded Cronet needs no Play Services download.
+// This probe disables QUIC via enableQuic(false) (probe traffic
+// must ride the TCP group), disables the HTTP cache, follows
+// redirects. Embedded Cronet needs no Play Services download.
+//
+// 96270: per-probe LOCAL engines. The previous design kept one
+// static engine behind synchronized available()/reset()
+// (shutdown + rebuild per candidate); the 96272 journal shows
+// ladder probes blocking 43-86s inside build territory at a
+// 15s timeout (media ladder ate ~5 min, user never reached
+// the app). Now: no static engine, no synchronized build, a
+// daemon cached callback executor, shutdown in finally, and
+// lastBytes/lastStatus diagnostics published per probe so
+// ladder audits show how far each flow actually got.
 final class CronetProbe {
-    private static CronetEngine engine;
-    private static boolean unavailable;
-    private static int buildSeq;
-    private static File lastDir;
-    private static final ExecutorService EXEC = Executors.newSingleThreadExecutor();
+    private static volatile boolean broken;
+    static volatile int lastBytes;
+    static volatile int lastStatus;
+    private static final AtomicInteger buildSeq = new AtomicInteger(0);
+    private static final ExecutorService CB_EXEC = Executors.newCachedThreadPool(new ThreadFactory() {
+        @Override public Thread newThread(Runnable r) {
+            Thread t = new Thread(r, "scout-cronet-cb");
+            t.setDaemon(true);
+            return t;
+            }
+        });
 
     private CronetProbe() {
     }
 
-    static synchronized boolean available(Context ctx) {
-        if (engine != null) return true;
-        if (unavailable) return false;
+    static boolean broken() {
+        return broken;
+        }
+
+    private static CronetEngine buildEngine(Context ctx) {
+        Context app = ctx.getApplicationContext();
+        File dir = new File(app.getFilesDir(), "cronet-probe-" + buildSeq.incrementAndGet());
+        dir.mkdirs();
+        return new CronetEngine.Builder(app)
+            .enableQuic(false)
+            .enableHttp2(true)
+            .setStoragePath(dir.getAbsolutePath())
+            .enableHttpCache(CronetEngine.Builder.HTTP_CACHE_DISABLED, 0)
+            .build();
+        }
+
+    // 96269/96270: moving-flow variant. Pass = HTTP 200 headers
+    // seen and >= minBytes received (then cancel), without
+    // requiring the full body. No wire form completes a
+    // full-body discord.com homepage load here (96271 journal,
+    // uniform timeouts), yet the app under the pin moves
+    // flows - app bootstrap is many small/medium exchanges,
+    // dead-flow stall signatures die at recv<=4.6KB, and the
+    // pin's own flow reached 9177B in the 96272 journal, so
+    // the threshold is 8192B.
+    static boolean loadMovingOk(Context ctx, String url, long timeoutMs, int minBytes) {
+        lastBytes = 0;
+        lastStatus = 0;
+        if (broken) return false;
+        CronetEngine eng;
         try {
-            Context app = ctx.getApplicationContext();
-            File dir = new File(app.getFilesDir(), "cronet-probe-" + (++buildSeq));
-            lastDir = dir;
-            dir.mkdirs();
-            engine = new CronetEngine.Builder(app)
-                .enableQuic(false)
-                .enableHttp2(true)
-                .setStoragePath(dir.getAbsolutePath())
-                .enableHttpCache(CronetEngine.Builder.HTTP_CACHE_DISABLED, 0)
-                .build();
-            return engine != null;
+            eng = buildEngine(ctx);
             } catch (Exception | LinkageError e) {
-            unavailable = true;
+            broken = true;
             return false;
             }
-        }
-
-    // 96268: fresh engine per judged candidate. One pooled
-    // engine across ladder installs reused connections opened
-    // under the PREVIOUS candidate's byedpi restart (dead
-    // sockets), producing the period-3 failure pattern
-    // (15s timeout / ~3.4s / ~8.3s repeating in both ladders
-    // and both 96269 sessions). Probe+confirmation within one
-    // candidate share the engine (no install between them).
-    static synchronized void reset() {
-        if (engine != null) {
-            try {
-                engine.shutdown();
-                } catch (Exception ignored) {
-                }
-            engine = null;
+        if (eng == null) {
+            broken = true;
+            return false;
             }
-        if (lastDir != null) {
-            try {
-                File[] files = lastDir.listFiles();
-                if (files != null) for (File f : files) f.delete();
-                lastDir.delete();
-                } catch (Exception ignored) {
-                }
-            lastDir = null;
-            }
-        }
-
-    // 96269: moving-flow variant. Pass = HTTP 200 headers seen
-    // and >= minBytes received (then cancel), without requiring
-    // the full body. Rationale (96271 journal): no wire form
-    // completes a full-body discord.com homepage load here
-    // (uniform timeouts with fresh engines), yet the app under
-    // the pin moved a 69908B flow - app bootstrap is many
-    // small/medium exchanges, and stall signatures die at
-    // recv<=4.6KB while living flows pass 16KB quickly.
-    static boolean loadMovingOk(Context ctx, String url, long timeoutMs, int minBytes) {
-        if (!available(ctx)) return false;
         final CountDownLatch done = new CountDownLatch(1);
         final AtomicBoolean statusOk = new AtomicBoolean(false);
+        final AtomicInteger status = new AtomicInteger(0);
         final AtomicInteger bytes = new AtomicInteger(0);
         final AtomicReference<UrlRequest> ref = new AtomicReference<UrlRequest>();
         UrlRequest.Callback cb = new UrlRequest.Callback() {
@@ -102,6 +101,7 @@ final class CronetProbe {
                 req.followRedirect();
                 }
             @Override public void onResponseStarted(UrlRequest req, UrlResponseInfo info) {
+                status.set(info.getHttpStatusCode());
                 if (info.getHttpStatusCode() >= 200 && info.getHttpStatusCode() < 300) {
                     statusOk.set(true);
                     req.read(ByteBuffer.allocateDirect(32768));
@@ -130,33 +130,56 @@ final class CronetProbe {
                 }
             };
         try {
-            UrlRequest req = engine.newUrlRequestBuilder(url, cb, EXEC).setHttpMethod("GET").build();
-            ref.set(req);
-            req.start();
-            } catch (Exception e) {
-            return false;
-            }
-        boolean finished;
-        try {
-            finished = done.await(timeoutMs, TimeUnit.MILLISECONDS);
-            } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            finished = false;
-            }
-        if (!finished) {
             try {
-                UrlRequest req = ref.get();
-                if (req != null) req.cancel();
+                UrlRequest req = eng.newUrlRequestBuilder(url, cb, CB_EXEC).setHttpMethod("GET").build();
+                ref.set(req);
+                req.start();
+                } catch (Exception e) {
+                return false;
+                }
+            boolean finished;
+            try {
+                finished = done.await(timeoutMs, TimeUnit.MILLISECONDS);
+                } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                finished = false;
+                }
+            if (!finished) {
+                try {
+                    UrlRequest req = ref.get();
+                    if (req != null) req.cancel();
+                    } catch (Exception ignored) {
+                    }
+                }
+            return statusOk.get() && bytes.get() >= minBytes;
+            } finally {
+            lastBytes = bytes.get();
+            lastStatus = status.get();
+            try {
+                eng.shutdown();
                 } catch (Exception ignored) {
                 }
             }
-        return statusOk.get() && bytes.get() >= minBytes;
         }
 
     static boolean loadOk(Context ctx, String url, long timeoutMs, int minBytes) {
-        if (!available(ctx)) return false;
+        lastBytes = 0;
+        lastStatus = 0;
+        if (broken) return false;
+        CronetEngine eng;
+        try {
+            eng = buildEngine(ctx);
+            } catch (Exception | LinkageError e) {
+            broken = true;
+            return false;
+            }
+        if (eng == null) {
+            broken = true;
+            return false;
+            }
         final CountDownLatch done = new CountDownLatch(1);
         final AtomicBoolean ok = new AtomicBoolean(false);
+        final AtomicInteger status = new AtomicInteger(0);
         final AtomicInteger bytes = new AtomicInteger(0);
         final AtomicReference<UrlRequest> ref = new AtomicReference<UrlRequest>();
         UrlRequest.Callback cb = new UrlRequest.Callback() {
@@ -164,6 +187,7 @@ final class CronetProbe {
                 req.followRedirect();
                 }
             @Override public void onResponseStarted(UrlRequest req, UrlResponseInfo info) {
+                status.set(info.getHttpStatusCode());
                 if (info.getHttpStatusCode() >= 200 && info.getHttpStatusCode() < 300) {
                     req.read(ByteBuffer.allocateDirect(32768));
                     } else {
@@ -176,8 +200,8 @@ final class CronetProbe {
                 req.read(buffer);
                 }
             @Override public void onSucceeded(UrlRequest req, UrlResponseInfo info) {
-                int status = info.getHttpStatusCode();
-                ok.set(status >= 200 && status < 300 && bytes.get() >= minBytes);
+                int code = info.getHttpStatusCode();
+                ok.set(code >= 200 && code < 300 && bytes.get() >= minBytes);
                 done.countDown();
                 }
             @Override public void onFailed(UrlRequest req, UrlResponseInfo info, CronetException error) {
@@ -188,27 +212,36 @@ final class CronetProbe {
                 }
             };
         try {
-            UrlRequest req = engine.newUrlRequestBuilder(url, cb, EXEC).setHttpMethod("GET").build();
-            ref.set(req);
-            req.start();
-            } catch (Exception e) {
-            return false;
-            }
-        boolean finished;
-        try {
-            finished = done.await(timeoutMs, TimeUnit.MILLISECONDS);
-            } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            finished = false;
-            }
-        if (!finished) {
             try {
-                UrlRequest req = ref.get();
-                if (req != null) req.cancel();
+                UrlRequest req = eng.newUrlRequestBuilder(url, cb, CB_EXEC).setHttpMethod("GET").build();
+                ref.set(req);
+                req.start();
+                } catch (Exception e) {
+                return false;
+                }
+            boolean finished;
+            try {
+                finished = done.await(timeoutMs, TimeUnit.MILLISECONDS);
+                } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                finished = false;
+                }
+            if (!finished) {
+                try {
+                    UrlRequest req = ref.get();
+                    if (req != null) req.cancel();
+                    } catch (Exception ignored) {
+                    }
+                return false;
+                }
+            return ok.get();
+            } finally {
+            lastBytes = bytes.get();
+            lastStatus = status.get();
+            try {
+                eng.shutdown();
                 } catch (Exception ignored) {
                 }
-            return false;
             }
-        return ok.get();
         }
     }

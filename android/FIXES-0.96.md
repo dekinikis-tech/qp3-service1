@@ -1215,6 +1215,46 @@ single-attempt (desktop only, ~21с вместо ~63с за проверку);
 - Вердикты: Discord живёт в приложении (статус/чат/медиа устойчиво) → виноваты race/сиблинги, лестницу пересобираем поверх r6. Умирает с тем же downstream-срезом → DPI downstream/«честной» пересборки, формы ClientHello бесполезны; следующий кандидат — r6+rcvbuf одной группой.
 - Пробу в тесте не смотреть: Java-пробы Discord ранее расходились с поведением приложения (96089/96096); вердикт — только приложение + BYEDPI-DEBUG (calls группы discord-r6-clean, recv в close-while-waiting).
 
+## 96270 - media ladder probe overruns (43-86s at a 15s timeout) eat the whole session; per-probe Cronet engines + hard deadline + byte diagnostics, REST moving threshold 16KB->8KB
+
+- 96272 journal: the REST ladder ran honestly (all forms
+  12s timeouts; moving >=16384B never reached, bytes
+  unknown), then the media ladder took ~5 minutes:
+  warmup 43399ms, candidates 62428/24059/17865/86075/
+  15004ms against a 15000ms probe timeout. The ladder
+  thread blocked inside the static synchronized
+  CronetProbe.available() engine build after repeated
+  shutdown+rebuild cycles (up to 11 engines per session,
+  shutdowns completing asynchronously). The user stopped
+  the VPN 28-52s after the pin was finally restored:
+  voice-gateway routing (96268) STILL untested (no
+  discord.media lines in the final segment, g4=0 there;
+  app/browser flows under the pin stalled at discord.com
+  recv=9177B/1124B, gateway recv=2542B). No engine deaths
+  (96268 holds). ladder_done_net was stamped, so the next
+  start skips the ladders - but a ladder that can eat six
+  minutes is broken regardless of the gate.
+- 96270 probe redesign: CronetProbe builds a LOCAL engine
+  per probe (no static engine, no synchronized build,
+  daemon cached callback executor, sticky broken flag on
+  build failure, shutdown in finally, lastBytes/lastStatus
+  published per probe). SiteProbe runs every Cronet probe
+  on a daemon worker under a HARD deadline (timeout+3s;
+  on expiry the ladder thread abandons the probe - a hung
+  native build shows as байт=0 at the capped dt instead of
+  stalling the session; leaked workers are bounded by the
+  candidate count). REST moving threshold 16384B -> 8192B:
+  dead-flow signatures are <=4.6KB and the pin's own flow
+  this journal reached 9177B - 16KB rejected even the
+  living pin form. Every ladder/warmup audit line now
+  carries байт=N.
+- Judge: next start skips ladders (gate stamped) - app and
+  CALL test immediately; 96268 discord.media routing is
+  the remaining unknown (g3 calls on call attempts, stall
+  lines gone). If ladders rerun on a new transport they
+  are bounded (~3min worst case) and every verdict shows
+  bytes received. YouTube baseline untouched.
+
 ## 96269 - fresh-engine probes honest (period-3 gone) but full-body homepage criterion never passes; moving-flow criterion + ladder-once-per-transport gate
 
 - 96271 journal: with a fresh CronetEngine per candidate

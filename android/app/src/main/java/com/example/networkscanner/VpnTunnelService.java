@@ -980,7 +980,7 @@ import hev.htproxy.TProxyService;
             long t0 = System.currentTimeMillis();
             SiteProbe.reset();
             boolean ok = SiteProbe.loadMovingOk(getApplicationContext(), url, 10000, minBytes);
-            audit("подбор Discord: прогрев пробы (" + SiteProbe.lastVia + ") - " + (ok ? "прошёл" : "не прошёл") + " (" + (System.currentTimeMillis() - t0) + " мс), результат не учитывается");
+            audit("подбор Discord: прогрев пробы (" + SiteProbe.lastVia + ") - " + (ok ? "прошёл" : "не прошёл") + ", байт=" + SiteProbe.lastBytes + " (" + (System.currentTimeMillis() - t0) + " мс), результат не учитывается");
             } catch (Exception ignored) {
             }
         }
@@ -1021,7 +1021,7 @@ import hev.htproxy.TProxyService;
                 long t0 = System.currentTimeMillis();
                 boolean ok = SiteProbe.loadOk(getApplicationContext(), "https://media.discordapp.net/stickers/1216467563744198836.gif", 15000, 1024);
                 long dt = System.currentTimeMillis() - t0;
-                audit("подбор Discord (медиа-лестница): способ " + (cand + 1) + " - " + (ok ? "GIF загрузился (" + SiteProbe.lastVia + ")" : "не прошёл") + " (" + dt + " мс)");
+                audit("подбор Discord (медиа-лестница): способ " + (cand + 1) + " - " + (ok ? "GIF загрузился (" + SiteProbe.lastVia + ")" : "не прошёл") + ", байт=" + SiteProbe.lastBytes + " (" + dt + " мс)");
                 if (ok) {
                     boolean confirm = SiteProbe.loadOk(getApplicationContext(), "https://media.discordapp.net/stickers/1216467563744198836.gif", 15000, 1024);
                     audit("подбор Discord (медиа-лестница): способ " + (cand + 1) + " - " + (confirm ? "подтверждён повторной пробой" : "повторная проба не прошла, способ отклонён"));
@@ -1062,7 +1062,7 @@ import hev.htproxy.TProxyService;
             : new int[] { 25, 26, 21, 12 };
         try {
             audit("подбор Discord (REST-лестница): установки плана перезапускают движок и рвут соединения приложений; проверяйте сайт и приложение после завершения лестниц");
-            awaitSiteProbeWarmup("https://discord.com/", 16384);
+            awaitSiteProbeWarmup("https://discord.com/", 8192);
             final java.util.ArrayList<Integer> triedList = new java.util.ArrayList<>();
             boolean firstTrial = true;
             for (int cand : trial) {
@@ -1077,11 +1077,11 @@ import hev.htproxy.TProxyService;
                 firstTrial = false;
                 SiteProbe.reset();
                 long t0 = System.currentTimeMillis();
-                boolean ok = SiteProbe.loadMovingOk(getApplicationContext(), "https://discord.com/", 12000, 16384);
+                boolean ok = SiteProbe.loadMovingOk(getApplicationContext(), "https://discord.com/", 12000, 8192);
                 long dt = System.currentTimeMillis() - t0;
-                audit("подбор Discord (REST-лестница): способ " + (cand + 1) + " - " + (ok ? "discord.com передаёт поток (" + SiteProbe.lastVia + ")" : "не прошёл") + " (" + dt + " мс)");
+                audit("подбор Discord (REST-лестница): способ " + (cand + 1) + " - " + (ok ? "discord.com передаёт поток (" + SiteProbe.lastVia + ")" : "не прошёл") + ", байт=" + SiteProbe.lastBytes + " (" + dt + " мс)");
                 if (ok) {
-                    boolean confirm = SiteProbe.loadMovingOk(getApplicationContext(), "https://discord.com/", 12000, 16384);
+                    boolean confirm = SiteProbe.loadMovingOk(getApplicationContext(), "https://discord.com/", 12000, 8192);
                     audit("подбор Discord (REST-лестница): способ " + (cand + 1) + " - " + (confirm ? "подтверждён повторной пробой" : "повторная проба не прошла, способ отклонён"));
                     if (!confirm) continue;
                     }
