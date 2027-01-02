@@ -1215,6 +1215,50 @@ single-attempt (desktop only, ~21с вместо ~63с за проверку);
 - Вердикты: Discord живёт в приложении (статус/чат/медиа устойчиво) → виноваты race/сиблинги, лестницу пересобираем поверх r6. Умирает с тем же downstream-срезом → DPI downstream/«честной» пересборки, формы ClientHello бесполезны; следующий кандидат — r6+rcvbuf одной группой.
 - Пробу в тесте не смотреть: Java-пробы Discord ранее расходились с поведением приложения (96089/96096); вердикт — только приложение + BYEDPI-DEBUG (calls группы discord-r6-clean, recv в close-while-waiting).
 
+## 96271 - verdicts: presence partial, media stalls, call never connects; separate REST/media gates, media moving criterion + candidate 24, voice journal visibility
+
+- 96273 journal + user verdicts (presence=partial,
+  media=stall, call=no_connect, browser unchecked): the
+  gate worked (ladders skipped), ONE engine ran the whole
+  28-min session with no deaths; Conscrypt page probe
+  passed 65536B/227ms, REST group 17 calls with a 64214B
+  discord.com flow closing normally plus an 18163B
+  milestone - REST movement is real but intermittent
+  (presence drops). Media group: only 2 calls, the one
+  cdn.discordapp.com flow stalled at recv=517B under pin
+  flags(12) - in-chain media remains the dead leg.
+  ZERO *.discord.media stall lines in the cumulative
+  counts (the 96269 session had 4x recv=1343B) and the
+  voice-UDP group engaged x5, yet the call never connects:
+  voice WS either never leaves the app while presence is
+  unstable, or dies without a TCP close line - the journal
+  could not distinguish (summary kept only gateway/
+  youtubei host lines). Gateway group: 2 calls, no stall
+  signatures - the gateway form itself is not indicted;
+  pin untouched.
+- 96271: (a) REST and media ladders get SEPARATE
+  once-per-transport gates (rest_ladder_done_net /
+  media_ladder_done_net). The shared ladder_done_net
+  (96269) is ignored: its REST run used the rejected 16KB
+  threshold (96270 lowered to 8KB) and its media run used
+  the blocking probes (96270 hard deadlines) - both
+  ladders rerun ONCE with fixed probes on next start,
+  then stamp their own keys; the trigger can start the
+  media ladder standalone when REST is already done.
+  (b) Media judging becomes moving-flow like REST
+  (>=16384B + confirmation probe; dead stalls <=4.3KB,
+  aux-direct flags(12) moved 128KB), trial gains
+  candidate 24 (disoob trickle + rcvbuf 256:4096);
+  confirmation audit lines now carry байт=N too.
+  (c) BYEDPI-DEBUG summary keeps discord.media lines -
+  voice WS engagement/stAlls become visible next journal.
+- Judge: next start reruns both ladders once (bounded by
+  hard deadlines, байт= on every verdict - media forms
+  finally comparable), then app + CALL test with
+  discord.media lines in the journal discriminating
+  suffix-routing vs app-side failure. YouTube baseline
+  untouched (healthy 263KB flows this journal).
+
 ## 96270 - media ladder probe overruns (43-86s at a 15s timeout) eat the whole session; per-probe Cronet engines + hard deadline + byte diagnostics, REST moving threshold 16KB->8KB
 
 - 96272 journal: the REST ladder ran honestly (all forms
